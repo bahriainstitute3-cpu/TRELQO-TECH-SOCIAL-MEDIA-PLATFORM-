@@ -1,0 +1,22 @@
+{
+  "name": "trelqo-mvp",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "typecheck": "tsc --noEmit",
+    "test:pagination": "node --experimental-strip-types --test lib/pagination.test.ts lib/whatsapp.test.ts lib/countries.test.ts lib/catalog-location.test.ts lib/location.test.ts"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.121.0",
+    "next": "^15",
+    "react": "^19",
+    "react-dom": "^19",
+    "tus-js-client": "^4.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "@types/react": "^19",
+    "typescript": "^5"
+  }
+}

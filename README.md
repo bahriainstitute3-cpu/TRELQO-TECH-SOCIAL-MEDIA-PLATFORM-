@@ -1,0 +1,73 @@
+# TRELQO TECH
+
+Production-ready Social Media, Marketplace, Services Booking, Jobs Portal & Admin Platform built with **Next.js 15**, **React 19**, **TypeScript (`strict: true`)**, and **Supabase** (Auth, PostgreSQL + RLS + RPCs, Storage, Realtime).
+
+## Setup & Database Migration Order
+
+1. Install dependencies: `npm install`.
+2. Configure `.env.local` (never commit `.env` or `.env.local`; both are in `.gitignore`):
+   - `NEXT_PUBLIC_SUPABASE_URL`
+   - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`
+3. In the **Supabase SQL Editor**, run the migrations **in order**:
+   1. `schema.sql` (base tables for fresh projects)
+   2. `recommend.sql` (optional recommendation view/RPC)
+   3. `platform.sql` (profiles, posts, reels, likes, comments, reposts, DMs, groups, receipts, reactions, blocks, reports, `trelqo-media` & `trelqo-dm` buckets)
+   4. `trelqo_tech.sql` (backend-enforced admin RBAC, private accounts & follow requests, comment replies, real-time notifications, Daraz-style marketplace/cart/orders/reviews, services catalog & bookings, jobs & applications, unified saved items, platform reports, audit logs, and `trelqo-catalog` bucket)
+   5. `supabase/migrations/001_privacy_security.sql` (defines `can_view_post(uuid)` and installs privacy/access policies; requires the tables from the previous migrations)
+   6. `supabase/migrations/002_reels_recommendations.sql` (reel events and feed RPCs; requires `001_privacy_security.sql`)
+   7. `supabase/migrations/003_start_conversation_ambiguity.sql` (fixes ambiguous `conversation_id` references when opening a conversation)
+   8. `supabase/migrations/004_admin_dashboard_realtime.sql` (adds safe user/activity/report tables to Supabase Realtime; does not publish private message contents)
+   9. `supabase/migrations/005_reported_message_review.sql` (admin-only review of the specific DM text a participant reported, with audit logging)
+   10. `supabase/migrations/006_cursor_pagination.sql` (comment count batching, profile connection paging, and pagination indexes)
+   11. `supabase/migrations/007_catalog_media_uploads.sql` (catalog storage bucket settings and admin-only upload/update/delete policies)
+   12. `supabase/migrations/008_catalog_whatsapp_contact.sql` (optional public WhatsApp contact number on products and services)
+   13. `supabase/migrations/009_global_catalog_locations.sql` (country-aware product/service locations and indexes)
+   14. `supabase/migrations/010_profile_views.sql`
+   15. `supabase/migrations/011_stories_camera.sql`
+   16. `supabase/migrations/012_member_job_posting.sql`
+   17. `supabase/migrations/013_recommendations_and_ads.sql`
+   18. `supabase/migrations/014_job_application_notifications.sql`
+   19. `supabase/migrations/015_post_visibility.sql`
+   20. `supabase/migrations/016_media_storage.sql` (private `avatars`, `posts`, and `videos` buckets; multi-image post metadata)
+   21. `supabase/migrations/017_global_settings_rewards_support.sql` (founder/admin UUID, registration badges, leaderboard RPC, secure coin wallet/store primitives, language preferences, and private support tickets/conversations)
+   22. `supabase/migrations/018_per_post_comment_coin_rewards.sql` (one server-awarded coin per new published post/reel and per new comment)
+4. In **Supabase → Authentication → URL Configuration**, add:
+   - `http://localhost:3000/`
+   - `http://localhost:3000/**`
+   - `http://localhost:3000/account-confirmation/**`
+   - Plus your production domain equivalents.
+5. In **Supabase → Authentication → Providers → Google**, enable Google OAuth with your Google Cloud Console Client ID & Secret (with `https://<project-ref>.supabase.co/auth/v1/callback` in Google Cloud Authorized redirect URIs).
+6. Run `npm run dev`, or build static export with `npm run typecheck && npm run build`.
+
+## Administrator Account & Backend RBAC
+
+Administrator permissions are enforced by `public.is_admin()`: the existing email-verified `trelqotechcontact@gmail.com` account and the explicitly configured founder UUID `a58b6a93-3330-4686-9acd-f6bfc015df11`.
+
+- Enforced on the backend via `public.is_admin()` (`SECURITY DEFINER`), which checks `auth.users.email` AND `auth.users.email_confirmed_at IS NOT NULL`.
+- Users **cannot** change their own `profiles.role` or `profiles.account_status` (column-level `UPDATE` grants revoke them).
+- Only the admin can publish/edit/delete **Marketplace Products**, **Services**, and **Jobs**, upload to the **`trelqo-catalog`** Storage bucket, update order/booking/application statuses, suspend/restore users, review reports, and view audit logs.
+- **Messaging Privacy**: The Admin Dashboard only displays aggregate messaging statistics and user-submitted abuse report metadata (`message_reports`). Private DM message contents remain restricted to conversation participants.
+
+## Key Modules
+
+- **Auth & Multi-Account** (`app/page.tsx`, `app/account-confirmation/page.tsx`, `lib/supabase.ts`): Email/password, Google OAuth (`prompt: select_account`), password reset, email verification, persistent multi-account switching, profile photo/cover uploads, unique usernames, private/public profiles, block/unblock, report users.
+- **Social & Reels**: Posts & vertical 9:16 Reels, clickable `#hashtags`, likes + "Liked by" viewer, threaded comment replies, delete own posts/comments, reposts, real-time view tracking, private account follow requests.
+- **Media Storage**: New profile photos use the private `avatars` bucket, post images and generated reel thumbnails use `posts`, and videos use `videos`. Existing `trelqo-media` URLs remain readable. Run migration `016_media_storage.sql` after `015_post_visibility.sql`; media access then follows profile/post visibility through signed URLs.
+- **Real-Time Messaging**: Message requests (Accept/Decline), Primary/General/Requests inbox, text/image/video/voice (25 MB limit), typing indicators, online presence, delivery/read receipts, replies, edits, deletes with Storage cleanup, 6 emoji reactions, group chats, search, block & report.
+- **Marketplace** (`components/MarketplaceSection.tsx`): Admin-only product CRUD with variations/sizes/colors/specs/media, customer browse/search/filter/sort, persistent cart, atomic checkout (`place_order` RPC), order tracking & cancellation, product reviews/ratings, location-first sorting.
+- **Services Booking** (`components/ServicesSection.tsx`): Admin-only service publishing, browsing/filtering, date/time slot booking, status tracking, cancellation, admin accept/reject/reschedule/complete.
+- **Jobs Portal** (`components/JobsSection.tsx`): Admin-only job publishing, rich job details, professional Apply Now form (Portfolio/LinkedIn/GitHub links + data consent — no CV upload), application status tracking & admin review.
+- **Location-Based Discovery** (`lib/location.ts`): Consent-only browser geolocation reverse-geocoded to a city name (raw coordinates are **never** stored or exposed publicly) with manual city selector fallback.
+- **Saved** (`components/SavedSection.tsx`): Unified tabs for saved Posts, Reels, Products, Services, and Jobs.
+- **Notifications** (`components/NotificationsSection.tsx`): Real-time notifications + incoming follow requests with unread badge and mark-as-read.
+- **Admin Dashboard** (`components/AdminDashboard.tsx`): Backend-verified overview KPIs, user management, orders, bookings, job applications, reports moderation, DM report metadata, and immutable audit logs.
+
+## Manual Verification Checklist (After Applying SQL in Supabase)
+
+1. Sign up & verify email, sign in with Google, switch between 2 accounts.
+2. Set Account B to **Private** → send follow request from Account A → verify notification & Accept/Reject.
+3. Post image + Reel with `#hashtag` → like, view "Liked by", comment + reply, save, share, delete.
+4. Send DM to new user → verify Message Requests gate → Accept → test live chat, voice, image, reaction, typing, delete.
+5. Sign in as **non-admin** → verify `/admin` is denied and direct inserts into `products` / `services_catalog` / `jobs` fail with RLS error.
+6. Sign in as verified **`trelqotechcontact@gmail.com`** → publish product, service, and job; place order as customer; book service; submit job application; verify statuses update & audit logs record each action.
+7. Test mobile responsiveness (`<= 720px`) across Home, Reels, Marketplace, Messages, and Admin.
