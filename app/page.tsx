@@ -6442,7 +6442,7 @@ useEffect(() => {
               {viewedProfile ? (
                 <>
                   <article className="card public-profile">
-                    <div className="profile-cover">
+                    <div className={`profile-cover ${viewedProfile.cover_url ? 'has-cover' : ''}`}>
                       {viewedProfile.cover_url && <SignedImage src={viewedProfile.cover_url} alt="" />}
                     </div>
                     <div className="public-profile-body">
@@ -6454,9 +6454,15 @@ useEffect(() => {
                           {viewingOwnProfile && viewedProfile.is_private && <span className="account-privacy-pill">Private account</span>}
                           <p className="muted tiny profile-view-count">◉ {profileViewCounts[viewedProfileId] ?? 0} profile visits</p>
                           {viewedProfile.headline && <p className="muted">{viewedProfile.headline}</p>}
+                          <div className="profile-counts">
+                            <span><strong>{viewedStats.posts}</strong><small>posts</small></span>
+                            <button onClick={() => void showConnections('followers', viewedProfile.id)}><strong>{viewedStats.followers}</strong><small>followers</small></button>
+                            <button onClick={() => void showConnections('following', viewedProfile.id)}><strong>{viewedStats.following}</strong><small>following</small></button>
+                          </div>
                         </div>
                         {viewingOwnProfile
                           ? <div className="row profile-actions">
+                            <button type="button" aria-label="Switch account" title="Switch account" className="icon-button profile-settings-button profile-switch-button" onClick={() => openAccountManager('login')}><Icon name="users" /></button>
                             <button aria-label="Account settings" title="Settings" className="icon-button profile-settings-button" onClick={() => navigate('/settings')}><Icon name="settings" /></button>
                           </div>
                           : <div className="row">
@@ -6475,16 +6481,10 @@ useEffect(() => {
                       {!!viewedProfileLinks.length && <div className="profile-links">{viewedProfileLinks.map(([label, link]) => (
                         <a key={`${label}-${link}`} href={safeLink(link) ?? undefined} target="_blank" rel="noopener noreferrer">{label} ↗</a>
                       ))}</div>}
-                      <div className="profile-counts">
-                        <span><strong>{viewedStats.posts}</strong> posts</span>
-                        <span><strong>{viewedStats.reels}</strong> reels</span>
-                        <button onClick={() => void showConnections('followers', viewedProfile.id)}><strong>{viewedStats.followers}</strong> followers</button>
-                        <button onClick={() => void showConnections('following', viewedProfile.id)}><strong>{viewedStats.following}</strong> following</button>
-                      </div>
+                      {viewingOwnProfile && <div className="profile-cta-row"><button type="button" className="button button-outline" onClick={() => navigate('/settings')}>Edit profile</button><button type="button" className="button button-outline" onClick={() => void shareProfile(viewedProfile.id, viewedProfile.name)}>Share profile</button></div>}
                     </div>
                   </article>
-                  {viewingOwnProfile && <RewardsPanel db={db} userId={session.user.id} />}
-                  <div className="profile-section-heading">
+                  <div className="profile-section-heading profile-tabs-heading">
                     <div className="profile-tabs" role="tablist" aria-label="Profile content">
                       {([
                         ['posts', 'Posts'],
@@ -6946,10 +6946,33 @@ useEffect(() => {
                   })}
                   {!stories.length && <span className="muted tiny story-empty">Stories and statuses disappear after 24 hours.</span>}
                 </div>}
-                {(currentPath === '/' || currentPath === '/explore') && <div className={`feed-discovery-heading ${currentPath === '/' ? 'feed-home-heading' : ''}`}><div><p className="eyebrow">{currentPath === '/' ? 'YOUR COMMUNITY' : 'DISCOVER'}</p><strong>{currentPath === '/' ? 'Your feed' : 'Explore TRELQO'}</strong></div><div className="explore-feed-tabs" role="tablist" aria-label="Feed ranking">
+                {currentPath === '/' && reelPosts.length > 0 && <section className="suggested-reels" aria-label="Suggested reels">
+                  <div className="suggested-reels-heading"><strong>Suggested reels</strong><button type="button" onClick={() => navigate('/reels')}>See all</button></div>
+                  <div className="suggested-reels-track">
+                    {reelPosts.slice(0, 8).map(post => <button type="button" className="suggested-reel-tile" key={post.id} onClick={() => openReel(post.id)} aria-label={`Watch reel by ${post.owner_name}`}>
+                      <video src={post.media_url ?? undefined} poster={post.thumbnail_url ?? undefined} muted playsInline preload="metadata" />
+                      <span className="suggested-reel-play"><Icon name="play" /></span>
+                    </button>)}
+                  </div>
+                  {reelPosts[0] && <div className="suggested-reels-creator"><button type="button" className="identity-button" onClick={() => openProfile(reelPosts[0].owner)}><Avatar name={reelPosts[0].owner_name} src={reelPosts[0].owner_avatar_url}/><span><strong>{reelPosts[0].owner_name}</strong><small>Suggested for you</small></span></button>{reelPosts[0].owner !== session.user.id && <button type="button" className="text-button" onClick={() => void toggleFollow(reelPosts[0].owner)}>{following.has(reelPosts[0].owner) ? 'Following' : 'Follow'}</button>}</div>}
+                </section>}
+                {currentPath === '/explore' && <section className="explore-reels" aria-label="Explore reels">
+                  <label className="explore-search"><Icon name="search"/><input value={search} onChange={event => { setSearch(event.target.value); setExploreFeedMode('forYou'); }} placeholder="Search reels, people or topics" aria-label="Search reels, people or topics"/><button type="button" aria-label="Clear search" onClick={() => setSearch('')} hidden={!search}>×</button></label>
+                  <div className="explore-reel-grid">
+                    {visibleFeedPosts.filter(post => post.media_type === 'video' && post.media_url).map(post => <button type="button" className="explore-reel-tile" key={post.id} onClick={() => openReel(post.id)} aria-label={`Watch reel by ${post.owner_name}: ${post.content || 'Video'}`}>
+                      <video src={post.media_url ?? undefined} poster={post.thumbnail_url ?? undefined} muted playsInline preload="metadata"/>
+                      <span className="explore-reel-meta"><strong>{post.owner_name}</strong><small>◉ {Number(post.view_count || 0).toLocaleString()}</small></span>
+                    </button>)}
+                    {!visibleFeedPosts.some(post => post.media_type === 'video' && post.media_url) && <p className="muted small explore-no-reels">{search.trim() ? 'No reels match your search.' : 'No reels to show yet.'}</p>}
+                  </div>
+                  {loadingMoreFeed && <p className="muted small center-copy">Loading more reels…</p>}
+                  {feedPageError && <p className="status-message center-copy" role="status">{feedPageError} <button className="text-button" onClick={() => void loadMorePosts()}>Retry</button></p>}
+                  {hasMoreFeed && !feedPageError && <div ref={feedSentinelRef} className="feed-sentinel" aria-hidden="true"/>}
+                </section>}
+                {currentPath === '/' && <div className="feed-discovery-heading feed-home-heading"><div><p className="eyebrow">YOUR COMMUNITY</p><strong>Your feed</strong></div><div className="explore-feed-tabs" role="tablist" aria-label="Feed ranking">
                   {([['forYou', 'For You'], ['trending', 'Trending'], ['following', 'Following']] as const).map(([mode, label]) => <button type="button" role="tab" aria-selected={exploreFeedMode === mode} className={exploreFeedMode === mode ? 'active' : ''} key={mode} onClick={() => setExploreFeedMode(mode)}>{label}</button>)}
                 </div></div>}
-                {currentPath === '/' || currentPath === '/explore' ? (
+                {currentPath === '/' ? (
                   <>
                     {visibleFeedPosts.map((post, index) => {
                       const showAd = (index + 1) % 5 === 0 || index === visibleFeedPosts.length - 1;
