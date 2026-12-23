@@ -6983,16 +6983,15 @@ useEffect(() => {
                             saved={savedItems.has(`post:${post.id}`)} following={following.has(post.owner)} canFollow={post.owner !== session.user.id} isOwner={post.owner === session.user.id} currentUserId={session.user.id}
                             onLike={() => void toggleLike(post)} onSave={() => void toggleSaved('post', post.id)}
                             onFollow={() => void toggleFollow(post.owner)} onComment={(content, parentId) => addComment(post.id, content, parentId)} onDeletePost={() => void deletePost(post)} onDeleteComment={commentId => void deleteComment(post.id, commentId)} onProfile={openProfile} onOpenReel={openReel} onShare={() => shareReel(post)} onShowLikes={() => void showPostLikes(post.id)} onReport={() => void reportEntity(post.media_type === 'video' ? 'reel' : 'post', post.id, post.owner)} onHashtag={tag => searchForHashtag(tag)} onRecommendationFeedback={(item, feedback, tag) => void applyReelFeedback(item, feedback, tag)} />
-                          {ad && <SponsoredAdCard key={`post-ad-${index}-${ad.id}`} ad={ad} placement={currentPath === '/explore' ? 'explore' : 'feed'} />}
+                          {ad && <SponsoredAdCard key={`post-ad-${index}-${ad.id}`} ad={ad} placement="feed" />}
                         </Fragment>
                       );
                     })}
-                    {!visibleFeedPosts.length && sponsoredAds.slice(0, 1).map(ad => <SponsoredAdCard key={`ad-${ad.id}`} ad={ad} placement={currentPath === '/explore' ? 'explore' : 'feed'} />)}
-                    {currentPath === '/explore' && filteredListings.slice(0, 12).map(listing => listingCard(listing))}
+                    {!visibleFeedPosts.length && sponsoredAds.slice(0, 1).map(ad => <SponsoredAdCard key={`ad-${ad.id}`} ad={ad} placement="feed" />)}
                     {loadingMoreFeed && <p className="muted small center-copy">Loading more posts…</p>}
                     {feedPageError && <p className="muted small center-copy" role="status">{feedPageError} <button className="text-button" onClick={() => void loadMorePosts()}>Retry</button></p>}
                     {!hasMoreFeed ? <p className="muted small center-copy">You're all caught up.</p> : !feedPageError && <div ref={feedSentinelRef} className="feed-sentinel" aria-hidden="true" />}
-                    {!visibleFeedPosts.length && !sponsoredAds.length && (currentPath !== '/explore' || !filteredListings.length) &&
+                    {!visibleFeedPosts.length && !sponsoredAds.length &&
                       <EmptyState title={normalizedSearch ? 'No results found' : 'Your feed is ready'} text={normalizedSearch ? 'Try a different search.' : 'Create the first post or explore listings shared by the community.'} />}
                   </>
                 ) : null}
