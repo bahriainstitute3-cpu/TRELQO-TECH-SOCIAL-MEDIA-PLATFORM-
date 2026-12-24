@@ -22,7 +22,7 @@ import {
   supabaseKey,
   supabaseUrl,
 } from '../lib/supabase';
-import { safeHttpUrl, type FollowRequestRecord, type JobRecord, type NotificationRecord } from '../lib/types';
+import { safeHttpUrl, type FollowRequestRecord, type JobRecord, type NotificationRecord, type ProductRecord } from '../lib/types';
 import { detectUserLocation, readStoredCity, readStoredCountry, writeStoredLocation } from '../lib/location';
 import { MarketplaceSection } from '../components/MarketplaceSection';
 import { ServicesSection } from '../components/ServicesSection';
@@ -2069,6 +2069,84 @@ function CreateDialog({
       </form>
     </div>
   );
+}
+
+function HomeDiscoveryRail({
+  db, userId, city, country, profiles, following, posts, onProfile, onFollow, onHashtag, onMarketplace, onLeaderboard, onDiscover,
+}: {
+  db: SupabaseClient;
+  userId: string;
+  city: string;
+  country: string;
+  profiles: Record<string, Profile>;
+  following: Set<string>;
+  posts: Post[];
+  onProfile: (id: string) => void;
+  onFollow: (id: string) => void;
+  onHashtag: (tag: string) => void;
+  onMarketplace: (search?: string) => void;
+  onLeaderboard: () => void;
+  onDiscover: () => void;
+}) {
+  const [products, setProducts] = useState<ProductRecord[]>([]);
+  const [leaders, setLeaders] = useState<Array<{ user_id: string; display_name: string; username: string; avatar_url: string | null; follower_count: number }>>([]);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.all([
+      db.from('products').select('id,owner,name,description,category,subcategory,images,video_url,price,discount_price,stock_quantity,condition,brand,sku,variations,sizes,colors,delivery_charges,return_policy,specifications,location,city,country,whatsapp_phone,availability_status,created_at').in('availability_status', ['in_stock', 'pre_order']).order('created_at', { ascending: false }).limit(12),
+      db.rpc('get_global_leaderboard', { mode: 'followers', row_limit: 5, row_offset: 0 }),
+    ]).then(([productResult, leaderboardResult]) => {
+      if (!active) return;
+      setProducts((productResult.data ?? []) as ProductRecord[]);
+      setLeaders((leaderboardResult.data ?? []) as typeof leaders);
+    });
+    return () => { active = false; };
+  }, [db, userId]);
+
+  const localProducts = products.filter(product => city
+    ? matchesExactCatalogLocation(product, city, country)
+    : !country || product.country.toLowerCase() === country.toLowerCase()).slice(0, 4);
+  const suggestions = Object.values(profiles).filter(person => person.id !== userId && !following.has(person.id) && !person.is_private).slice(0, 4);
+  const trending = useMemo(() => {
+    const counts = new Map<string, number>();
+    posts.forEach(post => {
+      for (const match of post.content.matchAll(/#([a-zA-Z0-9_]+)/g)) {
+        const tag = match[1].toLowerCase();
+        counts.set(tag, (counts.get(tag) ?? 0) + 1);
+      }
+    });
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
+  }, [posts]);
+
+  return <aside className="right-rail home-discovery-rail">
+    <section className="card home-rail-card home-marketplace-card">
+      <div className="home-rail-heading"><h2><Icon name="shopping-bag"/> Marketplace</h2><button type="button" onClick={() => onMarketplace()}>See all <Icon name="arrow-right"/></button></div>
+      {localProducts.length ? <div className="home-product-grid">{localProducts.map(product => <button type="button" className="home-product-tile" key={product.id} onClick={() => onMarketplace(product.name)}>
+        {product.images[0] ? <SignedImage src={product.images[0]} alt={product.name}/> : <span className="home-product-placeholder"><Icon name="shopping-bag"/></span>}
+        <span className="home-product-meta"><strong>Rs {Number(product.discount_price ?? product.price).toLocaleString()}</strong><small>{product.name}</small></span>
+      </button>)}</div> : <p className="muted small home-rail-empty">No available products{city ? ` near ${city}` : ''} yet.</p>}
+      <button type="button" className="button button-outline button-small home-rail-wide-action" onClick={() => onMarketplace()}>View all products <Icon name="arrow-right"/></button>
+    </section>
+    <section className="card home-rail-card">
+      <div className="home-rail-heading"><h2><Icon name="users"/> People to follow</h2><button type="button" onClick={onDiscover}>Discover</button></div>
+      {suggestions.length ? <div className="home-suggestion-list">{suggestions.map(person => <div className="home-suggestion" key={person.id}>
+        <button type="button" className="identity-button" onClick={() => onProfile(person.id)}><Avatar name={person.name} src={person.avatar_url}/><span><strong>{person.name}</strong><small>@{person.username}</small></span></button>
+        <button type="button" className="button button-small" onClick={() => onFollow(person.id)}>Follow</button>
+      </div>)}</div> : <p className="muted small home-rail-empty">People you may know will appear here as you discover TRELQO.</p>}
+    </section>
+    <section className="card home-rail-card home-leaderboard-card">
+      <div className="home-rail-heading"><h2><Icon name="trophy"/> Leaderboard</h2><button type="button" onClick={onLeaderboard}>See all <Icon name="arrow-right"/></button></div>
+      {leaders.length ? <div className="home-leader-list">{leaders.slice(0, 3).map((leader, index) => <button type="button" className="home-leader-row" key={leader.user_id} onClick={() => onProfile(leader.user_id)}>
+        <strong className="home-leader-rank">{index + 1}</strong><Avatar name={leader.display_name} src={leader.avatar_url}/><span><strong>{leader.display_name}</strong><small>{Number(leader.follower_count).toLocaleString()} followers</small></span>
+      </button>)}</div> : <p className="muted small home-rail-empty">Live rankings will appear here.</p>}
+      <button type="button" className="home-rail-wide-action" onClick={onLeaderboard}>Open global leaderboard <Icon name="arrow-right"/></button>
+    </section>
+    <section className="card home-rail-card home-trending-card">
+      <div className="home-rail-heading"><h2>Trending hashtags</h2><Icon name="megaphone"/></div>
+      {trending.length ? trending.map(([tag, count]) => <button type="button" className="home-trending-row" key={tag} onClick={() => onHashtag(`#${tag}`)}><span>#</span><strong>#{tag}</strong><small>{count} posts</small><Icon name="arrow-right"/></button>) : <p className="muted small home-rail-empty">Hashtags from recent posts will appear here.</p>}
+    </section>
+  </aside>;
 }
 
 export default function Page() {
@@ -6958,7 +7036,7 @@ useEffect(() => {
   const visibleNav = navigation.filter(item => item.path !== '/admin' || isAdmin);
 
   return (
-    <div className={`app-shell ${currentPath === '/profile' ? 'profile-view-mode' : ''} ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+    <div className={`app-shell ${currentPath === '/profile' ? 'profile-view-mode' : ''} ${currentPath === '/' ? 'home-view-mode' : ''} ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
       <header className={searchOpen ? 'topbar search-expanded' : 'topbar'} ref={topbarRef}>
         <button className="mobile-menu icon-button" aria-label={sidebarOpen ? 'Close menu' : 'Open menu'} aria-expanded={sidebarOpen} onClick={() => setSidebarOpen(open => !open)}><Icon name={sidebarOpen ? 'close' : 'menu'} /></button>
         <button className="brand-button" onClick={() => navigate('/')}><Brand /></button>
@@ -7760,7 +7838,7 @@ useEffect(() => {
                   </>
                 ) : null}
               </div>
-              <aside className="right-rail">
+              {currentPath === '/' ? <HomeDiscoveryRail db={db} userId={session.user.id} city={userCity} country={userCountry} profiles={profilesById} following={following} posts={visibleFeedPosts} onProfile={openProfile} onFollow={id => void toggleFollow(id)} onHashtag={tag => searchForHashtag(tag, true)} onMarketplace={value => { setCatalogSearch(value ?? ''); navigate('/marketplace'); }} onLeaderboard={() => navigate('/leaderboard')} onDiscover={() => navigate('/explore')} /> : <aside className="right-rail">
                 <div className="card profile-card">
                   <button className="identity-button" onClick={() => navigate('/profile')}><Avatar name={profile?.name ?? 'Member'} src={profile?.avatar_url} size="large" /><span><strong>{profile?.name ?? 'Your profile'}</strong><span className="muted small">{profile?.headline || 'Add a headline'}</span></span></button>
                   {profile?.bio && <p className="muted small">{profile.bio}</p>}
@@ -7769,7 +7847,7 @@ useEffect(() => {
                 </div>
                 <div className="card quick-links"><h3>Grow on TRELQO</h3><button onClick={() => navigate('/services')}>Offer a service <span>→</span></button><button onClick={() => navigate('/jobs')}>Find opportunities <span>→</span></button><button onClick={() => navigate('/business')}>Build your business page <span>→</span></button></div>
                 <p className="muted tiny">TRELQO · Connect. Discover. Grow.</p>
-              </aside>
+              </aside>}
             </section>
           )}
         </main>
