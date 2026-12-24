@@ -6835,6 +6835,21 @@ useEffect(() => {
     );
   }
 
+  useEffect(() => {
+    if (!db || !session || !profilePostId) return;
+    let active = true;
+    void db.from('posts').select('*').eq('id', profilePostId).maybeSingle().then(async ({ data, error }) => {
+      if (!active) return;
+      if (error) { setMessage(`Post could not be opened: ${error.message}`); return; }
+      if (!data) { setMessage('This post is unavailable or you do not have permission to view it.'); return; }
+      try {
+        const [post] = await enrichPostRows([data as Post]);
+        if (active) setPosts(current => [post, ...current.filter(item => item.id !== post.id)]);
+      } catch (reason) { if (active) setMessage(`Post could not be opened: ${reason instanceof Error ? reason.message : String(reason)}`); }
+    });
+    return () => { active = false; };
+  }, [profilePostId, session?.user.id]);
+
   if (!url || !key || !db) {
     return <main className="setup-page"><div className="auth-card"><Brand /><h1>Connect Supabase</h1><p>Add <code>NEXT_PUBLIC_SUPABASE_URL</code> and <code>NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY</code> to <code>.env.local</code>, then restart the dev server.</p></div></main>;
   }
@@ -6926,20 +6941,6 @@ useEffect(() => {
   const viewedStats = profileStats[viewedProfileId] ?? { followers: 0, following: 0, posts: 0, reels: 0 };
   const profileGridPosts = profileItems;
   const selectedProfilePost = [...posts, ...profileItems].find(post => post.id === profilePostId);
-  useEffect(() => {
-    if (!db || !session || !profilePostId || selectedProfilePost) return;
-    let active = true;
-    void db.from('posts').select('*').eq('id', profilePostId).maybeSingle().then(async ({ data, error }) => {
-      if (!active) return;
-      if (error) { setMessage(`Post could not be opened: ${error.message}`); return; }
-      if (!data) { setMessage('This post is unavailable or you do not have permission to view it.'); return; }
-      try {
-        const [post] = await enrichPostRows([data as Post]);
-        if (active) setPosts(current => [post, ...current.filter(item => item.id !== post.id)]);
-      } catch (reason) { if (active) setMessage(`Post could not be opened: ${reason instanceof Error ? reason.message : String(reason)}`); }
-    });
-    return () => { active = false; };
-  }, [profilePostId, session?.user.id, Boolean(selectedProfilePost)]);
   const viewedProfileLinks: [string, string][] = viewedProfile ? [
     ['Website', viewedProfile.website],
     ['Instagram', viewedProfile.instagram_url],
