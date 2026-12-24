@@ -95,6 +95,7 @@ end;
 $$;
 
 alter table public.profiles
+  add column if not exists is_private boolean not null default false,
   add column if not exists headline text not null default '',
   add column if not exists bio text not null default '',
   add column if not exists skills text not null default '',
@@ -1051,8 +1052,9 @@ grant select on public.posts, public.post_likes, public.post_comments, public.po
 grant select on public.profiles to anon, authenticated;
 revoke update on public.profiles from authenticated;
 grant update (
-  username, name, headline, bio, skills, location, avatar_url, cover_url,
-  website, instagram_url, linkedin_url, youtube_url, links, message_privacy, updated_at
+  username, name, headline, bio, skills, location, is_private,
+  avatar_url, cover_url, website, instagram_url, linkedin_url, youtube_url,
+  links, message_privacy, updated_at
 ) on public.profiles to authenticated;
 grant insert, update, delete on public.posts to authenticated;
 grant insert, delete on public.post_likes, public.post_comments, public.post_reposts to authenticated;

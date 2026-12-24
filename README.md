@@ -31,6 +31,13 @@ Production-ready Social Media, Marketplace, Services Booking, Jobs Portal & Admi
    20. `supabase/migrations/016_media_storage.sql` (private `avatars`, `posts`, and `videos` buckets; multi-image post metadata)
    21. `supabase/migrations/017_global_settings_rewards_support.sql` (founder/admin UUID, registration badges, leaderboard RPC, secure coin wallet/store primitives, language preferences, and private support tickets/conversations)
    22. `supabase/migrations/018_per_post_comment_coin_rewards.sql` (one server-awarded coin per new published post/reel and per new comment)
+   23. `supabase/migrations/019_search_profile_connections.sql` (privacy-aware profile and connection search)
+   24. `supabase/migrations/020_verified_activity_badge.sql` (verified activity badge support)
+   25. `supabase/migrations/021_manage_recommendation_preferences.sql` (recommendation preference management)
+   26. `supabase/migrations/022_reel_download_permissions.sql` (creator-controlled Reel downloads)
+   27. `supabase/migrations/023_mentions_notifications.sql` (mention notifications)
+   28. `supabase/migrations/024_repair_post_insert_policy.sql` (post insert policy repair)
+   29. `supabase/migrations/025_story_reel_shares.sql` (secure Story references to accessible Reels)
 4. In **Supabase → Authentication → URL Configuration**, add:
    - `http://localhost:3000/`
    - `http://localhost:3000/**`

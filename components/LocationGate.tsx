@@ -2,6 +2,7 @@
 
 import { PAKISTAN_CITIES } from '../lib/types';
 import { COUNTRIES, DEFAULT_COUNTRY } from '../lib/countries';
+import { Button } from './Button';
 
 type Props = {
   city: string;
@@ -28,9 +29,9 @@ export function LocationGate({ city, country, detecting, onCityChange, onCountry
         <label className="field-label">Your city
           <input value={city} onChange={event => onCityChange(event.target.value)} placeholder="City or locality" maxLength={80} />
         </label>
-        <button type="button" className="button button-outline" disabled={detecting} onClick={onDetect}>
+        <Button type="button" variant="outline" loading={detecting} onClick={onDetect}>
           {detecting ? 'Detecting…' : 'Use my location'}
-        </button>
+        </Button>
       </div>
       <small className="muted">Press “Use my location” and choose Allow in your browser prompt. If it was blocked earlier, open the site controls beside the address bar → Site settings → Location → Allow, then retry. You can always choose a country and enter a city manually. Only city and country are saved; exact coordinates are not stored.</small>
     </div>

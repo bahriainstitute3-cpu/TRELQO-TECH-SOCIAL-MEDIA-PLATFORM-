@@ -72,6 +72,7 @@ type Post = {
   id: string;
   owner: string;
   owner_name: string;
+  owner_username?: string;
   owner_avatar_url: string | null;
   owner_verification_badge?: Profile['verification_badge'];
   content: string;
@@ -82,8 +83,32 @@ type Post = {
   created_at: string;
   like_count: number;
   view_count: number;
-  visibility?: 'public' | 'private';
+  visibility?: 'public' | 'private' | 'only_me';
   allow_download?: boolean;
+  allow_comments?: boolean;
+  allow_sharing?: boolean;
+  allow_repost?: boolean;
+  hide_like_count?: boolean;
+  location?: string;
+  alt_text?: string;
+};
+type DraftMedia = { bucket: 'posts' | 'videos'; path: string; url: string; media_type: 'image' | 'video'; name: string; thumbnail_url?: string | null };
+type PostDraft = {
+  id: string;
+  owner: string;
+  content: string;
+  visibility: 'public' | 'private' | 'only_me';
+  allow_comments: boolean;
+  allow_sharing: boolean;
+  allow_repost: boolean;
+  allow_download: boolean;
+  hide_like_count: boolean;
+  location: string;
+  alt_text: string;
+  media: DraftMedia[];
+  cover_url?: string | null;
+  created_at: string;
+  updated_at: string;
 };
 type Story = {
   id: string;
@@ -94,6 +119,8 @@ type Story = {
   media_url: string | null;
   media_type: 'image' | 'video' | null;
   audio_url: string | null;
+  shared_post_id?: string | null;
+  shared_reel?: { id: string; owner_name: string; content: string; media_url: string | null; thumbnail_url: string | null } | null;
   created_at: string;
   expires_at: string;
 };
@@ -198,8 +225,9 @@ const navigation = [
   { path: '/services', label: 'Services', icon: '✳' },
   { path: '/jobs', label: 'Jobs', icon: '▣' },
   { path: '/notifications', label: 'Notifications', icon: '◈' },
-  { path: '/messages', label: 'Messages', icon: '◌' },
+  { path: '/messages', label: 'Inbox', icon: '◌' },
   { path: '/saved', label: 'Saved', icon: '♡' },
+  { path: '/drafts', label: 'Drafts', icon: '▤' },
   { path: '/profile', label: 'Profile', icon: '◉' },
   { path: '/communities', label: 'Communities', icon: '◎' },
   { path: '/events', label: 'Events', icon: '▤' },
@@ -214,7 +242,7 @@ const navigationIcons: Record<string, IconName> = {
   '/leaderboard': 'trophy', '/': 'home', '/explore': 'search', '/reels': 'clapperboard',
   '/marketplace': 'shopping-bag', '/services': 'briefcase', '/jobs': 'briefcase',
   '/notifications': 'bell', '/messages': 'message', '/saved': 'bookmark', '/profile': 'user',
-  '/communities': 'users', '/events': 'calendar', '/business': 'building', '/ads': 'megaphone',
+  '/communities': 'users', '/events': 'calendar', '/business': 'building', '/ads': 'megaphone', '/drafts': 'bookmark',
   '/settings': 'settings', '/support': 'life-buoy', '/admin': 'shield',
 };
 
@@ -224,7 +252,7 @@ const sidebarGroups: { title: string; items: SidebarEntry[] }[] = [
   { title: 'MAIN', items: [
     { path: '/', label: 'Home', icon: 'home' }, { path: '/explore', label: 'Explore', icon: 'search' },
     { path: '/reels', label: 'Reels', icon: 'clapperboard' },
-    { path: '/messages', label: 'Messages', icon: 'message' },
+    { path: '/messages', label: 'Inbox', icon: 'message' },
     { action: 'create', label: 'Create', icon: 'plus' },
   ] },
   { title: 'COMMUNITY', items: [
@@ -237,6 +265,7 @@ const sidebarGroups: { title: string; items: SidebarEntry[] }[] = [
     { path: '/jobs', label: 'Jobs', icon: 'briefcase' },
   ] },
   { title: 'CREATOR TOOLS', items: [
+    { path: '/drafts', label: 'Drafts', icon: 'bookmark' },
     { path: '/ads', label: 'Creator analytics', icon: 'megaphone' }, { path: '/settings', label: 'Content preferences', icon: 'heart' },
     { path: '/business', label: 'My business', icon: 'building' },
   ] },
@@ -515,7 +544,10 @@ function SignedImage({ src, alt, className, onError }: { src?: string | null; al
       }
       const { data, error } = await db.storage.from(bucket!).createSignedUrl(path, 86400);
       if (!active) return;
-      setSignedUrl(error ? src : data?.signedUrl ?? src);
+      if (error || !data?.signedUrl) {
+        setFailed(true);
+        setSignedUrl(null);
+      } else setSignedUrl(data.signedUrl);
     })();
     return () => {
       active = false;
@@ -530,7 +562,9 @@ function SignedImage({ src, alt, className, onError }: { src?: string | null; al
 
 function SignedVideo({ src, className, ...props }: { src?: string | null; className?: string } & Omit<VideoHTMLAttributes<HTMLVideoElement>, 'src'>) {
   const [signedUrl, setSignedUrl] = useState<string | null>(null);
+  const [signFailed, setSignFailed] = useState(false);
   useEffect(() => {
+    setSignFailed(false);
     if (!src) {
       setSignedUrl(null);
       return;
@@ -551,12 +585,16 @@ function SignedVideo({ src, className, ...props }: { src?: string | null; classN
       }
       const { data, error } = await db.storage.from(bucket!).createSignedUrl(path, 86400);
       if (!active) return;
-      setSignedUrl(error ? src : data?.signedUrl ?? src);
+      if (error || !data?.signedUrl) {
+        setSignFailed(true);
+        setSignedUrl(null);
+      } else setSignedUrl(data.signedUrl);
     })();
     return () => {
       active = false;
     };
   }, [src]);
+  if (signFailed) return <span className={`media-unavailable ${className ?? ''}`} role="img" aria-label="Video unavailable" />;
   if (!signedUrl) return <span className={`media-loading ${className ?? ''}`} role="status" aria-label="Loading video" />;
   return <video {...props} src={signedUrl} className={className} />;
 }
@@ -575,7 +613,7 @@ function updateFeedVideoPlayback(video: HTMLVideoElement, ratio: number) {
   });
 }
 
-function FeedAutoVideo({ src, className }: { src: string; className?: string }) {
+function FeedAutoVideo({ src, poster, className }: { src: string; poster?: string | null; className?: string }) {
   const videoRef = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
@@ -592,15 +630,9 @@ function FeedAutoVideo({ src, className }: { src: string; className?: string }) 
     };
   }, []);
 
-  return <video
-    ref={videoRef}
-    className={className}
-    src={src}
-    muted
-    playsInline
-    loop
-    preload="none"
-  />;
+  return <div className="feed-autoplay-video-wrap">
+    <video ref={videoRef} className={className} src={src} poster={poster ?? undefined} muted playsInline loop preload="none" />
+  </div>;
 }
 
 function SignedAudio({ src }: { src: string }) {
@@ -669,7 +701,8 @@ function PostMediaGallery({ post }: { post: Post }) {
 function PostCard({
   post, comments, commentCount, commentsLoaded, commentsLoading, hasMoreComments, onLoadComments, liked, saved, following, canFollow, isOwner, currentUserId,
   onLike, onSave, onFollow, onComment, onDeletePost, onDeleteComment, onProfile, onOpenReel,
-  onShare, onShowLikes, onReport, onHashtag, onRecommendationFeedback,
+  onShare, onShowLikes, onReport, onHashtag, onRecommendationFeedback, onEditPost, onCopyLink, onAddToStory,
+  onToggleComments, onBlock,
 }: {
   post: Post;
   comments: Comment[];
@@ -697,13 +730,33 @@ function PostCard({
   onReport?: () => void;
   onHashtag?: (tag: string) => void;
   onRecommendationFeedback?: (post: Post, feedback: 'not_interested' | 'less_like_this' | 'more_like_this' | 'hide_creator' | 'mute_hashtag', hashtag?: string) => void;
+  onEditPost?: (post: Post, step?: number) => void;
+  onCopyLink?: (post: Post) => void;
+  onAddToStory?: (post: Post) => void;
+  onToggleComments?: (post: Post) => void;
+  onBlock?: (userId: string) => void;
 }) {
   const [showComments, setShowComments] = useState(false);
   const [comment, setComment] = useState('');
   const [replyingTo, setReplyingTo] = useState<string | null>(null);
   const [replyText, setReplyText] = useState('');
   const [sending, setSending] = useState(false);
-  const [showRecommendationControls, setShowRecommendationControls] = useState(false);
+  const [postMenuOpen, setPostMenuOpen] = useState(false);
+  const postMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!postMenuOpen) return;
+    const closeOutside = (event: PointerEvent) => {
+      if (!postMenuRef.current?.contains(event.target as Node)) setPostMenuOpen(false);
+    };
+    const closeEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setPostMenuOpen(false); };
+    window.addEventListener('pointerdown', closeOutside);
+    window.addEventListener('keydown', closeEscape);
+    return () => {
+      window.removeEventListener('pointerdown', closeOutside);
+      window.removeEventListener('keydown', closeEscape);
+    };
+  }, [postMenuOpen]);
 
   const rootComments = comments.filter(c => !c.parent_id);
   const repliesByParent = new Map<string, Comment[]>();
@@ -735,47 +788,56 @@ function PostCard({
 
   return (
     <article className="card post-card">
-      <div className="row">
+      <div className="post-header">
         <button className="identity-button" onClick={() => onProfile(post.owner)}>
           <Avatar name={post.owner_name} src={post.owner_avatar_url} />
           <span className="grow">
             <strong>{post.owner_name} <VerifiedMark badge={post.owner_verification_badge} /></strong>
-            <span className="muted small">{formatDate(post.created_at)}</span>
+            <span className="muted small">{post.owner_username ? `@${post.owner_username} · ` : ''}{formatDate(post.created_at)}</span>
           </span>
         </button>
         {canFollow && <button className={`text-button ${following ? 'following' : ''}`} onClick={onFollow}>
           {following ? 'Following' : 'Follow'}
         </button>}
-        {isOwner ? (
-          <button className="text-button danger" onClick={onDeletePost}>Delete</button>
-        ) : onReport ? (
-          <button className="text-button muted" onClick={onReport}>Report</button>
-        ) : null}
-        {!isOwner && onRecommendationFeedback && <button type="button" className="text-button muted" aria-expanded={showRecommendationControls} onClick={() => setShowRecommendationControls(value => !value)}>More</button>}
+        <div className="post-menu-wrap" ref={postMenuRef}>
+          <button type="button" className="post-menu-trigger" aria-label="Post options" aria-haspopup="menu" aria-expanded={postMenuOpen} onClick={() => setPostMenuOpen(open => !open)}><Icon name="more" /></button>
+          {postMenuOpen && <div className="post-context-menu" role="menu" aria-label="Post options">
+            {isOwner ? <>
+              <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onEditPost?.(post, 1); }}>Edit post</button>
+              <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onDeletePost(); }}>Delete post</button>
+              <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onSave(); }}>{saved ? 'Unsave post' : 'Save post'}</button>
+              {onCopyLink && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onCopyLink(post); }}>Copy link</button>}
+              {onShare && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onShare(); }}>Share</button>}
+              {onAddToStory && post.media_type === 'video' && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onAddToStory(post); }}>Add to Story</button>}
+              {onToggleComments && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onToggleComments(post); }}>{post.allow_comments === false ? 'Turn comments on' : 'Turn comments off'}</button>}
+              <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onEditPost?.(post, 2); }}>Manage audience</button>
+            </> : <>
+              <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onSave(); }}>{saved ? 'Unsave post' : 'Save post'}</button>
+              {onCopyLink && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onCopyLink(post); }}>Copy link</button>}
+              {onShare && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onShare(); }}>Share</button>}
+              {onAddToStory && post.media_type === 'video' && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onAddToStory(post); }}>Add to Story</button>}
+              {onReport && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onReport(); }}>Report post</button>}
+              {onRecommendationFeedback && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onRecommendationFeedback(post, 'not_interested'); }}>Not interested</button>}
+              {onRecommendationFeedback && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onRecommendationFeedback(post, 'less_like_this'); }}>Show less like this</button>}
+              {onBlock && <button type="button" role="menuitem" className="post-menu-danger" onClick={() => { setPostMenuOpen(false); onBlock(post.owner); }}>Block user</button>}
+            </>}
+          </div>}
+        </div>
       </div>
-      {showRecommendationControls && onRecommendationFeedback && <div className="recommendation-control-row">
-        <button type="button" onClick={() => { onRecommendationFeedback(post, 'not_interested'); setShowRecommendationControls(false); }}>Not interested</button>
-        <button type="button" onClick={() => { onRecommendationFeedback(post, 'less_like_this'); setShowRecommendationControls(false); }}>Show less like this</button>
-        <button type="button" onClick={() => { onRecommendationFeedback(post, 'more_like_this'); setShowRecommendationControls(false); }}>Show more like this</button>
-        <button type="button" onClick={() => { onRecommendationFeedback(post, 'hide_creator'); setShowRecommendationControls(false); }}>Hide creator</button>
-        {extractHashtags(post.content)[0] && <button type="button" onClick={() => { onRecommendationFeedback(post, 'mute_hashtag', extractHashtags(post.content)[0]); setShowRecommendationControls(false); }}>Mute #{extractHashtags(post.content)[0]}</button>}
-      </div>}
       <CaptionWithHashtags content={post.content} onHashtag={onHashtag} />
       {post.visibility === 'private' && isOwner && <span className="post-visibility">Private · followers only</span>}
       {(post.media_url || post.media_urls?.length) && (post.media_type === 'video'
-        ? <button type="button" className="reel-preview" onClick={() => onOpenReel(post.id)} aria-label="Open reel">
-          {post.thumbnail_url
-            ? <video className="post-media" poster={post.thumbnail_url} preload="none" playsInline />
-            : <FeedAutoVideo className="post-media" src={post.media_url!} />}
+        ? <div className="reel-preview" role="button" tabIndex={0} onClick={() => onOpenReel(post.id)} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpenReel(post.id); } }} aria-label="Open reel">
+          <FeedAutoVideo className="post-media" src={post.media_url!} poster={post.thumbnail_url} />
           <span><Icon name="play" /> Open reel</span>
-        </button>
+        </div>
         : <PostMediaGallery post={post} />)}
       <div className="post-actions">
-        <button className={liked ? 'action active' : 'action'} onClick={onLike}><Icon name="heart" /> <span>{post.like_count}</span></button>
-        {post.like_count > 0 && onShowLikes && (
+        <button className={liked ? 'action active' : 'action'} onClick={onLike}><Icon name="heart" /> {!post.hide_like_count && <span>{post.like_count}</span>}</button>
+        {!post.hide_like_count && post.like_count > 0 && onShowLikes && (
           <button className="action" onClick={onShowLikes} title="See who liked">Liked by</button>
         )}
-        <button className="action" onClick={() => { const opening = !showComments; setShowComments(opening); if (opening && !commentsLoaded) onLoadComments(); }}><Icon name="message" /> <span>{commentCount === null ? 'Comments' : `${commentCount} comments`}</span></button>
+        <button className="action" onClick={() => { const opening = !showComments; setShowComments(opening); if (opening && !commentsLoaded) onLoadComments(); }}><Icon name="message" /> <span>{post.allow_comments === false ? 'Comments off' : commentCount === null ? 'Comments' : `${commentCount} comments`}</span></button>
         {onShare && <button className="action" onClick={onShare}><Icon name="send" /> Share</button>}
         <button className={saved ? 'action active' : 'action'} onClick={onSave}><Icon name="bookmark" /> {saved ? 'Saved' : 'Save'}</button>
       </div>
@@ -815,10 +877,10 @@ function PostCard({
           ))}
           {!rootComments.length && <p className="muted small">Be the first to comment.</p>}
           {commentsLoaded && hasMoreComments && <button type="button" className="text-button self-start" disabled={commentsLoading} onClick={onLoadComments}>{commentsLoading ? 'Loading…' : 'Load more comments'}</button>}
-          <form className="inline-form" onSubmit={submitComment}>
+          {post.allow_comments !== false ? <form className="inline-form" onSubmit={submitComment}>
             <input value={comment} onChange={event => setComment(event.target.value)} placeholder="Write a comment" maxLength={1000} />
             <button className="button button-small" disabled={sending || !comment.trim()}>{sending ? 'Sending...' : 'Send'}</button>
-          </form>
+          </form> : <p className="muted small">The creator turned comments off for this post.</p>}
         </div>
       )}
     </article>
@@ -934,7 +996,7 @@ function ReelsViewer({
   posts, promotedJobs, sponsoredAds, onOpenJob, onFeedback, onTrack, onResetPreferences, comments, likedPosts, savedItems, following, reposts, currentUserId, startPostId, message,
   commentCounts, commentsLoaded, commentsLoading, commentsHaveMore, onLoadComments,
   reelMode, recommendationError, hasMoreReels, loadingMoreReels, onReelModeChange, onLoadMoreReels,
-  onClose, onLike, onSave, onFollow, onRepost, onShare, onComment, onProfile, onView, onError, onReport, onCopyLink, onMessage, isAdmin, startTime,
+  onClose, onLike, onSave, onFollow, onRepost, onShare, onComment, onProfile, onView, onError, onReport, onCopyLink, onMessage, isAdmin, startTime, onShareToStory, onBlock,
 }: {
   posts: Post[];
   promotedJobs: JobRecord[];
@@ -977,6 +1039,8 @@ function ReelsViewer({
   onMessage: (text: string) => void;
   isAdmin: boolean;
   startTime: number;
+  onShareToStory: (post: Post) => void;
+  onBlock: (userId: string) => void;
 }) {
   const reelPosts = posts.filter(post => post.media_type === 'video' && post.media_url);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -994,6 +1058,7 @@ function ReelsViewer({
   const [sendingComment, setSendingComment] = useState(false);
   const [volume, setVolume] = useState(1);
   const [muted, setMuted] = useState(true);
+  const [volumeOpen, setVolumeOpen] = useState(false);
   const [autoScroll, setAutoScroll] = useState(false);
   const pendingAutoAdvance = useRef(false);
   const [reelPreferencesLoaded, setReelPreferencesLoaded] = useState(false);
@@ -1015,6 +1080,7 @@ function ReelsViewer({
   const [heartBurst, setHeartBurst] = useState<{ id: number; postId: string; x: number; y: number } | null>(null);
   const [videoContextMenu, setVideoContextMenu] = useState<{ postId: string; x: number; y: number } | null>(null);
   const contextMenuRef = useRef<HTMLElement>(null);
+  const volumeControlRef = useRef<HTMLDivElement>(null);
   const longPressTimer = useRef<number | null>(null);
   const longPressOrigin = useRef<{ x: number; y: number } | null>(null);
   const longPressMoved = useRef(false);
@@ -1141,7 +1207,8 @@ function ReelsViewer({
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (event.key === 'Escape') {
-        if (videoContextMenu) setVideoContextMenu(null);
+        if (volumeOpen) setVolumeOpen(false);
+        else if (videoContextMenu) setVideoContextMenu(null);
         else if (commentPostId) setCommentPostId('');
         else onClose();
         return;
@@ -1163,7 +1230,7 @@ function ReelsViewer({
     window.addEventListener('keydown', onKeyDown);
 
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [commentPostId, videoContextMenu, onClose, activeReelId, togglePlayback]);
+  }, [commentPostId, videoContextMenu, volumeOpen, onClose, activeReelId, togglePlayback]);
 
   useEffect(() => {
     const video = videoRefs.current.get(activeReelId);
@@ -1172,6 +1239,46 @@ function ReelsViewer({
     video.volume = volume;
     video.playbackRate = playbackRate;
   }, [activeReelId, muted, playbackRate, volume]);
+
+  useEffect(() => {
+    if (!volumeOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!volumeControlRef.current?.contains(event.target as Node)) setVolumeOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => window.removeEventListener('pointerdown', onPointerDown);
+  }, [volumeOpen]);
+
+  function updateReelVolume(nextVolume: number) {
+    const normalized = Math.max(0, Math.min(1, nextVolume));
+    const nextMuted = normalized === 0;
+    setVolume(normalized);
+    setMuted(nextMuted);
+    const video = videoRefs.current.get(activeReelId);
+    if (video) {
+      video.volume = normalized;
+      video.muted = nextMuted;
+    }
+  }
+
+  function toggleReelSound() {
+    const video = videoRefs.current.get(activeReelId);
+    if (muted || volume === 0) {
+      const nextVolume = volume > 0 ? volume : 0.7;
+      setVolume(nextVolume);
+      setMuted(false);
+      if (video) {
+        video.volume = nextVolume;
+        video.muted = false;
+        void video.play().catch(error => {
+          if (error instanceof DOMException && error.name === 'NotAllowedError') setMuted(true);
+        });
+      }
+      setVolumeOpen(false);
+    } else {
+      setVolumeOpen(open => !open);
+    }
+  }
 
   useEffect(() => {
     const video = videoRefs.current.get(activeReelId);
@@ -1250,7 +1357,7 @@ function ReelsViewer({
     if (!touch) return;
     if (phase === 'start') {
       const target = event.target as HTMLElement;
-      if (target.closest('button,input,select,textarea,.reel-player-controls,.reel-action-rail,.reel-caption')) {
+      if (target.closest('button,input,select,textarea,.reel-player-controls,.reel-action-rail,.reel-caption,.reel-volume-control')) {
         lastHorizontalTouch.current = null;
         return;
       }
@@ -1275,7 +1382,7 @@ function ReelsViewer({
     if (event.button !== 0) return;
     if (phase === 'start') {
       const target = event.target as HTMLElement;
-      lastHorizontalMouse.current = target.closest('button,input,select,textarea,.reel-player-controls,.reel-action-rail,.reel-caption')
+      lastHorizontalMouse.current = target.closest('button,input,select,textarea,.reel-player-controls,.reel-action-rail,.reel-caption,.reel-volume-control')
         ? null : { x: event.clientX, y: event.clientY };
       return;
     }
@@ -1328,7 +1435,7 @@ function ReelsViewer({
   function handleVideoLongPressStart(event: ReactTouchEvent<HTMLDivElement>, post: Post) {
     if (post.id !== activeReelId) return;
     const target = event.target as HTMLElement;
-    if (target.closest('button,input,select,textarea,.reel-player-controls,.reel-action-rail,.reel-caption')) return;
+    if (target.closest('button,input,select,textarea,.reel-player-controls,.reel-action-rail,.reel-caption,.reel-volume-control')) return;
     const touch = event.changedTouches[0];
     if (!touch) return;
     longPressMoved.current = false;
@@ -1440,6 +1547,7 @@ function ReelsViewer({
   const contextMenuPost = videoContextMenu ? reelPosts.find(post => post.id === videoContextMenu.postId) : null;
   const contextMenuVideo = contextMenuPost ? videoRefs.current.get(contextMenuPost.id) : null;
   const contextCaptionsAvailable = Boolean(contextMenuVideo && Array.from(contextMenuVideo.textTracks).some(track => track.kind === 'captions' || track.kind === 'subtitles'));
+  const activeReelIndex = reelPosts.findIndex(post => post.id === activeReelId);
 
   return (
     <section className="reels-viewer" aria-label="Reels">
@@ -1472,10 +1580,10 @@ function ReelsViewer({
                 }} onContextMenu={event => handleVideoContextMenu(event, post)} onTouchStart={event => { handleHorizontalGesture(event, 'start'); handleVideoLongPressStart(event, post); }} onTouchMove={handleVideoLongPressMove} onTouchEnd={event => { handleHorizontalGesture(event, 'end'); clearVideoLongPress(); }} onTouchCancel={clearVideoLongPress} onMouseDown={event => handleHorizontalMouse(event, 'start')} onMouseUp={event => handleHorizontalMouse(event, 'end')}>
                   <video
                     className="reel-video"
-                    src={active || reelPosts[postIndex + 1]?.id === post.id ? post.media_url ?? undefined : undefined}
+                    src={active || postIndex === activeReelIndex + 1 ? post.media_url ?? undefined : undefined}
                     poster={post.thumbnail_url ?? undefined}
                     playsInline
-                    preload={active ? 'auto' : reelPosts[postIndex + 1]?.id === post.id ? 'metadata' : 'none'}
+                    preload={active ? 'auto' : postIndex === activeReelIndex + 1 ? 'metadata' : 'none'}
                     onClick={event => handleVideoTap(event, post)}
                     onPlay={event => {
                       if (!active) return;
@@ -1542,8 +1650,17 @@ function ReelsViewer({
                       else videoRefs.current.delete(post.id);
                     }}
                   />
-                  {active && videoLoading && !videoError && <div className="reel-loading" role="status">Loading video…</div>}
-                  {active && videoError && <div className="reel-loading reel-error" role="alert">{videoError}</div>}
+                  {active && videoLoading && !videoError && <div className="reel-loading reel-loading-skeleton" role="status"><span className="sr-only">Loading reel</span><i /></div>}
+                  {active && videoError && <div className="reel-loading reel-error" role="alert"><span>{videoError}</span><button type="button" onClick={() => { const video = videoRefs.current.get(post.id); setVideoError(''); setVideoLoading(true); if (video) { video.load(); void video.play().catch(() => undefined); } }}>Retry</button></div>}
+                  {active && <div className="reel-volume-control" ref={volumeControlRef}>
+                    <button type="button" className="reel-volume-button" aria-label={muted || volume === 0 ? 'Turn sound on' : 'Volume settings'} aria-expanded={volumeOpen} onClick={toggleReelSound}>
+                      <Icon name={muted || volume === 0 ? 'volume-x' : volume < 0.5 ? 'volume-low' : 'volume'} size={19} />
+                    </button>
+                    {volumeOpen && <div className="reel-volume-popover" role="group" aria-label="Reel volume control">
+                      <input aria-label="Reel volume" type="range" min="0" max="1" step="0.01" value={muted ? 0 : volume} onChange={event => updateReelVolume(Number(event.target.value))} />
+                      <output>{Math.round((muted ? 0 : volume) * 100)}%</output>
+                    </div>}
+                  </div>}
                   {active && !isPlaying && !videoError && <button className="reel-play" onClick={() => togglePlayback(post.id)} aria-label="Play reel">▶</button>}
                   {heartBurst?.postId === post.id && <span key={heartBurst.id} className="reel-heart-burst" style={{ left: heartBurst.x, top: heartBurst.y }} aria-hidden="true">♥</span>}
                   <div className="reel-player-controls">
@@ -1577,12 +1694,6 @@ function ReelsViewer({
                         const video = videoRefs.current.get(post.id);
                         if (video) video.currentTime = Math.min(video.duration || 0, video.currentTime + 10);
                       }} aria-label="Seek forward 10 seconds">+10s</button>
-                      <button onClick={() => setMuted(current => !current)} aria-label={muted ? 'Unmute' : 'Mute'} title={muted ? 'Unmute' : 'Mute'}>{muted || volume === 0 ? '🔇' : volume < 0.5 ? '🔉' : '🔊'}</button>
-                      <input aria-label="Volume" type="range" min="0" max="1" step="0.05" value={muted ? 0 : volume} onChange={event => {
-                        const nextVolume = Number(event.target.value);
-                        setVolume(nextVolume);
-                        setMuted(nextVolume === 0);
-                      }} />
                       <select aria-label="Playback speed" value={playbackRate} onChange={event => setPlaybackRate(Number(event.target.value))}>
       {[0.75, 1, 1.25, 1.5, 2].map(rate => <option key={rate} value={rate}>{rate}×</option>)}
                       </select>
@@ -1604,14 +1715,19 @@ function ReelsViewer({
                   <button className="reel-action" onClick={() => onShare(post)} aria-label="Share reel">↗<span>Share</span></button>
                   <button className={isReposted ? 'reel-action active' : 'reel-action'} onClick={() => onRepost(post.id)} aria-label="Repost reel">⟳<span>{isReposted ? 'Reposted' : `Repost${repostCount ? ` · ${repostCount}` : ''}`}</span></button>
                   <span className="reel-views" aria-label={`${post.view_count} views`}>◉ {post.view_count}</span>
+                  <button type="button" className={savedItems.has(`post:${post.id}`) ? 'reel-action active' : 'reel-action'} aria-pressed={savedItems.has(`post:${post.id}`)} onClick={() => onSave(post.id)} aria-label={savedItems.has(`post:${post.id}`) ? 'Unsave reel' : 'Save reel'}>♡<span>{savedItems.has(`post:${post.id}`) ? 'Saved' : 'Save'}</span></button>
                   {post.owner !== currentUserId && <button className="reel-follow" onClick={() => onFollow(post.owner)}>{following.has(post.owner) ? 'Following' : 'Follow'}</button>}
                   <button type="button" className="reel-more-button" aria-label="More reel options" aria-expanded={feedbackMenuId === post.id} onClick={() => setFeedbackMenuId(current => current === post.id ? '' : post.id)}>•••</button>
                 </div>
                 {feedbackMenuId === post.id && <aside className="reel-feedback-menu" aria-label="Recommendation controls">
                   <strong>Reel options</strong>
+                  <button type="button" onClick={() => { onShareToStory(post); setFeedbackMenuId(''); }}>Add to Story</button>
+                  <button type="button" onClick={() => { openCreator(post); setFeedbackMenuId(''); }}>View creator profile</button>
+                  <button type="button" onClick={() => { onShare(post); setFeedbackMenuId(''); }}>Share reel</button>
                   <button type="button" aria-pressed={savedItems.has(`post:${post.id}`)} onClick={() => { onSave(post.id); setFeedbackMenuId(''); }}>{savedItems.has(`post:${post.id}`) ? 'Remove from saved' : 'Save reel'}</button>
                   <button type="button" onClick={() => { onCopyLink(post); setFeedbackMenuId(''); }}>Copy reel link</button>
                   {post.owner !== currentUserId && <button type="button" onClick={() => { onReport(post); setFeedbackMenuId(''); }}>Report reel</button>}
+                  {post.owner !== currentUserId && <button type="button" className="danger" onClick={() => { onBlock(post.owner); setFeedbackMenuId(''); }}>Block creator</button>}
                   {post.owner !== currentUserId && following.has(post.owner) && <button type="button" onClick={() => { onFollow(post.owner); setFeedbackMenuId(''); }}>Unfollow creator</button>}
                   <button type="button" onClick={() => { onFeedback(post, 'not_interested'); setFeedbackMenuId(''); }}>Not interested</button>
                   <button type="button" onClick={() => { onFeedback(post, 'less_like_this'); setFeedbackMenuId(''); }}>Show less like this</button>
@@ -1739,19 +1855,36 @@ function ContentPreferencesPanel({ db, userId }: { db: SupabaseClient | null; us
 }
 
 function CreateDialog({
-  kind, busy, message, onClose, onSubmit, onClearMessage,
+  kind, busy, message, sharedReel = null, editingPost = null, initialDraft = null, initialStep = 0,
+  onClose, onSubmit, onClearMessage, onSavePostDraft,
 }: {
   kind: CreateKind;
   busy: boolean;
   message: string;
+  sharedReel?: Post | null;
+  editingPost?: Post | null;
+  initialDraft?: PostDraft | null;
+  initialStep?: number;
   onClose: () => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onClearMessage: () => void;
+  onSavePostDraft?: (formData: FormData, id: string | null, media: DraftMedia[], files: File[], cover: File | null, coverUrl: string | null) => Promise<PostDraft>;
 }) {
   const [selectedMedia, setSelectedMedia] = useState<File[]>([]);
   const [selectedCameraMedia, setSelectedCameraMedia] = useState<File[]>([]);
+  const [selectedCover, setSelectedCover] = useState<File | null>(null);
+  const [savedMedia, setSavedMedia] = useState<DraftMedia[]>(initialDraft?.media ?? []);
+  const [savedCoverUrl, setSavedCoverUrl] = useState(initialDraft?.cover_url ?? null);
+  const [postStep, setPostStep] = useState(Math.max(0, Math.min(4, initialStep)));
+  const [draftId, setDraftId] = useState<string | null>(initialDraft?.id ?? null);
+  const [draftSaving, setDraftSaving] = useState(false);
+  const [draftStatus, setDraftStatus] = useState('');
+  const formRef = useRef<HTMLFormElement>(null);
+  const draftSavingRef = useRef(false);
+  const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
+  const coverInputRef = useRef<HTMLInputElement>(null);
   const storyGalleryInputRef = useRef<HTMLInputElement>(null);
   const storyCameraInputRef = useRef<HTMLInputElement>(null);
   const allSelectedMedia = [...selectedMedia, ...selectedCameraMedia];
@@ -1763,6 +1896,57 @@ function CreateDialog({
   const isStory = kind === 'story';
   const isAd = kind === 'ad';
   const needsPrice = ['product', 'service', 'job'].includes(kind);
+  const existingPostMedia = editingPost
+    ? [...new Set([...(editingPost.media_urls ?? []), ...(editingPost.media_url ? [editingPost.media_url] : [])])]
+    : [];
+  const draftPreviewMedia = [...savedMedia.map(item => ({ url: item.url, type: item.media_type, name: item.name, thumbnail: item.thumbnail_url ?? null })), ...existingPostMedia.map((url, index) => ({ url, type: editingPost?.media_type ?? 'image', name: `Current media ${index + 1}`, thumbnail: editingPost?.thumbnail_url ?? null }))];
+  const coverPreviewUrl = useMemo(() => selectedCover ? URL.createObjectURL(selectedCover) : '', [selectedCover]);
+  useEffect(() => () => { if (coverPreviewUrl) URL.revokeObjectURL(coverPreviewUrl); }, [coverPreviewUrl]);
+
+  async function saveDraftNow() {
+    if (!isPost || editingPost || !onSavePostDraft || draftSavingRef.current || !formRef.current) return;
+    const formData = new FormData(formRef.current);
+    const files = [...selectedMedia, ...selectedCameraMedia];
+    const caption = String(formData.get('content') ?? '').trim();
+    if (!draftId && !caption && !files.length && !savedMedia.length && !selectedCover && !savedCoverUrl) return;
+    draftSavingRef.current = true;
+    setDraftSaving(true);
+    setDraftStatus('Saving draft…');
+    try {
+      const saved = await onSavePostDraft(formData, draftId, savedMedia, files, selectedCover, savedCoverUrl);
+      setDraftId(saved.id);
+      setSavedMedia(saved.media);
+      setSavedCoverUrl(saved.cover_url ?? null);
+      setSelectedMedia([]);
+      setSelectedCameraMedia([]);
+      setSelectedCover(null);
+      if (galleryInputRef.current) galleryInputRef.current.value = '';
+      if (cameraInputRef.current) cameraInputRef.current.value = '';
+      if (coverInputRef.current) coverInputRef.current.value = '';
+      setDraftStatus(`Draft saved · ${new Date(saved.updated_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`);
+    } catch (error) {
+      setDraftStatus(`Draft save failed: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      draftSavingRef.current = false;
+      setDraftSaving(false);
+    }
+  }
+
+  function scheduleDraftAutosave() {
+    if (!isPost || editingPost) return;
+    setDraftStatus('Unsaved changes');
+    if (draftTimerRef.current) clearTimeout(draftTimerRef.current);
+    draftTimerRef.current = setTimeout(() => { void saveDraftNow(); }, 1100);
+  }
+
+  function closeComposer() {
+    if (draftTimerRef.current) clearTimeout(draftTimerRef.current);
+    if (isPost && !editingPost && draftStatus === 'Unsaved changes') {
+      void saveDraftNow().finally(onClose);
+    } else onClose();
+  }
+
+  useEffect(() => () => { if (draftTimerRef.current) clearTimeout(draftTimerRef.current); }, []);
   const localDateTime = (hoursFromNow: number) => {
     const value = new Date(Date.now() + hoursFromNow * 60 * 60 * 1000);
     value.setMinutes(value.getMinutes() - value.getTimezoneOffset());
@@ -1772,33 +1956,80 @@ function CreateDialog({
 
   return (
     <div className="modal-backdrop" onMouseDown={onClose}>
-      <form className="card modal" onSubmit={onSubmit} onMouseDown={event => event.stopPropagation()}>
+      <form ref={formRef} className={`card modal create-dialog ${isPost ? 'create-post-dialog' : ''}`} onChange={scheduleDraftAutosave} onSubmit={event => {
+        if (isPost && postStep < 4) { event.preventDefault(); setPostStep(step => Math.min(4, step + 1)); return; }
+        if (draftTimerRef.current) clearTimeout(draftTimerRef.current);
+        onSubmit(event);
+      }} onMouseDown={event => event.stopPropagation()}>
         <div className="row">
-          <h2>{option?.label ?? 'Create'}</h2>
-          <button type="button" className="icon-button" aria-label="Close" onClick={onClose}>×</button>
+          <div><p className="eyebrow">{editingPost ? 'POST EDITOR' : initialDraft ? 'CONTINUE DRAFT' : 'CREATE'}</p><h2>{editingPost ? 'Edit post' : option?.label ?? 'Create'}</h2></div>
+          <button type="button" className="icon-button" aria-label="Close" onClick={closeComposer}>×</button>
         </div>
         <p role="status" aria-live="polite" className="status-message">{message}</p>
         {isPost ? (
           <>
-            <label className="field-label">Caption<textarea name="content" placeholder="Write a caption for your post…" required maxLength={3000} rows={5} /></label>
-            <label className="field-label">Post visibility<select name="visibility" defaultValue="public"><option value="public">Public</option><option value="private">Private · followers only</option></select></label>
-            <label className="checkbox-row"><input type="checkbox" name="allow_download" /> Allow viewers to download this video</label>
-            <div className="composer-media-actions"><button type="button" className="composer-media-button" onClick={() => galleryInputRef.current?.click()}><Icon name="plus"/> Add from gallery</button><button type="button" className="composer-media-button" onClick={() => cameraInputRef.current?.click()}><Icon name="camera"/> Take a photo</button><span className="muted tiny">Text, photos, or video</span></div>
-            <input ref={galleryInputRef} className="composer-file-input" type="file" name="media" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" multiple onChange={event => setSelectedMedia(Array.from(event.currentTarget.files ?? []))} aria-label="Choose photos or video from gallery" />
-            <input ref={cameraInputRef} className="composer-file-input" type="file" name="camera_media" accept="image/*" capture="environment" onChange={event => setSelectedCameraMedia(Array.from(event.currentTarget.files ?? []))} aria-label="Take a photo with camera" />
-            <p className="muted tiny composer-media-hint">Choose up to 10 photos, or one MP4/WebM video. Camera access depends on your device and browser.</p>
-            {allSelectedMedia.length > 0 && <div className="media-upload-previews" aria-label="Selected media previews">{allSelectedMedia.map((file, index) => file.type.startsWith('video/')
-              ? <video key={`${file.name}-${index}`} src={previewUrls[index]} controls playsInline preload="metadata" />
-              : <img key={`${file.name}-${index}`} src={previewUrls[index]} alt={`Selected image ${index + 1}`} />)}</div>}
+            <div className="create-post-stepper" aria-label="Post creation steps">{['Media', 'Details', 'Audience', 'Options', 'Publish'].map((step, index) => <button type="button" key={step} className={postStep === index ? 'active' : postStep > index ? 'complete' : ''} onClick={() => setPostStep(index)}><span>{index + 1}</span>{step}</button>)}</div>
+            <fieldset className="create-post-step" hidden={postStep !== 0}>
+              <legend>Select media</legend>
+              <div className="composer-media-actions"><button type="button" className="composer-media-button" onClick={() => galleryInputRef.current?.click()}><Icon name="plus"/> Add photos or video</button><button type="button" className="composer-media-button" onClick={() => cameraInputRef.current?.click()}><Icon name="camera"/> Take a photo</button></div>
+              <input ref={galleryInputRef} className="composer-file-input" type="file" name="media" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" multiple onChange={event => setSelectedMedia(Array.from(event.currentTarget.files ?? []))} aria-label="Choose photos or video from gallery" />
+              <input ref={cameraInputRef} className="composer-file-input" type="file" name="camera_media" accept="image/*" capture="environment" onChange={event => setSelectedCameraMedia(Array.from(event.currentTarget.files ?? []))} aria-label="Take a photo with camera" />
+              <p className="muted tiny composer-media-hint">Choose up to 10 photos, or one MP4/WebM video. Select again to replace your selection.</p>
+              {(draftPreviewMedia.length > 0 || allSelectedMedia.length > 0) && <div className="media-upload-previews" aria-label="Post media preview">
+                {draftPreviewMedia.map((item, index) => <div className="create-media-preview" key={`${item.url}-${index}`}>
+                  {item.type === 'video' ? <SignedVideo src={item.url} poster={item.thumbnail ?? undefined} muted playsInline preload="metadata" /> : <SignedImage src={item.url} alt="Saved post image preview" />}
+                  {initialDraft && <button type="button" aria-label={`Remove ${item.name}`} onClick={() => { setSavedMedia(current => current.filter(media => media.url !== item.url)); scheduleDraftAutosave(); }}>Remove</button>}
+                </div>)}
+                {allSelectedMedia.map((file, index) => <div className="create-media-preview" key={`${file.name}-${index}`}>
+                  {file.type.startsWith('video/') ? <video src={previewUrls[index]} controls playsInline preload="metadata" /> : <img src={previewUrls[index]} alt={`Selected image ${index + 1}`} />}
+                  <button type="button" aria-label={`Remove ${file.name}`} onClick={() => { if (index < selectedMedia.length) setSelectedMedia(current => current.filter((_, itemIndex) => itemIndex !== index)); else setSelectedCameraMedia(current => current.filter((_, itemIndex) => itemIndex !== index - selectedMedia.length)); }}>Remove</button>
+                </div>)}
+              </div>}
+              <label className="field-label">Cover image (optional)<input ref={coverInputRef} type="file" name="cover_media" accept="image/jpeg,image/png,image/webp,image/gif" onChange={event => setSelectedCover(event.currentTarget.files?.[0] ?? null)} /><small className="muted">Choose an image to use as the video cover.</small></label>
+              {selectedCover && coverPreviewUrl && <div className="create-cover-preview"><img src={coverPreviewUrl} alt="Selected cover preview"/><button type="button" className="text-button" onClick={() => { setSelectedCover(null); if (coverInputRef.current) coverInputRef.current.value = ''; }}>Remove cover</button></div>}
+              {!selectedCover && savedCoverUrl && <div className="create-cover-preview"><SignedImage src={savedCoverUrl} alt="Saved cover preview"/><button type="button" className="text-button" onClick={() => setSavedCoverUrl(null)}>Remove cover</button></div>}
+            </fieldset>
+            <fieldset className="create-post-step" hidden={postStep !== 1}>
+              <legend>Post details</legend>
+              <label className="field-label">Caption<textarea name="content" defaultValue={initialDraft?.content ?? editingPost?.content ?? ''} placeholder="Write a caption. Add #hashtags or @mentions…" maxLength={3000} rows={6} /></label>
+              <p className="muted tiny">Hashtags and @mentions in your caption are linked automatically.</p>
+              <label className="field-label">Location<input name="location" defaultValue={initialDraft?.location ?? editingPost?.location ?? ''} placeholder="Add a place" maxLength={160} /></label>
+              <label className="field-label">Accessibility description<input name="alt_text" defaultValue={initialDraft?.alt_text ?? editingPost?.alt_text ?? ''} placeholder="Describe the media for screen reader users" maxLength={500} /></label>
+            </fieldset>
+            <fieldset className="create-post-step" hidden={postStep !== 2}>
+              <legend>Audience and privacy</legend>
+              <label className="field-label">Who can see this post<select name="visibility" defaultValue={initialDraft?.visibility ?? editingPost?.visibility ?? 'public'}><option value="public">Public</option><option value="private">Followers</option><option value="only_me">Only me</option></select></label>
+              <div className="audience-explanations"><p><strong>Public</strong><span>Anyone can view it. Private accounts still limit access to approved followers.</span></p><p><strong>Followers</strong><span>Only approved followers can view it.</span></p><p><strong>Only me</strong><span>Only you can view it.</span></p></div>
+            </fieldset>
+            <fieldset className="create-post-step" hidden={postStep !== 3}>
+              <legend>Advanced options</legend>
+              <label className="checkbox-row"><input type="checkbox" name="allow_comments" defaultChecked={initialDraft?.allow_comments ?? editingPost?.allow_comments ?? true} /> Allow comments</label>
+              <label className="checkbox-row"><input type="checkbox" name="allow_sharing" defaultChecked={initialDraft?.allow_sharing ?? editingPost?.allow_sharing ?? true} /> Allow sharing</label>
+              <label className="checkbox-row"><input type="checkbox" name="allow_repost" defaultChecked={initialDraft?.allow_repost ?? editingPost?.allow_repost ?? true} /> Allow reposting</label>
+              <label className="checkbox-row"><input type="checkbox" name="allow_download" defaultChecked={initialDraft?.allow_download ?? editingPost?.allow_download ?? false} /> Allow video downloads where supported</label>
+              <label className="checkbox-row"><input type="checkbox" name="hide_like_count" defaultChecked={initialDraft?.hide_like_count ?? editingPost?.hide_like_count ?? false} /> Hide like counts</label>
+            </fieldset>
+            <section className="create-post-step" hidden={postStep !== 4} aria-label="Review and publish">
+              <h3>Review your post</h3>
+              <p>{initialDraft?.content || editingPost?.content || 'Your caption will appear here after you add it.'}</p>
+              <p className="muted small">{draftPreviewMedia.length + allSelectedMedia.length} media item(s) · {initialDraft?.visibility ?? editingPost?.visibility ?? 'public'} audience</p>
+              {draftStatus && <p className={draftStatus.startsWith('Draft save failed') ? 'status-message' : 'muted small'} role="status">{draftStatus}</p>}
+            </section>
+            {!draftStatus && initialDraft && <span className="sr-only">Draft opened</span>}
+            <input type="hidden" name="draft_id" value={draftId ?? ''} />
+            {draftStatus && postStep !== 4 && <p className={`draft-autosave-status ${draftStatus.startsWith('Draft save failed') ? 'error' : ''}`} role="status">{draftStatus}</p>}
           </>
         ) : isStory ? (
           <>
+            {sharedReel && <div className="story-reel-share-preview">{sharedReel.thumbnail_url ? <SignedImage src={sharedReel.thumbnail_url} alt="Reel preview"/> : sharedReel.media_url && <SignedVideo src={sharedReel.media_url} muted playsInline preload="metadata"/>}<span><strong>{sharedReel.owner_name}</strong><small>Original Reel</small><small>{sharedReel.content}</small></span></div>}
             <label className="field-label">Story text (optional)<textarea name="caption" placeholder="Add a status or caption…" maxLength={500} rows={3} /></label>
-            <div className="composer-media-actions"><button type="button" className="composer-media-button" onClick={() => storyGalleryInputRef.current?.click()}><Icon name="plus"/> Choose story media</button><button type="button" className="composer-media-button" onClick={() => storyCameraInputRef.current?.click()}><Icon name="camera"/> Capture story</button></div>
+            {!sharedReel && <div className="composer-media-actions"><button type="button" className="composer-media-button" onClick={() => storyGalleryInputRef.current?.click()}><Icon name="plus"/> Choose story media</button><button type="button" className="composer-media-button" onClick={() => storyCameraInputRef.current?.click()}><Icon name="camera"/> Capture story</button></div>}
+            {!sharedReel && <>
             <input ref={storyGalleryInputRef} className="composer-file-input" type="file" name="story_media" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" aria-label="Choose story photo or video" />
             <input ref={storyCameraInputRef} className="composer-file-input" type="file" name="story_camera" accept="image/*" capture="environment" aria-label="Take a story photo with camera" />
             <p className="muted tiny composer-media-hint">Stories expire after 24 hours. Camera access depends on your device and browser.</p>
             <label className="field-label">Add music / audio (optional)<input type="file" name="story_audio" accept="audio/*" /><span className="muted tiny">Upload audio you have permission to use. Viewers can play it with the story.</span></label>
+            </>}
           </>
         ) : isAd ? (
           <>
@@ -1931,6 +2162,12 @@ export default function Page() {
     return () => window.clearTimeout(timer);
   }, [search, session?.user.id, recordRecommendationEvent]);
   const [createKind, setCreateKind] = useState<CreateKind | null>(null);
+  const [storyReelPost, setStoryReelPost] = useState<Post | null>(null);
+  const [editingPost, setEditingPost] = useState<Post | null>(null);
+  const [postEditorStep, setPostEditorStep] = useState(0);
+  const [postDraftToEdit, setPostDraftToEdit] = useState<PostDraft | null>(null);
+  const [postDrafts, setPostDrafts] = useState<PostDraft[]>([]);
+  const [postDraftsLoading, setPostDraftsLoading] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(true);
@@ -2009,7 +2246,7 @@ export default function Page() {
   const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
   const [chatReloadToken, setChatReloadToken] = useState(0);
   const [messageDraft, setMessageDraft] = useState('');
-  const [inboxTab, setInboxTab] = useState<'general' | 'requests'>('general');
+  const [inboxTab, setInboxTab] = useState<'messages' | 'activity' | 'requests' | 'groups'>('messages');
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
   const [conversationSearch, setConversationSearch] = useState('');
   const [messageSearch, setMessageSearch] = useState('');
@@ -2174,6 +2411,7 @@ export default function Page() {
     setMessagePrivacy('everyone');
     setMessage('');
     setCreateKind(null);
+    setStoryReelPost(null);
     setMenuOpen(false);
     setAccountMenuOpen(false);
     setAccountManagerOpen(false);
@@ -2210,12 +2448,12 @@ export default function Page() {
       if (!value) return value ?? null;
       const bucket = storageBucketFromUrl(value);
       const path = bucket ? storagePathFromPublicUrl(value, bucket) : null;
-      return bucket && path ? signed.get(`${bucket}:${path}`) ?? value : value;
+      return bucket && path ? signed.get(`${bucket}:${path}`) ?? null : value;
     };
     return rows.map(row => ({
       ...row,
       media_url: sign(row.media_url),
-      media_urls: row.media_urls?.map(url => sign(url) ?? url) ?? row.media_urls,
+      media_urls: row.media_urls?.map(sign).filter((url): url is string => Boolean(url)) ?? row.media_urls,
       thumbnail_url: sign(row.thumbnail_url),
     }));
   }
@@ -2224,7 +2462,7 @@ export default function Page() {
     if (!db) return rows;
     const ownerIds = [...new Set(rows.map(post => post.owner))];
     const [profilesResult, likesResult, mediaResult] = await Promise.all([
-      db.from('profiles').select('id,name,avatar_url').in('id', ownerIds),
+      db.from('profiles').select('id,name,username,avatar_url').in('id', ownerIds),
       db.from('post_likes').select('post_id,user_id').in('post_id', rows.map(post => post.id)),
       db.from('posts').select('id,media_urls,thumbnail_url').in('id', rows.map(post => post.id)),
     ]);
@@ -2234,7 +2472,7 @@ export default function Page() {
     const badgeResult = ownerIds.length ? await db.from('profiles').select('id,verification_badge').in('id', ownerIds) : { data: [] };
     const badgeById = new Map(((badgeResult.data ?? []) as { id: string; verification_badge?: Profile['verification_badge'] }[]).map(item => [item.id, item.verification_badge]));
     const mediaById = new Map(((mediaResult.data ?? []) as { id: string; media_urls: string[]; thumbnail_url: string | null }[]).map(item => [item.id, item]));
-    const names = new Map(((profilesResult.data ?? []) as { id: string; name: string; avatar_url: string | null }[])
+    const names = new Map(((profilesResult.data ?? []) as { id: string; name: string; username: string; avatar_url: string | null }[])
       .map(item => [item.id, item]));
     const likes = (likesResult.data ?? []) as { post_id: string; user_id: string }[];
     const likeCounts = new Map<string, number>();
@@ -2244,6 +2482,7 @@ export default function Page() {
       media_urls: mediaById.get(post.id)?.media_urls ?? post.media_urls ?? (post.media_url ? [post.media_url] : []),
       thumbnail_url: mediaById.get(post.id)?.thumbnail_url ?? post.thumbnail_url ?? null,
       owner_name: names.get(post.owner)?.name ?? 'Member',
+      owner_username: names.get(post.owner)?.username,
       owner_avatar_url: names.get(post.owner)?.avatar_url ?? null,
       owner_verification_badge: badgeById.get(post.owner) ?? null,
       like_count: likeCounts.get(post.id) ?? 0,
@@ -2342,9 +2581,14 @@ export default function Page() {
       const route = params.get('view');
       const path = route && navigation.some(item => item.path === route) ? route : '/';
       setCurrentPath(path);
+      if (path === '/settings') {
+        const requestedSection = window.location.hash.slice(1);
+        if (settingsCategories.some(category => category.target === `#${requestedSection}`)) setSettingsActiveCategory(requestedSection);
+      }
       setProfileTargetId(path === '/profile' ? params.get('user') ?? '' : '');
       setReelTargetId(path === '/reels' ? params.get('reel') ?? '' : '');
       setReelResumeTime(path === '/reels' ? Math.max(0, Number(params.get('reelTime') ?? 0)) : 0);
+      setProfilePostId(path === '/' ? params.get('post') ?? '' : '');
       if (path !== '/profile') setProfileFromReels(false);
     };
     readRoute();
@@ -2354,17 +2598,44 @@ export default function Page() {
   }, []);
 
   useEffect(() => {
+    if (!db || !session || currentPath !== '/drafts') return;
+    let active = true;
+    setPostDraftsLoading(true);
+    void db.from('post_drafts').select('*').eq('owner', session.user.id).order('updated_at', { ascending: false })
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) setMessage(`Drafts could not be loaded: ${error.message}`);
+        else {
+          const drafts = (data ?? []) as PostDraft[];
+          void Promise.all(drafts.map(async (draft): Promise<PostDraft> => {
+            const media = await Promise.all(draft.media.map(async item => {
+              const { data: signed } = await db.storage.from(item.bucket).createSignedUrl(item.path, 60 * 60);
+              const thumbnailPath = item.thumbnail_url ? storagePathFromPublicUrl(item.thumbnail_url, 'posts') : null;
+              const thumbnail = thumbnailPath ? await db.storage.from('posts').createSignedUrl(thumbnailPath, 60 * 60) : null;
+              return { ...item, url: signed?.signedUrl ?? item.url, thumbnail_url: thumbnail?.data?.signedUrl ?? item.thumbnail_url };
+            }));
+            let coverUrl: string | null = draft.cover_url ?? null;
+            if (coverUrl) {
+              const path = storagePathFromPublicUrl(coverUrl, 'posts');
+              if (path) coverUrl = (await db.storage.from('posts').createSignedUrl(path, 60 * 60)).data?.signedUrl ?? coverUrl;
+            }
+            return { ...draft, media, cover_url: coverUrl };
+          })).then(setPostDrafts);
+        }
+        setPostDraftsLoading(false);
+      });
+    return () => { active = false; };
+  }, [currentPath, session?.user.id]);
+
+  useEffect(() => {
     if (currentPath !== '/settings') return;
-    const observer = new IntersectionObserver(entries => {
-      const visible = entries.filter(entry => entry.isIntersecting).sort((left, right) => right.intersectionRatio - left.intersectionRatio)[0];
-      if (visible?.target.id) setSettingsActiveCategory(visible.target.id);
-    }, { rootMargin: '-12% 0px -68% 0px', threshold: [0, 0.2, 0.5] });
-    settingsCategories.forEach(category => {
-      const sectionId = category.target.startsWith('#') ? category.target.slice(1) : '';
-      const section = sectionId ? document.getElementById(sectionId) : null;
-      if (section) observer.observe(section);
-    });
-    return () => observer.disconnect();
+    const syncSection = () => {
+      const sectionId = window.location.hash.slice(1);
+      if (settingsCategories.some(category => category.target === `#${sectionId}`)) setSettingsActiveCategory(sectionId);
+    };
+    syncSection();
+    window.addEventListener('popstate', syncSection);
+    return () => window.removeEventListener('popstate', syncSection);
   }, [currentPath]);
 
   useEffect(() => {
@@ -2435,25 +2706,35 @@ export default function Page() {
 
   const loadStories = useCallback(async (userId: string) => {
     if (!db) return;
-    const { data, error } = await db.from('stories').select('id,owner,caption,media_url,media_type,audio_url,created_at,expires_at')
+    const { data, error } = await db.from('stories').select('id,owner,caption,media_url,media_type,audio_url,shared_post_id,created_at,expires_at')
       .gt('expires_at', new Date().toISOString())
       .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(100);
     if (error) {
       setMessage(`Stories could not be loaded: ${error.message}. Apply migration 011_stories_camera.sql.`);
       return;
     }
-    const rows = (data ?? []) as Omit<Story, 'owner_name' | 'owner_avatar_url'>[];
+    const rows = (data ?? []) as Omit<Story, 'owner_name' | 'owner_avatar_url' | 'shared_reel'>[];
     const ownerIds = [...new Set(rows.map(row => row.owner))];
-    const { data: profileRows, error: profileError } = ownerIds.length
-      ? await db.from('profiles').select('id,name,avatar_url').in('id', ownerIds)
+    const sharedIds = [...new Set(rows.flatMap(row => row.shared_post_id ? [row.shared_post_id] : []))];
+    const { data: sharedRows } = sharedIds.length
+      ? await db.from('posts').select('id,owner,content,media_url,thumbnail_url,media_type').in('id', sharedIds).eq('media_type', 'video')
+      : { data: [] };
+    const sharedReels = (sharedRows ?? []) as { id: string; owner: string; content: string; media_url: string | null; thumbnail_url: string | null; media_type: string }[];
+    const allOwnerIds = [...new Set([...ownerIds, ...sharedReels.map(row => row.owner)])];
+    const { data: profileRows, error: profileError } = allOwnerIds.length
+      ? await db.from('profiles').select('id,name,avatar_url').in('id', allOwnerIds)
       : { data: [], error: null };
     if (profileError) { setMessage(`Story profiles could not be loaded: ${profileError.message}`); return; }
     const storyProfiles = new Map(((profileRows ?? []) as { id: string; name: string; avatar_url: string | null }[])
       .map(item => [item.id, item]));
+    const sharedById = new Map(sharedReels.map(row => [row.id, row]));
     setStories(rows.map(row => ({
       ...row,
       owner_name: storyProfiles.get(row.owner)?.name ?? profilesById[row.owner]?.name ?? 'Member',
       owner_avatar_url: storyProfiles.get(row.owner)?.avatar_url ?? profilesById[row.owner]?.avatar_url ?? null,
+      shared_reel: row.shared_post_id && sharedById.has(row.shared_post_id)
+        ? { ...sharedById.get(row.shared_post_id)!, owner_name: storyProfiles.get(sharedById.get(row.shared_post_id)!.owner)?.name ?? 'Member' }
+        : null,
     })));
   }, [profilesById]);
 
@@ -4670,6 +4951,117 @@ useEffect(() => {
     await removeDeviceAccount(session.user.id);
   }
 
+  async function savePostDraft(
+    formData: FormData,
+    existingId: string | null,
+    savedMedia: DraftMedia[],
+    selectedFiles: File[],
+    selectedCover: File | null,
+    savedCoverUrl: string | null,
+  ): Promise<PostDraft> {
+    if (!db || !session) throw new Error('Sign in to save a post draft.');
+    const draftId = existingId ?? crypto.randomUUID();
+    const media = [...savedMedia];
+    const uploaded: { bucket: 'posts' | 'videos'; path: string }[] = [];
+    let coverUrl = savedCoverUrl;
+    const files = selectedFiles.filter(file => file.size > 0);
+    if (media.length + files.length > 10) throw new Error('A post draft can contain up to 10 images, or one video.');
+    if (files.some(file => !(ALLOWED_POST_MEDIA_TYPES as readonly string[]).includes(file.type))) throw new Error('Choose JPG, PNG, WebP, GIF, MP4 or WebM files.');
+    const hasVideo = media.some(item => item.media_type === 'video') || files.some(file => file.type.startsWith('video/'));
+    if (hasVideo && media.length + files.length > 1) throw new Error('A video post can contain one video only.');
+    try {
+      const { data: authData } = await db.auth.getSession();
+      const accessToken = authData.session?.access_token ?? session.access_token;
+      for (const originalFile of files) {
+        const file = originalFile.type.startsWith('image/') ? await optimizePhotoForUpload(originalFile) : originalFile;
+        const mediaType = file.type.startsWith('video/') ? 'video' : 'image';
+        const bucket: 'posts' | 'videos' = mediaType === 'video' ? 'videos' : 'posts';
+        const path = `${session.user.id}/drafts/${draftId}/${crypto.randomUUID()}-${sanitizeFileName(file.name)}`;
+        await uploadStorageObject(db, bucket, path, file, accessToken);
+        uploaded.push({ bucket, path });
+        let thumbnailUrl: string | null = null;
+        if (mediaType === 'video') {
+          const thumbnail = await createVideoThumbnail(file);
+          if (thumbnail) {
+            const thumbnailPath = `${session.user.id}/drafts/${draftId}/${crypto.randomUUID()}-${sanitizeFileName(thumbnail.name)}`;
+            await uploadStorageObject(db, 'posts', thumbnailPath, thumbnail, accessToken);
+            uploaded.push({ bucket: 'posts', path: thumbnailPath });
+            thumbnailUrl = db.storage.from('posts').getPublicUrl(thumbnailPath).data.publicUrl;
+          }
+        }
+        media.push({ bucket, path, url: db.storage.from(bucket).getPublicUrl(path).data.publicUrl, media_type: mediaType, name: file.name, thumbnail_url: thumbnailUrl });
+      }
+      if (selectedCover?.size) {
+        if (!(ALLOWED_POST_MEDIA_TYPES as readonly string[]).includes(selectedCover.type) || !selectedCover.type.startsWith('image/')) throw new Error('Choose a supported image file for the cover.');
+        const cover = await optimizePhotoForUpload(selectedCover);
+        const path = `${session.user.id}/drafts/${draftId}/${crypto.randomUUID()}-${sanitizeFileName(cover.name)}`;
+        await uploadStorageObject(db, 'posts', path, cover, accessToken);
+        uploaded.push({ bucket: 'posts', path });
+        coverUrl = db.storage.from('posts').getPublicUrl(path).data.publicUrl;
+      }
+      const get = (name: string) => String(formData.get(name) ?? '').trim();
+      const draftValues = {
+        id: draftId,
+        owner: session.user.id,
+        content: get('content').slice(0, 3000),
+        visibility: (['public', 'private', 'only_me'].includes(get('visibility')) ? get('visibility') : 'public') as PostDraft['visibility'],
+        allow_comments: formData.get('allow_comments') === 'on',
+        allow_sharing: formData.get('allow_sharing') === 'on',
+        allow_repost: formData.get('allow_repost') === 'on',
+        allow_download: formData.get('allow_download') === 'on',
+        hide_like_count: formData.get('hide_like_count') === 'on',
+        location: get('location').slice(0, 160),
+        alt_text: get('alt_text').slice(0, 500),
+        media,
+        cover_url: coverUrl,
+        updated_at: new Date().toISOString(),
+      };
+      const { data, error } = await db.from('post_drafts').upsert(draftValues, { onConflict: 'id' }).select('*').single();
+      if (error) throw error;
+      const stored = data as PostDraft;
+      const savedMediaSigned = await Promise.all(stored.media.map(async item => {
+        const { data: signed } = await db.storage.from(item.bucket).createSignedUrl(item.path, 60 * 60);
+        const thumbPath = item.thumbnail_url ? storagePathFromPublicUrl(item.thumbnail_url, 'posts') : null;
+        const thumb = thumbPath ? await db.storage.from('posts').createSignedUrl(thumbPath, 60 * 60) : null;
+        return { ...item, url: signed?.signedUrl ?? item.url, thumbnail_url: thumb?.data?.signedUrl ?? item.thumbnail_url };
+      }));
+      let savedCover = stored.cover_url ?? null;
+      const coverPath = savedCover ? storagePathFromPublicUrl(savedCover, 'posts') : null;
+      if (coverPath) savedCover = (await db.storage.from('posts').createSignedUrl(coverPath, 60 * 60)).data?.signedUrl ?? savedCover;
+      const saved: PostDraft = { ...stored, media: savedMediaSigned, cover_url: savedCover };
+      setPostDrafts(current => [saved, ...current.filter(item => item.id !== saved.id)].sort((left, right) => right.updated_at.localeCompare(left.updated_at)));
+      const previous = postDrafts.find(item => item.id === saved.id);
+      const removed = (previous?.media ?? []).filter(old => !media.some(next => next.bucket === old.bucket && next.path === old.path));
+      if (removed.length) void Promise.all(removed.map(item => db.storage.from(item.bucket).remove([item.path])));
+      if (previous?.cover_url && previous.cover_url !== coverUrl) {
+        const oldPath = storagePathFromPublicUrl(previous.cover_url, 'posts');
+        if (oldPath) void db.storage.from('posts').remove([oldPath]);
+      }
+      return saved;
+    } catch (error) {
+      if (uploaded.length) await Promise.all(uploaded.map(item => db.storage.from(item.bucket).remove([item.path])));
+      throw error;
+    }
+  }
+
+  async function deletePostDraft(draft: PostDraft) {
+    if (!db || !session || draft.owner !== session.user.id) return;
+    if (!window.confirm('Delete this draft and its saved media?')) return;
+    const { error } = await db.from('post_drafts').delete().eq('id', draft.id).eq('owner', session.user.id);
+    if (error) { setMessage(`Draft could not be deleted: ${error.message}`); return; }
+    setPostDrafts(current => current.filter(item => item.id !== draft.id));
+    const paths = draft.media.flatMap(item => {
+      const ownPath = storagePathFromPublicUrl(item.url, item.bucket);
+      const thumb = item.thumbnail_url ? storagePathFromPublicUrl(item.thumbnail_url, 'posts') : null;
+      return [ownPath ? db.storage.from(item.bucket).remove([ownPath]) : Promise.resolve({ data: [], error: null }), thumb ? db.storage.from('posts').remove([thumb]) : Promise.resolve({ data: [], error: null })];
+    });
+    const coverPath = draft.cover_url ? storagePathFromPublicUrl(draft.cover_url, 'posts') : null;
+    if (coverPath) paths.push(db.storage.from('posts').remove([coverPath]));
+    const results = await Promise.all(paths);
+    const cleanupError = results.find(result => result.error)?.error;
+    setMessage(cleanupError ? `Draft deleted, but saved media cleanup failed: ${cleanupError.message}` : 'Draft deleted.');
+  }
+
   async function submitCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!db || !session) return;
@@ -4686,7 +5078,7 @@ useEffect(() => {
         .find(value => value instanceof File && value.size > 0);
       const audioValue = formData.get('story_audio');
       const audioFile = audioValue instanceof File && audioValue.size > 0 ? audioValue : null;
-      if (!(mediaFile instanceof File) && !field('caption')) {
+      if (!(mediaFile instanceof File) && !field('caption') && !storyReelPost) {
         setMessage('Add a photo, video, or status text to publish a story.');
         setBusy(false);
         return;
@@ -4723,10 +5115,16 @@ useEffect(() => {
           media_url: mediaUrl,
           media_type: mediaFile instanceof File ? (mediaFile.type.startsWith('video/') ? 'video' : 'image') : null,
           audio_url: audioUrl,
-        }).select('id,owner,caption,media_url,media_type,audio_url,created_at,expires_at').single();
+          shared_post_id: storyReelPost?.id ?? null,
+        }).select('id,owner,caption,media_url,media_type,audio_url,shared_post_id,created_at,expires_at').single();
         if (error) throw error;
         const row = data as Omit<Story, 'owner_name' | 'owner_avatar_url'>;
-        setStories(current => [{ ...row, owner_name: profile?.name ?? 'Member', owner_avatar_url: profile?.avatar_url ?? null }, ...current]);
+        setStories(current => [{
+          ...row,
+          owner_name: profile?.name ?? 'Member',
+          owner_avatar_url: profile?.avatar_url ?? null,
+          shared_reel: storyReelPost ? { id: storyReelPost.id, owner_name: storyReelPost.owner_name, content: storyReelPost.content, media_url: storyReelPost.media_url, thumbnail_url: storyReelPost.thumbnail_url ?? null } : null,
+        }, ...current]);
         setMessage('Story shared. It will disappear after 24 hours.');
         created = true;
       } catch (error) {
@@ -4749,6 +5147,9 @@ useEffect(() => {
       const uploadedObjects: { bucket: MediaBucket; path: string }[] = [];
       const mediaFiles = [...formData.getAll('media'), ...formData.getAll('camera_media')]
         .filter((value): value is File => value instanceof File && value.size > 0);
+      const draftMedia = postDraftToEdit?.media ?? [];
+      const currentMediaUrls = editingPost ? (editingPost.media_urls?.length ? editingPost.media_urls : editingPost.media_url ? [editingPost.media_url] : []) : [];
+      if (!field('content')) throw new Error('Add a caption before publishing.');
       if (mediaFiles.length) {
         if (mediaFiles.length > 10) {
           setMessage('A post can contain up to 10 images.');
@@ -4803,17 +5204,76 @@ useEffect(() => {
         }
         mediaUrl = mediaUrls[0] ?? null;
       }
+      if (!mediaFiles.length && draftMedia.length) {
+        const copied: DraftMedia[] = [];
+        for (const item of draftMedia) {
+          const destination = `${publisherId}/${item.media_type}/${crypto.randomUUID()}-${sanitizeFileName(item.name)}`;
+          const { error } = await db.storage.from(item.bucket).copy(item.path, destination);
+          if (error) throw error;
+          uploadedObjects.push({ bucket: item.bucket, path: destination });
+          let thumbnailUrl = item.thumbnail_url ?? null;
+          if (item.thumbnail_url) {
+            const thumbnailPath = storagePathFromPublicUrl(item.thumbnail_url, 'posts');
+            if (thumbnailPath) {
+              const copiedThumb = `${publisherId}/thumbnails/${crypto.randomUUID()}-${sanitizeFileName(item.name)}.jpg`;
+              const result = await db.storage.from('posts').copy(thumbnailPath, copiedThumb);
+              if (result.error) throw result.error;
+              uploadedObjects.push({ bucket: 'posts', path: copiedThumb });
+              thumbnailUrl = db.storage.from('posts').getPublicUrl(copiedThumb).data.publicUrl;
+            }
+          }
+          copied.push({ ...item, path: destination, url: db.storage.from(item.bucket).getPublicUrl(destination).data.publicUrl, thumbnail_url: thumbnailUrl });
+        }
+        mediaUrls = copied.map(item => item.url);
+        mediaUrl = mediaUrls[0] ?? null;
+        mediaType = copied[0]?.media_type ?? 'image';
+        thumbnailUrl = copied[0]?.thumbnail_url ?? null;
+      } else if (!mediaFiles.length && currentMediaUrls.length) {
+        mediaUrls = currentMediaUrls;
+        mediaUrl = currentMediaUrls[0] ?? null;
+        mediaType = editingPost?.media_type ?? 'image';
+        thumbnailUrl = editingPost?.thumbnail_url ?? null;
+      }
+      const coverValue = formData.get('cover_media');
+      if (coverValue instanceof File && coverValue.size) {
+        if (!(ALLOWED_POST_MEDIA_TYPES as readonly string[]).includes(coverValue.type) || !coverValue.type.startsWith('image/')) throw new Error('Choose a supported image for the post cover.');
+        const cover = await optimizePhotoForUpload(coverValue);
+        const path = `${publisherId}/thumbnails/${crypto.randomUUID()}-${sanitizeFileName(cover.name)}`;
+        const { data: fresh } = await db.auth.getSession();
+        await uploadStorageObject(db, 'posts', path, cover, fresh.session?.access_token ?? session.access_token);
+        uploadedObjects.push({ bucket: 'posts', path });
+        thumbnailUrl = db.storage.from('posts').getPublicUrl(path).data.publicUrl;
+      } else if (postDraftToEdit?.cover_url) {
+        const source = storagePathFromPublicUrl(postDraftToEdit.cover_url, 'posts');
+        if (source) {
+          const path = `${publisherId}/thumbnails/${crypto.randomUUID()}-${sanitizeFileName('cover.jpg')}`;
+          const { error } = await db.storage.from('posts').copy(source, path);
+          if (error) throw error;
+          uploadedObjects.push({ bucket: 'posts', path });
+          thumbnailUrl = db.storage.from('posts').getPublicUrl(path).data.publicUrl;
+        }
+      }
       setMessage('Publishing post…');
-      const { data: publishedPost, error } = await db.from('posts').insert({
+      const postValues = {
         owner: publisherId,
         content: field('content'),
         media_url: mediaUrl,
         media_urls: mediaUrls,
         thumbnail_url: thumbnailUrl,
         media_type: mediaType,
-        visibility: field('visibility') === 'private' ? 'private' : 'public',
+        visibility: ['public', 'private', 'only_me'].includes(field('visibility')) ? field('visibility') : 'public',
         allow_download: mediaType === 'video' && formData.get('allow_download') === 'on',
-      }).select('*').single();
+        allow_comments: formData.get('allow_comments') === 'on',
+        allow_sharing: formData.get('allow_sharing') === 'on',
+        allow_repost: formData.get('allow_repost') === 'on',
+        hide_like_count: formData.get('hide_like_count') === 'on',
+        location: field('location'),
+        alt_text: field('alt_text'),
+      };
+      const query = editingPost
+        ? db.from('posts').update(postValues).eq('id', editingPost.id).eq('owner', publisherId)
+        : db.from('posts').insert(postValues);
+      const { data: publishedPost, error } = await query.select('*').single();
       if (error) {
         if (uploadedObjects.length) {
           const cleanupResults = await Promise.all(uploadedObjects.map(object => db.storage.from(object.bucket).remove([object.path])));
@@ -4826,14 +5286,31 @@ useEffect(() => {
         const post: Post = {
           ...publishedPost,
           owner_name: profile?.name ?? 'Member',
+          owner_username: profile?.username,
           owner_avatar_url: profile?.avatar_url ?? null,
-          like_count: 0,
+          like_count: editingPost?.like_count ?? 0,
         };
         const [signedPost] = await signPostRows([post]);
         setPosts(current => [signedPost, ...current.filter(item => item.id !== post.id)]);
         setReelPosts(current => [signedPost, ...current.filter(item => item.id !== post.id)]);
+        setProfileItems(current => current.map(item => item.id === post.id ? signedPost : item));
         setComments(current => ({ ...current, [post.id]: [] }));
-        setMessage('Post published.');
+        if (postDraftToEdit) {
+          await db.from('post_drafts').delete().eq('id', postDraftToEdit.id).eq('owner', publisherId);
+          const oldDraftObjects = postDraftToEdit.media.flatMap(item => [
+            db.storage.from(item.bucket).remove([item.path]),
+            ...(item.thumbnail_url ? [(() => { const path = storagePathFromPublicUrl(item.thumbnail_url, 'posts'); return path ? db.storage.from('posts').remove([path]) : Promise.resolve({ data: [], error: null }); })()] : []),
+          ]);
+          if (postDraftToEdit.cover_url) {
+            const path = storagePathFromPublicUrl(postDraftToEdit.cover_url, 'posts');
+            if (path) oldDraftObjects.push(db.storage.from('posts').remove([path]));
+          }
+          await Promise.all(oldDraftObjects);
+          setPostDrafts(current => current.filter(item => item.id !== postDraftToEdit.id));
+          setPostDraftToEdit(null);
+        }
+        if (editingPost) setEditingPost(null);
+        setMessage(editingPost ? 'Post updated.' : 'Post published.');
         created = true;
       }
     } else if (createKind === 'ad') {
@@ -4902,6 +5379,7 @@ useEffect(() => {
     if (created) {
       if (createKind === 'post') window.dispatchEvent(new Event('trelqo:verified-activity-updated'));
       setCreateKind(null);
+      setStoryReelPost(null);
       await loadWorkspace(session.user.id);
     }
     } catch (error) {
@@ -5177,6 +5655,38 @@ useEffect(() => {
       .catch(() => setMessage('Could not copy the reel link. Use Share outside TRELQO to open your phone share menu.'));
   }
 
+  function copyPostLink(post: Post) {
+    const shareUrl = new URL('/', window.location.origin);
+    shareUrl.searchParams.set('post', post.id);
+    if (!navigator.clipboard) { setMessage('Clipboard access is unavailable. Use Share to send this post.'); return; }
+    void navigator.clipboard.writeText(shareUrl.toString())
+      .then(() => setMessage('Post link copied.'))
+      .catch(() => setMessage('Could not copy the post link.'));
+  }
+
+  function postCardMenuProps(post: Post) {
+    return {
+      onEditPost: (item: Post, step = 1) => { setEditingPost(item); setPostDraftToEdit(null); setPostEditorStep(step); setCreateKind('post'); },
+      onCopyLink: copyPostLink,
+      onAddToStory: (item: Post) => { setStoryReelPost(item); setCreateKind('story'); },
+      onToggleComments: togglePostComments,
+      onBlock: (userId: string) => void blockUser(userId),
+      onRecommendationFeedback: (item: Post, feedback: 'not_interested' | 'less_like_this' | 'more_like_this' | 'hide_creator' | 'mute_hashtag', tag?: string) => void applyReelFeedback(item, feedback, tag),
+    };
+  }
+
+  async function togglePostComments(post: Post) {
+    if (!db || !session || post.owner !== session.user.id) return;
+    const allowComments = post.allow_comments === false;
+    const { data, error } = await db.from('posts').update({ allow_comments: allowComments })
+      .eq('id', post.id).eq('owner', session.user.id).select('allow_comments').single();
+    if (error) { setMessage(`Comment setting could not be changed: ${error.message}`); return; }
+    setPosts(current => current.map(item => item.id === post.id ? { ...item, allow_comments: data.allow_comments } : item));
+    setReelPosts(current => current.map(item => item.id === post.id ? { ...item, allow_comments: data.allow_comments } : item));
+    setProfileItems(current => current.map(item => item.id === post.id ? { ...item, allow_comments: data.allow_comments } : item));
+    setMessage(data.allow_comments ? 'Comments are on.' : 'Comments are off.');
+  }
+
   function shareReelOnWhatsApp(post: Post) {
     const shareUrl = new URL('/', window.location.origin);
     shareUrl.searchParams.set('view', '/reels');
@@ -5388,7 +5898,7 @@ useEffect(() => {
       navigate('/messages');
       setConversationSearch('');
       setMessageSearch('');
-      setInboxTab(realStatus === 'pending' ? 'requests' : 'general');
+      setInboxTab(realStatus === 'pending' ? 'requests' : 'messages');
       setConversations(current => [conversation, ...current.filter(item => item.id !== data)]);
       setActiveConversation(data);
       setMessages([]);
@@ -5854,16 +6364,21 @@ useEffect(() => {
   async function saveAccountPrivacy(isPrivate: boolean) {
     if (!db || !session || privacySaving || profile?.is_private === isPrivate) return;
     setPrivacySaving(true);
-    const { error } = await db.from('profiles').update({ is_private: isPrivate }).eq('id', session.user.id).select('id').single();
-    if (error) setMessage(`Account privacy could not be updated: ${error.message}`);
-    else {
-      setProfile(current => current ? { ...current, is_private: isPrivate } : current);
+    try {
+      const { data, error } = await db.from('profiles').update({ is_private: isPrivate })
+        .eq('id', session.user.id).select('id,is_private').single();
+      if (error) throw error;
+      const savedPrivacy = Boolean(data.is_private);
+      setProfile(current => current ? { ...current, is_private: savedPrivacy } : current);
       setProfilesById(current => current[session.user.id]
-        ? { ...current, [session.user.id]: { ...current[session.user.id], is_private: isPrivate } }
+        ? { ...current, [session.user.id]: { ...current[session.user.id], is_private: savedPrivacy } }
         : current);
-      setMessage(isPrivate ? 'Your account is now private.' : 'Your account is now public.');
+      setMessage(savedPrivacy ? 'Your account is now private.' : 'Your account is now public.');
+    } catch (error) {
+      setMessage(`Account privacy could not be updated: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setPrivacySaving(false);
     }
-    setPrivacySaving(false);
   }
 
   async function saveAccessibilityPreference(patch: Pick<Profile, 'reduced_motion' | 'font_scale'>) {
@@ -6133,6 +6648,7 @@ useEffect(() => {
     nextUrl.searchParams.delete('user');
     nextUrl.searchParams.delete('reel');
     nextUrl.searchParams.delete('reelTime');
+    nextUrl.searchParams.delete('post');
     window.history.pushState({}, '', nextUrl);
     setCurrentPath(path);
     setProfileFromReels(false);
@@ -6170,7 +6686,7 @@ useEffect(() => {
   function openMarketplaceOrderConversation(conversationId: string, status: 'accepted' | 'pending') {
     if (!session) return;
     navigate('/messages');
-    setInboxTab(status === 'pending' ? 'requests' : 'general');
+    setInboxTab(status === 'pending' ? 'requests' : 'messages');
     setActiveConversation(conversationId);
     setMessages([]);
     setMessagesReady(false);
@@ -6198,6 +6714,16 @@ useEffect(() => {
     setMenuOpen(false);
     setAccountMenuOpen(false);
     setSidebarOpen(false);
+  }
+
+  function openSharedStoryReel(postId: string) {
+    setStoryViewerIndex(-1);
+    navigate('/reels');
+    const nextUrl = new URL(window.location.href);
+    nextUrl.searchParams.set('reel', postId);
+    window.history.replaceState({}, '', nextUrl);
+    setReelTargetId(postId);
+    setReelResumeTime(0);
   }
 
   function openProfile(profileId: string) {
@@ -6375,11 +6901,13 @@ useEffect(() => {
   const conversationQuery = normalizeSearchText(conversationSearch);
   const conversationSearchWords = conversationQuery.split(/\s+/).filter(Boolean);
   const visibleConversations = conversations.filter(conversation => {
-    const matchesTab = conversationQuery
-      ? true
-      : inboxTab === 'requests'
-        ? conversation.status === 'pending'
-        : conversation.status === 'accepted';
+    const matchesTab = inboxTab === 'requests'
+      ? conversation.status === 'pending'
+      : inboxTab === 'groups'
+        ? conversation.status === 'accepted' && conversation.is_group
+        : inboxTab === 'messages'
+          ? conversation.status === 'accepted' && !conversation.is_group
+          : false;
     const searchableConversation = normalizeSearchText(
       `${conversation.other_name} ${conversation.other_username} ${conversation.title} ${conversation.last_message}`,
     );
@@ -6398,6 +6926,20 @@ useEffect(() => {
   const viewedStats = profileStats[viewedProfileId] ?? { followers: 0, following: 0, posts: 0, reels: 0 };
   const profileGridPosts = profileItems;
   const selectedProfilePost = [...posts, ...profileItems].find(post => post.id === profilePostId);
+  useEffect(() => {
+    if (!db || !session || !profilePostId || selectedProfilePost) return;
+    let active = true;
+    void db.from('posts').select('*').eq('id', profilePostId).maybeSingle().then(async ({ data, error }) => {
+      if (!active) return;
+      if (error) { setMessage(`Post could not be opened: ${error.message}`); return; }
+      if (!data) { setMessage('This post is unavailable or you do not have permission to view it.'); return; }
+      try {
+        const [post] = await enrichPostRows([data as Post]);
+        if (active) setPosts(current => [post, ...current.filter(item => item.id !== post.id)]);
+      } catch (reason) { if (active) setMessage(`Post could not be opened: ${reason instanceof Error ? reason.message : String(reason)}`); }
+    });
+    return () => { active = false; };
+  }, [profilePostId, session?.user.id, Boolean(selectedProfilePost)]);
   const viewedProfileLinks: [string, string][] = viewedProfile ? [
     ['Website', viewedProfile.website],
     ['Instagram', viewedProfile.instagram_url],
@@ -6484,7 +7026,7 @@ useEffect(() => {
                     else if (item.action === 'upload-reel') openSidebarCreate('post');
                     else if (item.action === 'story') openSidebarCreate('story');
                   };
-                  return <button key={`${item.label}:${item.path ?? item.action}`} type="button" title={sidebarCollapsed ? item.label : undefined} aria-label={item.label} className={`nav-link ${active ? 'nav-active' : ''} ${item.action === 'create' ? 'nav-link-create' : ''}`} onClick={click}>
+                  return <button key={`${item.label}:${item.path ?? item.action}`} type="button" title={sidebarCollapsed ? item.label : undefined} aria-label={item.label} className={`nav-link ${active ? 'nav-active' : ''} ${item.action === 'create' ? 'nav-link-create' : ''} ${['/reels', '/communities'].includes(item.path ?? '') ? 'mobile-sidebar-hidden' : ''}`} onClick={click}>
                     <span className="nav-icon"><Icon name={item.icon} /></span><span className="nav-label">{item.label}</span>
                     {item.path === '/messages' && unreadConversationCount > 0 && <span className="unread-badge">{unreadConversationCount}</span>}
                     {item.path === '/notifications' && unreadNotificationCount > 0 && <span className="unread-badge">{unreadNotificationCount}</span>}
@@ -6563,6 +7105,8 @@ useEffect(() => {
               onReport={post => void reportEntity('reel', post.id, post.owner)}
               onCopyLink={copyReelLink}
               onMessage={setMessage}
+              onShareToStory={post => { setStoryReelPost(post); setCreateKind('story'); setMessage(''); }}
+              onBlock={userId => void blockUser(userId)}
               isAdmin={isAdmin}
               startTime={reelResumeTime}
             />
@@ -6679,7 +7223,13 @@ useEffect(() => {
                     {settingsCategories.filter(category => !settingsSearch.trim() || `${category.label} ${category.detail} ${category.searchTerms ?? ''}`.toLowerCase().includes(settingsSearch.trim().toLowerCase())).map(category => {
                       const sectionId = category.target.startsWith('#') ? category.target.slice(1) : '';
                       return <a key={category.label} href={category.target} className={sectionId && settingsActiveCategory === sectionId ? 'settings-nav-active' : ''} onClick={event => {
-                        if (sectionId) { event.preventDefault(); setSettingsActiveCategory(sectionId); document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+                        if (sectionId) {
+                          event.preventDefault();
+                          setSettingsActiveCategory(sectionId);
+                          const nextUrl = new URL(window.location.href);
+                          nextUrl.hash = sectionId;
+                          window.history.pushState({}, '', nextUrl);
+                        }
                         else { event.preventDefault(); navigate(category.target); }
                       }}><Icon name={category.icon}/><span><strong>{category.label}</strong><small>{category.detail}</small></span><Icon name="arrow-right"/></a>;
                     })}
@@ -6687,13 +7237,15 @@ useEffect(() => {
                   </nav>
                 </aside>
                 <div className="settings-main">
-              <div id="settings-rewards" className="settings-anchor"><RewardsPanel db={db} userId={session.user.id} /></div>
-              <section id="settings-privacy" className="account-privacy-card settings-anchor" aria-labelledby="account-privacy-title">
+              <div id="settings-rewards" className="settings-anchor" hidden={settingsActiveCategory !== 'settings-rewards'}><RewardsPanel db={db} userId={session.user.id} /></div>
+              <section id="settings-privacy" className="account-privacy-card settings-anchor" hidden={settingsActiveCategory !== 'settings-privacy'} aria-labelledby="account-privacy-title">
                 <div className="account-privacy-icon" aria-hidden="true"><Icon name="shield" /></div>
                 <div className="account-privacy-copy">
                   <p className="eyebrow">PRIVACY</p>
                   <h2 id="account-privacy-title">Private account</h2>
-                  <p className="muted small">When your account is private, only approved followers can see your posts, reels and stories. New people must send a follow request.</p>
+                  <p className="muted small">{profile?.is_private
+                    ? 'Only you and approved followers can see your posts, reels and stories. New followers must send a request for your approval.'
+                    : 'Your profile content is visible to everyone, and people can follow you without approval.'}</p>
                   <span className={`account-privacy-status ${profile?.is_private ? 'is-private' : ''}`}>{profile?.is_private ? 'Your account is private' : 'Your account is public'}</span>
                 </div>
                 <button type="button" role="switch" aria-checked={Boolean(profile?.is_private)} aria-label="Private account" className={`privacy-switch ${profile?.is_private ? 'active' : ''}`} disabled={privacySaving || !profile} onClick={() => void saveAccountPrivacy(!profile?.is_private)}>
@@ -6701,8 +7253,8 @@ useEffect(() => {
                   <span>{privacySaving ? 'Saving...' : profile?.is_private ? 'On' : 'Off'}</span>
                 </button>
               </section>
-              <div id="settings-content" className="settings-anchor"><ContentPreferencesPanel db={db} userId={session.user.id} /></div>
-              <div id="settings-accounts" className="account-settings-block settings-anchor">
+              <div id="settings-content" className="settings-anchor" hidden={settingsActiveCategory !== 'settings-content'}><ContentPreferencesPanel db={db} userId={session.user.id} /></div>
+              <div id="settings-accounts" className="account-settings-block settings-anchor" hidden={settingsActiveCategory !== 'settings-accounts'}>
                 <div className="profile-section-heading">
                   <div><h2>Accounts on this device</h2><p className="muted small">Sessions are managed by Supabase Auth. Passwords are never saved by TRELQO.</p></div>
                   <button type="button" className="button button-outline button-small" onClick={() => openAccountManager('login')}>Switch / add</button>
@@ -6723,8 +7275,8 @@ useEffect(() => {
                   <button type="button" className="text-button danger" disabled={accountBusy} onClick={() => void removeDeviceAccount(session.user.id, true)}>Log out all accounts</button>
                 </div>
               </div>
-              <div className="profile-section-heading"><div><h2>Edit your profile</h2><p className="muted">Add a photo, bio and links so people can get to know you.</p></div><button type="button" className="button button-outline button-small" onClick={() => navigate('/profile')}>View profile</button></div>
-              <form id="settings-profile" className="stack settings-anchor" key={profile?.id ?? 'profile-loading'} onSubmit={saveProfile}>
+              <div className="profile-section-heading" hidden={settingsActiveCategory !== 'settings-profile'}><div><h2>Edit your profile</h2><p className="muted">Add a photo, bio and links so people can get to know you.</p></div><button type="button" className="button button-outline button-small" onClick={() => navigate('/profile')}>View profile</button></div>
+              <form id="settings-profile" className="stack settings-anchor" hidden={settingsActiveCategory !== 'settings-profile'} key={profile?.id ?? 'profile-loading'} onSubmit={saveProfile}>
                 <div className="profile-image-grid">
                   <label className="field-label">Profile photo<input name="avatar" type="file" accept="image/jpeg,image/png,image/webp" />{profile?.avatar_url && <SignedImage className="profile-photo-preview" src={profile.avatar_url} alt="Current profile photo" />}</label>
                   <label className="field-label">Cover photo<input name="cover" type="file" accept="image/jpeg,image/png,image/webp,image/gif" />{profile?.cover_url && <SignedImage className="cover-photo-preview" src={profile.cover_url} alt="Current cover photo" />}</label>
@@ -6745,7 +7297,7 @@ useEffect(() => {
                 <label className="field-label">Other links, one URL per line<textarea name="links" defaultValue={profile?.links.join('\n') ?? ''} rows={3} placeholder={'https://portfolio.example\nhttps://shop.example'} /></label>
                 <button className="button self-start" disabled={profileSaving}>{profileSaving ? 'Saving profile…' : 'Save changes'}</button>
               </form>
-              <div id="settings-language" className="message-privacy-setting settings-anchor">
+              <div id="settings-language" className="message-privacy-setting settings-anchor" hidden={settingsActiveCategory !== 'settings-language'}>
                 <div><h3>Language & region</h3><p className="muted small">Save your preferred interface language and apply right-to-left layout for Arabic, Persian, Hebrew and Urdu.</p></div>
                 <label className="field-label">Interface language
                   <select value={appLanguage} onChange={event => void saveAppLanguage(event.target.value)}>
@@ -6754,7 +7306,7 @@ useEffect(() => {
                 </label>
                 <button type="button" className="text-button" onClick={() => void navigate('/support')}>Help & Support · Report a problem</button>
               </div>
-              <div id="settings-appearance" className="message-privacy-setting settings-anchor">
+              <div id="settings-appearance" className="message-privacy-setting settings-anchor" hidden={settingsActiveCategory !== 'settings-appearance'}>
                 <div><h3>Appearance & accessibility</h3><p className="muted small">Theme stays on this device. Text size and reduced motion are saved to your account.</p></div>
                 <button type="button" className="button button-outline button-small self-start" onClick={() => setDarkMode(current => !current)}>
                   {darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
@@ -6768,7 +7320,7 @@ useEffect(() => {
                   <span>Reduce motion</span><span className="privacy-switch-track"><span className="privacy-switch-thumb" /></span><span>{busy ? 'Saving…' : profile?.reduced_motion ? 'On' : 'Off'}</span>
                 </button>
               </div>
-              <div id="settings-messages" className="message-privacy-setting settings-anchor">
+              <div id="settings-messages" className="message-privacy-setting settings-anchor" hidden={settingsActiveCategory !== 'settings-messages'}>
                 <div><h3>Message privacy</h3><p className="muted small">Choose who may start a chat. New unestablished conversations go to Message Requests.</p></div>
                 <label className="field-label">Who can message you?
                   <select value={messagePrivacy} onChange={event => setMessagePrivacy(event.target.value as typeof messagePrivacy)}>
@@ -6780,7 +7332,7 @@ useEffect(() => {
                 </label>
                 <button className="button button-outline button-small self-start" onClick={() => void saveMessagePrivacy()}>Save message privacy</button>
               </div>
-              <div id="settings-blocked" className="message-privacy-setting settings-anchor">
+              <div id="settings-blocked" className="message-privacy-setting settings-anchor" hidden={settingsActiveCategory !== 'settings-blocked'}>
                 <div><h3>Blocked accounts</h3><p className="muted small">Blocked accounts cannot start or access conversations with you.</p></div>
                 {!blockedUsers.length && <p className="muted small">No blocked accounts.</p>}
                 {blockedUsers.map(person => <div className="blocked-account-row" key={person.id}>
@@ -6792,14 +7344,28 @@ useEffect(() => {
               </div>
             </section>
           ) : currentPath === '/messages' ? (
-            <section className={`messages-layout ${mobileChatOpen && activeConversation ? 'mobile-chat-open' : ''}`}>
+            <section className={`messages-layout inbox-layout ${mobileChatOpen && activeConversation && inboxTab !== 'activity' ? 'mobile-chat-open' : ''}`}>
               <div className="card conversation-list">
                 <div className="inbox-heading">
-                  <div><h2>Messages</h2><span className="muted small">{unreadConversationCount} unread</span></div>
+                  <div><h2>Inbox</h2><span className="muted small">{unreadConversationCount} unread messages</span></div>
                   <div className="row">
                     <button className="icon-button" aria-label="New message" title="New message" onClick={() => { setNewMessageOpen(true); setNewGroupOpen(false); }}>＋</button>
                     <button className="icon-button" aria-label="Create group chat" title="Create group chat" onClick={() => { setNewGroupOpen(true); setGroupInviteMode(false); setNewMessageOpen(false); }}>♧</button>
                   </div>
+                </div>
+                <div className="inbox-story-rail" aria-label="Stories">
+                  <button type="button" className="inbox-story" onClick={() => setCreateKind('story')} aria-label="Add a story">
+                    <span className="inbox-story-avatar"><Avatar name={profile?.name ?? 'You'} src={profile?.avatar_url}/><i aria-hidden="true">+</i></span>
+                    <span>Your story</span>
+                  </button>
+                  {storyOwnerIds.filter(ownerId => ownerId !== session.user.id).map(ownerId => {
+                    const index = stories.findIndex(story => story.owner === ownerId);
+                    const item = stories[index];
+                    return <button type="button" className="inbox-story" key={ownerId} onClick={() => setStoryViewerIndex(index)} aria-label={`View ${item.owner_name}'s story`}>
+                      <span className="inbox-story-avatar unseen"><Avatar name={item.owner_name} src={item.owner_avatar_url}/></span>
+                      <span>{item.owner_name}</span>
+                    </button>;
+                  })}
                 </div>
                 <label className="conversation-search"><span aria-hidden="true">⌕</span><input value={conversationSearch} onChange={event => setConversationSearch(event.target.value)} placeholder="Search conversations" aria-label="Search conversations" /></label>
                 {conversationSearch.trim() && <p className={conversationSearchError ? 'status-message' : 'muted small'} role={conversationSearchError ? 'alert' : 'status'}>
@@ -6810,10 +7376,12 @@ useEffect(() => {
                       : 'Search includes names, usernames, recent previews, and accepted message history.'}
                 </p>}
                 <div className="inbox-tabs" role="tablist" aria-label="Inbox">
-                  <button role="tab" aria-selected={inboxTab === 'general'} className={inboxTab === 'general' ? 'inbox-tab-active' : ''} onClick={() => setInboxTab('general')}>General</button>
+                  <button role="tab" aria-selected={inboxTab === 'messages'} className={inboxTab === 'messages' ? 'inbox-tab-active' : ''} onClick={() => setInboxTab('messages')}>Messages</button>
+                  <button role="tab" aria-selected={inboxTab === 'activity'} className={inboxTab === 'activity' ? 'inbox-tab-active' : ''} onClick={() => setInboxTab('activity')}>Activity {unreadNotificationCount > 0 && <span className="unread-badge">{unreadNotificationCount}</span>}</button>
                   <button role="tab" aria-selected={inboxTab === 'requests'} className={inboxTab === 'requests' ? 'inbox-tab-active' : ''} onClick={() => setInboxTab('requests')}>Requests {messageRequestCount > 0 && <span className="unread-badge">{messageRequestCount}</span>}</button>
+                  <button role="tab" aria-selected={inboxTab === 'groups'} className={inboxTab === 'groups' ? 'inbox-tab-active' : ''} onClick={() => setInboxTab('groups')}>Groups</button>
                 </div>
-                {!visibleConversations.length && <p className="muted small inbox-empty">{inboxTab === 'requests' ? 'No message requests.' : conversations.length ? 'No conversations here yet.' : 'Start a conversation with a registered TRELQO member.'}</p>}
+                {!visibleConversations.length && inboxTab !== 'activity' && <p className="muted small inbox-empty">{inboxTab === 'requests' ? 'No message requests.' : inboxTab === 'groups' ? 'Your group conversations will appear here.' : conversations.length ? 'No conversations here yet.' : 'Start a conversation with a registered TRELQO member.'}</p>}
                 {visibleConversations.map(conversation => (
                   <button key={conversation.id} className={`conversation-link ${activeConversation === conversation.id ? 'conversation-active' : ''}`} onClick={() => {
                     if (activeConversation !== conversation.id) {
@@ -6828,13 +7396,22 @@ useEffect(() => {
                     setMobileChatOpen(true);
                   }}>
                     <span className="conversation-avatar-wrap"><Avatar name={conversation.other_name} src={conversation.other_avatar_url} />{onlineUserIds.has(conversation.other_id) && <span className="online-dot" aria-label="Online" />}</span>
-                    <span className="conversation-copy"><strong>{conversation.other_name}</strong><small className="muted">{conversation.last_message || (conversation.status === 'pending' ? 'New message request' : 'Start chatting')}</small></span>
-                    <span className="conversation-meta">{conversation.unread_count > 0 && <span className="unread-badge">{conversation.unread_count}</span>}{isAdmin && <small className="muted">{formatDate(conversation.last_message_at)}</small>}</span>
+                    <span className="conversation-copy"><strong>{conversation.is_group ? conversation.title || conversation.other_name : conversation.other_name}</strong><small className="muted">{conversation.last_message || (conversation.status === 'pending' ? 'New message request' : conversation.is_group ? 'Group conversation' : 'Start chatting')}</small></span>
+                    <span className="conversation-meta">{conversation.last_message_at && <small className="muted">{formatDate(conversation.last_message_at)}</small>}{conversation.unread_count > 0 && <span className="unread-badge">{conversation.unread_count}</span>}</span>
                   </button>
                 ))}
               </div>
-              <div className="card chat-panel">
-                {activeConversation ? (
+              <div className={`card chat-panel ${inboxTab === 'activity' ? 'inbox-activity-panel' : ''}`}>
+                {inboxTab === 'activity' ? (
+                  <NotificationsSection
+                    notifications={notifications}
+                    followRequests={followRequests}
+                    onMarkRead={id => void markNotificationRead(id)}
+                    onMarkAllRead={() => void markAllNotificationsRead()}
+                    onRespondFollowRequest={(reqId, accept) => void respondFollowRequest(reqId, accept)}
+                    onOpenTarget={openNotificationTarget}
+                  />
+                ) : activeConversation ? (
                   <>
                     <div className="chat-heading">
                       <button className="mobile-chat-back" onClick={() => setMobileChatOpen(false)} aria-label="Back to inbox">‹ Inbox</button>
@@ -7056,7 +7633,7 @@ useEffect(() => {
                   {posts.filter(post => savedItems.has(`post:${post.id}`) && post.media_type !== 'video').map(post => (
                     <PostCard key={post.id} post={post} comments={comments[post.id] ?? []} commentCount={commentCounts[post.id] ?? null} commentsLoaded={commentsLoaded.has(post.id)} commentsLoading={commentsLoading.has(post.id)} hasMoreComments={commentsHaveMore[post.id] ?? false} onLoadComments={() => void loadPostComments(post.id)} liked={likedPosts.has(post.id)} saved following={following.has(post.owner)} canFollow={post.owner !== session.user.id} isOwner={post.owner === session.user.id} currentUserId={session.user.id}
                       onLike={() => void toggleLike(post)} onSave={() => void toggleSaved('post', post.id)}
-                      onFollow={() => void toggleFollow(post.owner)} onComment={(content, parentId) => addComment(post.id, content, parentId)} onDeletePost={() => void deletePost(post)} onDeleteComment={commentId => void deleteComment(post.id, commentId)} onProfile={openProfile} onOpenReel={openReel} onShare={() => shareReel(post)} onShowLikes={() => void showPostLikes(post.id)} onReport={() => void reportEntity('post', post.id, post.owner)} onHashtag={tag => searchForHashtag(tag, true)} onRecommendationFeedback={(item, feedback, tag) => void applyReelFeedback(item, feedback, tag)} />
+                      onFollow={() => void toggleFollow(post.owner)} onComment={(content, parentId) => addComment(post.id, content, parentId)} onDeletePost={() => void deletePost(post)} onDeleteComment={commentId => void deleteComment(post.id, commentId)} onProfile={openProfile} onOpenReel={openReel} onShare={() => shareReel(post)} onShowLikes={() => void showPostLikes(post.id)} onReport={() => void reportEntity('post', post.id, post.owner)} onHashtag={tag => searchForHashtag(tag, true)} {...postCardMenuProps(post)} />
                   ))}
                   {!posts.some(post => savedItems.has(`post:${post.id}`) && post.media_type !== 'video') && <EmptyState title="No saved posts" text="Save posts from the feed to view them here." />}
                 </div>
@@ -7066,12 +7643,21 @@ useEffect(() => {
                   {posts.filter(post => savedItems.has(`post:${post.id}`) && post.media_type === 'video').map(post => (
                     <PostCard key={post.id} post={post} comments={comments[post.id] ?? []} commentCount={commentCounts[post.id] ?? null} commentsLoaded={commentsLoaded.has(post.id)} commentsLoading={commentsLoading.has(post.id)} hasMoreComments={commentsHaveMore[post.id] ?? false} onLoadComments={() => void loadPostComments(post.id)} liked={likedPosts.has(post.id)} saved following={following.has(post.owner)} canFollow={post.owner !== session.user.id} isOwner={post.owner === session.user.id} currentUserId={session.user.id}
                       onLike={() => void toggleLike(post)} onSave={() => void toggleSaved('post', post.id)}
-                      onFollow={() => void toggleFollow(post.owner)} onComment={(content, parentId) => addComment(post.id, content, parentId)} onDeletePost={() => void deletePost(post)} onDeleteComment={commentId => void deleteComment(post.id, commentId)} onProfile={openProfile} onOpenReel={openReel} onShare={() => shareReel(post)} onShowLikes={() => void showPostLikes(post.id)} onReport={() => void reportEntity('reel', post.id, post.owner)} onHashtag={tag => searchForHashtag(tag, true)} onRecommendationFeedback={(item, feedback, tag) => void applyReelFeedback(item, feedback, tag)} />
+                      onFollow={() => void toggleFollow(post.owner)} onComment={(content, parentId) => addComment(post.id, content, parentId)} onDeletePost={() => void deletePost(post)} onDeleteComment={commentId => void deleteComment(post.id, commentId)} onProfile={openProfile} onOpenReel={openReel} onShare={() => shareReel(post)} onShowLikes={() => void showPostLikes(post.id)} onReport={() => void reportEntity('reel', post.id, post.owner)} onHashtag={tag => searchForHashtag(tag, true)} {...postCardMenuProps(post)} />
                   ))}
                   {!posts.some(post => savedItems.has(`post:${post.id}`) && post.media_type === 'video') && <EmptyState title="No saved reels" text="Save reels while watching to find them here." />}
                 </div>
               }
             />
+          ) : currentPath === '/drafts' ? (
+            <section className="post-drafts-page">
+              <div className="post-drafts-heading"><div><p className="eyebrow">YOUR CONTENT</p><h2>Post drafts</h2><p className="muted small">Continue editing a saved post whenever you’re ready.</p></div><button type="button" className="button" onClick={() => { setEditingPost(null); setPostDraftToEdit(null); setCreateKind('post'); }}>Create post</button></div>
+              {postDraftsLoading ? <div className="post-drafts-grid" aria-label="Loading drafts">{[0,1,2].map(item => <div className="post-draft-skeleton" key={item}/>)}</div> : postDrafts.length ? <div className="post-drafts-grid">{postDrafts.map(draft => <article className="card post-draft-card" key={draft.id}>
+                {draft.media[0] && (draft.media[0].media_type === 'video' ? <video className="post-draft-thumb" src={draft.media[0].url} poster={draft.media[0].thumbnail_url ?? undefined} muted playsInline preload="metadata"/> : <SignedImage className="post-draft-thumb" src={draft.media[0].url} alt="Draft preview"/>)}
+                <div className="post-draft-copy"><span className="muted tiny">Updated {formatDate(draft.updated_at)}</span><p>{draft.content || 'Untitled post'}</p><small className="muted">{draft.media.length} media · {draft.visibility === 'private' ? 'Followers' : draft.visibility === 'only_me' ? 'Only me' : 'Public'}</small></div>
+                <div className="post-draft-actions"><button type="button" className="button button-small" onClick={() => { setPostDraftToEdit(draft); setEditingPost(null); setCreateKind('post'); }}>Continue editing</button><button type="button" className="text-button danger" onClick={() => void deletePostDraft(draft)}>Delete</button></div>
+              </article>)}</div> : <div className="card post-drafts-empty"><EmptyState title="No drafts yet" text="Your saved post drafts will appear here."/><button type="button" className="button button-small" onClick={() => { setPostDraftToEdit(null); setCreateKind('post'); }}>Create a post</button></div>}
+            </section>
           ) : currentPath === '/communities' || currentPath === '/events' || currentPath === '/business' ? (
             <section className="stack">
               {currentPath === '/business' && <div className="card info-card"><strong>Your business presence</strong><p className="muted small">Create a business page to describe what you do and help customers find you.</p><button className="button button-small self-start" onClick={() => setCreateKind('business')}>Create business page</button></div>}
@@ -7149,7 +7735,7 @@ useEffect(() => {
                           <PostCard post={post} comments={comments[post.id] ?? []} commentCount={commentCounts[post.id] ?? null} commentsLoaded={commentsLoaded.has(post.id)} commentsLoading={commentsLoading.has(post.id)} hasMoreComments={commentsHaveMore[post.id] ?? false} onLoadComments={() => void loadPostComments(post.id)} liked={likedPosts.has(post.id)}
                             saved={savedItems.has(`post:${post.id}`)} following={following.has(post.owner)} canFollow={post.owner !== session.user.id} isOwner={post.owner === session.user.id} currentUserId={session.user.id}
                             onLike={() => void toggleLike(post)} onSave={() => void toggleSaved('post', post.id)}
-                            onFollow={() => void toggleFollow(post.owner)} onComment={(content, parentId) => addComment(post.id, content, parentId)} onDeletePost={() => void deletePost(post)} onDeleteComment={commentId => void deleteComment(post.id, commentId)} onProfile={openProfile} onOpenReel={openReel} onShare={() => shareReel(post)} onShowLikes={() => void showPostLikes(post.id)} onReport={() => void reportEntity(post.media_type === 'video' ? 'reel' : 'post', post.id, post.owner)} onHashtag={tag => searchForHashtag(tag)} onRecommendationFeedback={(item, feedback, tag) => void applyReelFeedback(item, feedback, tag)} />
+                            onFollow={() => void toggleFollow(post.owner)} onComment={(content, parentId) => addComment(post.id, content, parentId)} onDeletePost={() => void deletePost(post)} onDeleteComment={commentId => void deleteComment(post.id, commentId)} onProfile={openProfile} onOpenReel={openReel} onShare={() => shareReel(post)} onShowLikes={() => void showPostLikes(post.id)} onReport={() => void reportEntity(post.media_type === 'video' ? 'reel' : 'post', post.id, post.owner)} onHashtag={tag => searchForHashtag(tag)} {...postCardMenuProps(post)} />
                           {ad && <SponsoredAdCard key={`post-ad-${index}-${ad.id}`} ad={ad} placement="feed" />}
                           {index === 1 && reelPosts.length > 0 && <section className="suggested-reels" aria-label="Suggested reels">
                             <div className="suggested-reels-heading"><strong>Suggested reels</strong><button type="button" onClick={() => navigate('/reels')}>See all</button></div>
@@ -7202,6 +7788,12 @@ useEffect(() => {
           </div>
           {activeStory.caption && activeStory.media_url && <p className="story-caption">{activeStory.caption}</p>}
           {activeStory.audio_url && <div className="story-audio"><span>♪ Music / audio</span><SignedAudio src={activeStory.audio_url} /></div>}
+          {activeStory.shared_reel && <article className="story-shared-reel">
+            {activeStory.shared_reel.thumbnail_url
+              ? <SignedImage src={activeStory.shared_reel.thumbnail_url} alt="Shared Reel preview" />
+              : activeStory.shared_reel.media_url && <SignedVideo src={activeStory.shared_reel.media_url} muted playsInline preload="metadata" />}
+            <div><strong>Original Reel by {activeStory.shared_reel.owner_name}</strong>{activeStory.shared_reel.content && <p>{activeStory.shared_reel.content}</p>}<button type="button" className="button button-small" onClick={() => openSharedStoryReel(activeStory.shared_reel!.id)}>Watch original Reel</button></div>
+          </article>}
           <div className="row story-navigation">
             <button type="button" className="button button-outline button-small" disabled={storyViewerIndex <= 0} onClick={() => setStoryViewerIndex(index => Math.max(0, index - 1))}>Previous</button>
             <span className="muted tiny">{storyViewerIndex + 1} / {stories.length}</span>
@@ -7283,7 +7875,7 @@ useEffect(() => {
           </button>
         </section>
       </div>}
-      {createKind && <CreateDialog kind={createKind} busy={busy} message={message} onClearMessage={clearMessage} onClose={() => setCreateKind(null)} onSubmit={event => void submitCreate(event)} />}
+      {createKind && <CreateDialog kind={createKind} busy={busy} message={message} sharedReel={storyReelPost} editingPost={editingPost} initialDraft={postDraftToEdit} initialStep={postEditorStep} onSavePostDraft={savePostDraft} onClearMessage={clearMessage} onClose={() => { setCreateKind(null); setStoryReelPost(null); setEditingPost(null); setPostDraftToEdit(null); setPostEditorStep(0); }} onSubmit={event => void submitCreate(event)} />}
       {accountManagerOpen && <div className="modal-backdrop" role="presentation" onClick={closeAccountManager}>
         <section className="modal card account-manager-modal" role="dialog" aria-modal="true" aria-label="Manage accounts" onClick={event => event.stopPropagation()}>
           <div className="profile-section-heading">
@@ -7324,7 +7916,7 @@ useEffect(() => {
           <PostCard post={selectedProfilePost} comments={comments[selectedProfilePost.id] ?? []} commentCount={commentCounts[selectedProfilePost.id] ?? null} commentsLoaded={commentsLoaded.has(selectedProfilePost.id)} commentsLoading={commentsLoading.has(selectedProfilePost.id)} hasMoreComments={commentsHaveMore[selectedProfilePost.id] ?? false} onLoadComments={() => void loadPostComments(selectedProfilePost.id)} liked={likedPosts.has(selectedProfilePost.id)}
             saved={savedItems.has(`post:${selectedProfilePost.id}`)} following={following.has(selectedProfilePost.owner)} canFollow={selectedProfilePost.owner !== session.user.id} isOwner={selectedProfilePost.owner === session.user.id} currentUserId={session.user.id}
             onLike={() => void toggleLike(selectedProfilePost)} onSave={() => void toggleSaved('post', selectedProfilePost.id)}
-            onFollow={() => void toggleFollow(selectedProfilePost.owner)} onComment={content => addComment(selectedProfilePost.id, content)} onDeletePost={() => void deletePost(selectedProfilePost)} onDeleteComment={commentId => void deleteComment(selectedProfilePost.id, commentId)} onProfile={openProfile} onOpenReel={openReel} />
+            onFollow={() => void toggleFollow(selectedProfilePost.owner)} onComment={content => addComment(selectedProfilePost.id, content)} onDeletePost={() => void deletePost(selectedProfilePost)} onDeleteComment={commentId => void deleteComment(selectedProfilePost.id, commentId)} onProfile={openProfile} onOpenReel={openReel} onShare={() => shareReel(selectedProfilePost)} {...postCardMenuProps(selectedProfilePost)} />
           <div className="profile-detail-actions">
             <button className="button button-outline button-small" onClick={() => void toggleRepost(selectedProfilePost.id)}>
               {postReposts.some(item => item.post_id === selectedProfilePost.id && item.user_id === session.user.id) ? 'Remove repost' : 'Repost'}
@@ -7372,7 +7964,9 @@ useEffect(() => {
         </section>
       </div>}
       <nav className="mobile-nav" aria-label="Mobile navigation">
-        {navigation.filter(item => ['/', '/explore', '/reels', '/messages', '/profile'].includes(item.path)).map(item => <button key={item.path} className={currentPath === item.path ? 'mobile-nav-active' : ''} onClick={() => navigate(item.path)}><span className="mobile-nav-icon-wrap"><Icon name={navigationIcons[item.path]} />{item.path === '/messages' && unreadConversationCount > 0 && <span className="nav-message-count">{unreadConversationCount}</span>}</span>{item.label}</button>)}
+        {navigation.filter(item => ['/', '/explore'].includes(item.path)).map(item => <button key={item.path} className={currentPath === item.path ? 'mobile-nav-active' : ''} onClick={() => navigate(item.path)}><span className="mobile-nav-icon-wrap"><Icon name={navigationIcons[item.path]} /></span>{item.path === '/explore' ? 'Search' : item.label}</button>)}
+        <button type="button" className="mobile-nav-create" onClick={() => setCreateKind('post')}><span className="mobile-nav-icon-wrap"><Icon name="plus" /></span>Create</button>
+        {navigation.filter(item => ['/reels', '/communities', '/profile'].includes(item.path)).map(item => <button key={item.path} className={currentPath === item.path ? 'mobile-nav-active' : ''} onClick={() => navigate(item.path)}><span className="mobile-nav-icon-wrap"><Icon name={navigationIcons[item.path]} /></span>{item.path === '/communities' ? 'Community' : item.label}</button>)}
       </nav>
     </div>
   );

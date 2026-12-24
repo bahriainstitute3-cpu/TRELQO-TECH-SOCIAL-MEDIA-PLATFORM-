@@ -445,7 +445,7 @@ export function MarketplaceSection({
   ));
 
   return (
-    <section className="stack">
+    <section className="stack marketplace-section">
       <div className="location-bar">
         <span> <strong>{userCity ? `Showing products in ${userCity}, ${userCountry}` : 'Showing all products · choose a location to filter'}</strong></span>
         <select aria-label="Your country" value={userCountry || DEFAULT_COUNTRY} onChange={e => onCountryChange(e.target.value)}>

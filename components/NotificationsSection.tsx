@@ -1,5 +1,7 @@
 'use client';
 
+import { useState } from 'react';
+
 import type { FollowRequestRecord, NotificationRecord } from '../lib/types';
 
 type Props = {
@@ -19,7 +21,13 @@ export function NotificationsSection({
   onRespondFollowRequest,
   onOpenTarget,
 }: Props) {
+  const [filter, setFilter] = useState<'all' | 'follows' | 'engagement'>('all');
   const unreadCount = notifications.filter(n => !n.is_read).length;
+  const visibleNotifications = notifications.filter(notification => {
+    if (filter === 'follows') return ['new_follower', 'follow_request', 'follow_accepted'].includes(notification.kind);
+    if (filter === 'engagement') return ['post_like', 'post_comment', 'comment_reply'].includes(notification.kind);
+    return true;
+  });
 
   return (
     <section className="stack">
@@ -33,6 +41,12 @@ export function NotificationsSection({
             Mark all as read
           </button>
         )}
+      </div>
+
+      <div className="activity-filters" role="tablist" aria-label="Activity filters">
+        {([['all', 'All activity'], ['follows', 'Follows'], ['engagement', 'Likes & comments']] as const).map(([key, label]) => (
+          <button key={key} type="button" role="tab" aria-selected={filter === key} className={filter === key ? 'activity-filter-active' : ''} onClick={() => setFilter(key)}>{label}</button>
+        ))}
       </div>
 
       {followRequests.length > 0 && (
@@ -52,14 +66,14 @@ export function NotificationsSection({
       )}
 
       <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
-        {!notifications.length ? (
+        {!visibleNotifications.length ? (
           <div className="empty-state">
             <span className="empty-icon">◈</span>
-            <h2>You&apos;re all caught up</h2>
-            <p className="muted">Followers, likes, comments, messages, orders, bookings, and applications will appear here in real time.</p>
+            <h2>{notifications.length ? 'No activity in this filter' : 'You&apos;re all caught up'}</h2>
+            <p className="muted">{notifications.length ? 'Try another activity filter.' : 'Followers, likes, comments, messages, orders, bookings, and applications will appear here in real time.'}</p>
           </div>
         ) : (
-          notifications.map(n => (
+          visibleNotifications.map(n => (
             <div className={`notif-row ${n.is_read ? '' : 'unread'}`} key={n.id}>
               {!n.is_read && <span className="notif-dot" aria-hidden="true" />}
               <div className="grow" style={{ cursor: n.target_type ? 'pointer' : 'default' }} onClick={() => { if (!n.is_read) onMarkRead(n.id); onOpenTarget(n); }}>

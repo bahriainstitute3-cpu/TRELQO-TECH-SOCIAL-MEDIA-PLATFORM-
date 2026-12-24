@@ -54,6 +54,8 @@ export function ServicesSection({
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('');
+  const [maxPrice, setMaxPrice] = useState('');
+  const [sortBy, setSortBy] = useState<'newest' | 'price_asc' | 'price_desc'>('newest');
   const [selectedService, setSelectedService] = useState<ServiceCatalogRecord | null>(null);
   const [serviceFormOpen, setServiceFormOpen] = useState(false);
   const [editingService, setEditingService] = useState<ServiceCatalogRecord | null>(null);
@@ -233,18 +235,21 @@ export function ServicesSection({
 
   const filteredServices = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list = services.filter(s => {
+    let list = services.filter(s => {
       if (s.availability_status !== 'available') return false;
       if (!userCity || (s.delivery_method !== 'remote' && !matchesExactCatalogLocation(s, userCity, userCountry))) return false;
       if (category && s.category !== category) return false;
+      if (maxPrice && s.price > Number(maxPrice)) return false;
       if (q && !`${s.title} ${s.description} ${s.category} ${s.city}`.toLowerCase().includes(q)) return false;
       return true;
     });
+    if (sortBy === 'price_asc') list = [...list].sort((a, b) => a.price - b.price);
+    else if (sortBy === 'price_desc') list = [...list].sort((a, b) => b.price - a.price);
     return list;
-  }, [services, search, category, userCity, userCountry]);
+  }, [services, search, category, maxPrice, sortBy, userCity, userCountry]);
 
   return (
-    <section className="stack">
+    <section className="stack services-section">
       <div className="location-bar">
         <span>📍 <strong>{userCity ? `Showing services for ${userCity}` : 'Set your location to begin'}</strong></span>
         <select aria-label="Your country" value={userCountry || DEFAULT_COUNTRY} onChange={e => onCountryChange(e.target.value)}>
@@ -297,6 +302,10 @@ export function ServicesSection({
             <select value={category} onChange={e => setCategory(e.target.value)}>
               <option value="">All categories</option>
               {SERVICE_CATEGORIES.map(c => <option key={c}>{c}</option>)}
+            </select>
+            <input type="number" min="0" value={maxPrice} onChange={e => setMaxPrice(e.target.value)} placeholder="Max price (Rs)" aria-label="Maximum service price" />
+            <select value={sortBy} onChange={e => setSortBy(e.target.value as typeof sortBy)} aria-label="Sort services">
+              <option value="newest">Newest</option><option value="price_asc">Price: Low to High</option><option value="price_desc">Price: High to Low</option>
             </select>
           </div>
           {loading ? <p className="muted">Loading services…</p> : !filteredServices.length ? (

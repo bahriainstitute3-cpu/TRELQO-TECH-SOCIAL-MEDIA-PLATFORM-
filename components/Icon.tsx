@@ -5,7 +5,8 @@ export type IconName =
   | 'message' | 'bookmark' | 'user' | 'users' | 'calendar' | 'building'
   | 'megaphone' | 'settings' | 'shield' | 'life-buoy' | 'trophy' | 'plus'
   | 'menu' | 'close' | 'heart' | 'send' | 'more' | 'play' | 'camera'
-  | 'check' | 'arrow-up-right' | 'arrow-left' | 'arrow-right' | 'arrow-down' | 'link' | 'share' | 'sun' | 'moon';
+  | 'check' | 'arrow-up-right' | 'arrow-left' | 'arrow-right' | 'arrow-down' | 'link' | 'share' | 'sun' | 'moon'
+  | 'volume' | 'volume-low' | 'volume-x';
 
 const shape: Record<IconName, ReactNode> = {
   home: <><path d="m3 10 9-7 9 7"/><path d="M5 9v11h14V9M9 20v-6h6v6"/></>,
@@ -42,6 +43,9 @@ const shape: Record<IconName, ReactNode> = {
   share: <><path d="M12 16V3m-5 5 5-5 5 5"/><path d="M5 13v7h14v-7"/></>,
   sun: <><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></>,
   moon: <><path d="M20.5 15.3A8.5 8.5 0 0 1 8.7 3.5 8.7 8.7 0 1 0 20.5 15.3Z"/></>,
+  volume: <><path d="M11 5 6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7m3-10a9 9 0 0 1 0 13"/></>,
+  'volume-low': <><path d="M11 5 6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7"/></>,
+  'volume-x': <><path d="M11 5 6 9H3v6h3l5 4zM16 9l5 6m0-6-5 6"/></>,
 };
 
 export function Icon({ name, size = 20, strokeWidth = 1.8, className }: { name: IconName; size?: number; strokeWidth?: number; className?: string }) {
