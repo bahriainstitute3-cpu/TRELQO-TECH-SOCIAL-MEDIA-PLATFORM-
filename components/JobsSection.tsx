@@ -1,5 +1,7 @@
 'use client';
 
+import { AppForm, FormInput, FormSelect, FormTextarea } from './FormControls';
+
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
@@ -125,7 +127,7 @@ export function JobsSection({
       if (logoInput?.files?.[0] && logoInput.files[0].size > 0) {
         const f = logoInput.files[0];
         const path = `jobs/${crypto.randomUUID()}-${sanitizeFileName(f.name)}`;
-        const { error } = await db.storage.from('trelqo-catalog').upload(path, f, { contentType: f.type });
+        const { error } = await db.storage.from('trelqo-catalog').upload(path, f, { contentType: f.type, cacheControl: '31536000', upsert: false });
         if (error) throw error;
         logoUrl = db.storage.from('trelqo-catalog').getPublicUrl(path).data.publicUrl;
       }
@@ -207,17 +209,17 @@ export function JobsSection({
       {tab === 'browse' ? (
         <>
           <div className="filter-bar">
-            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search roles, skills, companies…" />
-            <select value={category} onChange={e => setCategory(e.target.value)}>
+            <FormInput value={search} onChange={e => setSearch(e.target.value)} placeholder="Search roles, skills, companies…" />
+            <FormSelect value={category} onChange={e => setCategory(e.target.value)}>
               <option value="">All categories</option>
               {JOB_CATEGORIES.map(c => <option key={c}>{c}</option>)}
-            </select>
-            <select value={workMode} onChange={e => setWorkMode(e.target.value)}>
+            </FormSelect>
+            <FormSelect value={workMode} onChange={e => setWorkMode(e.target.value)}>
               <option value="">Any mode</option>
               <option value="remote">Remote</option>
               <option value="onsite">Onsite</option>
               <option value="hybrid">Hybrid</option>
-            </select>
+            </FormSelect>
           </div>
           {loading ? <p className="muted">Loading jobs…</p> : !filteredJobs.length ? (
             <div className="card empty-state"><span className="empty-icon">▣</span><h2>No jobs available</h2><p className="muted">Official TRELQO TECH career openings will appear here.</p></div>
@@ -305,69 +307,69 @@ export function JobsSection({
 
       {applyJob && (
         <div className="modal-backdrop" role="presentation" onClick={() => setApplyJob(null)}>
-          <form className="modal card detail-modal stack" onSubmit={e => void submitApplication(e)} onClick={e => e.stopPropagation()}>
+          <AppForm className="modal card detail-modal stack" onSubmit={e => void submitApplication(e)} onClick={e => e.stopPropagation()}>
             <div className="row"><div><span className="eyebrow">Apply for role</span><h2>{applyJob.title}</h2></div><button type="button" className="icon-button" onClick={() => setApplyJob(null)}>×</button></div>
             <div className="form-grid-2">
-              <label className="field-label">Full name<input name="full_name" required minLength={2} /></label>
-              <label className="field-label">Email address<input name="email" type="email" required defaultValue={userEmail} /></label>
-              <label className="field-label">Phone number<input name="phone" required minLength={7} /></label>
-              <label className="field-label">City<input name="city" required /></label>
-              <label className="field-label">Education<input name="education" required /></label>
-              <label className="field-label">Current position<input name="current_position" /></label>
-              <label className="field-label">Experience<input name="experience" placeholder="e.g. 2 years" required /></label>
-              <label className="field-label">Skills<input name="skills" placeholder="React, TypeScript, SQL…" required /></label>
+              <label className="field-label">Full name<FormInput name="full_name" required minLength={2} /></label>
+              <label className="field-label">Email address<FormInput name="email" type="email" required defaultValue={userEmail} /></label>
+              <label className="field-label">Phone number<FormInput name="phone" required minLength={7} /></label>
+              <label className="field-label">City<FormInput name="city" required /></label>
+              <label className="field-label">Education<FormInput name="education" required /></label>
+              <label className="field-label">Current position<FormInput name="current_position" /></label>
+              <label className="field-label">Experience<FormInput name="experience" placeholder="e.g. 2 years" required /></label>
+              <label className="field-label">Skills<FormInput name="skills" placeholder="React, TypeScript, SQL…" required /></label>
             </div>
-            <label className="field-label">Portfolio URL (instead of CV upload)<input name="portfolio_url" type="text" inputMode="url" placeholder="https://your-portfolio.com" required /></label>
+            <label className="field-label">Portfolio URL (instead of CV upload)<FormInput name="portfolio_url" type="text" inputMode="url" placeholder="https://your-portfolio.com" required /></label>
             <div className="form-grid-2">
-              <label className="field-label">LinkedIn URL<input name="linkedin_url" type="text" inputMode="url" placeholder="https://linkedin.com/in/..." /></label>
-              <label className="field-label">GitHub URL<input name="github_url" type="text" inputMode="url" placeholder="https://github.com/..." /></label>
+              <label className="field-label">LinkedIn URL<FormInput name="linkedin_url" type="text" inputMode="url" placeholder="https://linkedin.com/in/..." /></label>
+              <label className="field-label">GitHub URL<FormInput name="github_url" type="text" inputMode="url" placeholder="https://github.com/..." /></label>
             </div>
-            <label className="field-label">Additional information<textarea name="additional_info" rows={3} maxLength={2000} /></label>
+            <label className="field-label">Additional information<FormTextarea name="additional_info" rows={3} maxLength={2000} /></label>
             <label className="checkbox-row">
-              <input name="consent_given" type="checkbox" required />
+              <FormInput name="consent_given" type="checkbox" required />
               <span>I consent to TRELQO TECH processing my application details for recruitment.</span>
             </label>
             <div className="row end">
               <button type="button" className="button button-outline" onClick={() => setApplyJob(null)}>Cancel</button>
               <button className="button" disabled={submitting}>{submitting ? 'Submitting…' : 'Submit application'}</button>
             </div>
-          </form>
+          </AppForm>
         </div>
       )}
 
       {jobFormOpen && (
         <div className="modal-backdrop" role="presentation" onClick={() => setJobFormOpen(false)}>
-          <form className="modal card detail-modal stack" onSubmit={e => void saveJob(e)} onClick={e => e.stopPropagation()}>
+          <AppForm className="modal card detail-modal stack" onSubmit={e => void saveJob(e)} onClick={e => e.stopPropagation()}>
             <div className="row"><h2>{editingJob ? 'Edit job' : 'Publish job opening'}</h2><button type="button" className="icon-button" onClick={() => setJobFormOpen(false)}>×</button></div>
             <div className="form-grid-2">
-              <label className="field-label">Job title<input name="title" required defaultValue={editingJob?.title ?? ''} /></label>
-              <label className="field-label">Company name<input name="company_name" required defaultValue={editingJob?.company_name ?? (isAdmin ? 'TRELQO TECH' : '')} /></label>
-              <label className="field-label">Category<select name="category" defaultValue={editingJob?.category ?? JOB_CATEGORIES[0]}>{JOB_CATEGORIES.map(c => <option key={c}>{c}</option>)}</select></label>
-              <label className="field-label">Employment type<select name="employment_type" defaultValue={editingJob?.employment_type ?? 'full_time'}><option value="full_time">Full-time</option><option value="part_time">Part-time</option><option value="contract">Contract</option><option value="internship">Internship</option><option value="freelance">Freelance</option></select></label>
-              <label className="field-label">Work mode<select name="work_mode" defaultValue={editingJob?.work_mode ?? 'remote'}><option value="remote">Remote</option><option value="onsite">Onsite</option><option value="hybrid">Hybrid</option></select></label>
-              <label className="field-label">City<select name="city" defaultValue={editingJob?.city ?? 'Remote'}>{PAKISTAN_CITIES.map(c => <option key={c}>{c}</option>)}</select></label>
-              <label className="field-label">Salary min<input name="salary_min" type="number" min="0" defaultValue={editingJob?.salary_min ?? ''} /></label>
-              <label className="field-label">Salary max<input name="salary_max" type="number" min="0" defaultValue={editingJob?.salary_max ?? ''} /></label>
-              <label className="field-label">Currency<input name="salary_currency" defaultValue={editingJob?.salary_currency ?? 'PKR'} /></label>
-              <label className="field-label">Vacancies<input name="vacancies" type="number" min="1" defaultValue={editingJob?.vacancies ?? 1} /></label>
-              <label className="field-label">Experience<input name="experience_level" defaultValue={editingJob?.experience_level ?? ''} /></label>
-              <label className="field-label">Education<input name="education_level" defaultValue={editingJob?.education_level ?? ''} /></label>
-              <label className="field-label">Deadline<input name="application_deadline" type="date" defaultValue={editingJob?.application_deadline ?? ''} /></label>
-              {isAdmin && <label className="field-label">Status<select name="status" defaultValue={editingJob?.status ?? 'open'}><option value="open">Open</option><option value="closed">Closed</option><option value="draft">Draft</option></select></label>}
+              <label className="field-label">Job title<FormInput name="title" required defaultValue={editingJob?.title ?? ''} /></label>
+              <label className="field-label">Company name<FormInput name="company_name" required defaultValue={editingJob?.company_name ?? (isAdmin ? 'TRELQO TECH' : '')} /></label>
+              <label className="field-label">Category<FormSelect name="category" defaultValue={editingJob?.category ?? JOB_CATEGORIES[0]}>{JOB_CATEGORIES.map(c => <option key={c}>{c}</option>)}</FormSelect></label>
+              <label className="field-label">Employment type<FormSelect name="employment_type" defaultValue={editingJob?.employment_type ?? 'full_time'}><option value="full_time">Full-time</option><option value="part_time">Part-time</option><option value="contract">Contract</option><option value="internship">Internship</option><option value="freelance">Freelance</option></FormSelect></label>
+              <label className="field-label">Work mode<FormSelect name="work_mode" defaultValue={editingJob?.work_mode ?? 'remote'}><option value="remote">Remote</option><option value="onsite">Onsite</option><option value="hybrid">Hybrid</option></FormSelect></label>
+              <label className="field-label">City<FormSelect name="city" defaultValue={editingJob?.city ?? 'Remote'}>{PAKISTAN_CITIES.map(c => <option key={c}>{c}</option>)}</FormSelect></label>
+              <label className="field-label">Salary min<FormInput name="salary_min" type="number" min="0" defaultValue={editingJob?.salary_min ?? ''} /></label>
+              <label className="field-label">Salary max<FormInput name="salary_max" type="number" min="0" defaultValue={editingJob?.salary_max ?? ''} /></label>
+              <label className="field-label">Currency<FormInput name="salary_currency" defaultValue={editingJob?.salary_currency ?? 'PKR'} /></label>
+              <label className="field-label">Vacancies<FormInput name="vacancies" type="number" min="1" defaultValue={editingJob?.vacancies ?? 1} /></label>
+              <label className="field-label">Experience<FormInput name="experience_level" defaultValue={editingJob?.experience_level ?? ''} /></label>
+              <label className="field-label">Education<FormInput name="education_level" defaultValue={editingJob?.education_level ?? ''} /></label>
+              <label className="field-label">Deadline<FormInput name="application_deadline" type="date" defaultValue={editingJob?.application_deadline ?? ''} /></label>
+              {isAdmin && <label className="field-label">Status<FormSelect name="status" defaultValue={editingJob?.status ?? 'open'}><option value="open">Open</option><option value="closed">Closed</option><option value="draft">Draft</option></FormSelect></label>}
             </div>
-            <label className="field-label">Required skills (comma-separated)<input name="required_skills" defaultValue={editingJob?.required_skills.join(', ') ?? ''} /></label>
-            <label className="field-label">Description<textarea name="description" required rows={3} defaultValue={editingJob?.description ?? ''} /></label>
-            <label className="field-label">Responsibilities<textarea name="responsibilities" rows={2} defaultValue={editingJob?.responsibilities ?? ''} /></label>
-            <label className="field-label">Qualifications<textarea name="qualifications" rows={2} defaultValue={editingJob?.qualifications ?? ''} /></label>
-            <label className="field-label">Benefits<textarea name="benefits" rows={2} defaultValue={editingJob?.benefits ?? ''} /></label>
-            <label className="field-label">Application instructions<textarea name="application_instructions" rows={2} defaultValue={editingJob?.application_instructions ?? ''} /></label>
-            {isAdmin && <label className="field-label">Company logo upload<input type="file" name="logo_file" accept="image/*" /></label>}
-            <label className="field-label">Or logo URL<input name="company_logo" defaultValue={editingJob?.company_logo ?? ''} /></label>
+            <label className="field-label">Required skills (comma-separated)<FormInput name="required_skills" defaultValue={editingJob?.required_skills.join(', ') ?? ''} /></label>
+            <label className="field-label">Description<FormTextarea name="description" required rows={3} defaultValue={editingJob?.description ?? ''} /></label>
+            <label className="field-label">Responsibilities<FormTextarea name="responsibilities" rows={2} defaultValue={editingJob?.responsibilities ?? ''} /></label>
+            <label className="field-label">Qualifications<FormTextarea name="qualifications" rows={2} defaultValue={editingJob?.qualifications ?? ''} /></label>
+            <label className="field-label">Benefits<FormTextarea name="benefits" rows={2} defaultValue={editingJob?.benefits ?? ''} /></label>
+            <label className="field-label">Application instructions<FormTextarea name="application_instructions" rows={2} defaultValue={editingJob?.application_instructions ?? ''} /></label>
+            {isAdmin && <label className="field-label">Company logo upload<FormInput type="file" name="logo_file" accept="image/*" /></label>}
+            <label className="field-label">Or logo URL<FormInput name="company_logo" defaultValue={editingJob?.company_logo ?? ''} /></label>
             <div className="row end">
               <button type="button" className="button button-outline" onClick={() => setJobFormOpen(false)}>Cancel</button>
               <button className="button" disabled={submitting}>{submitting ? 'Saving…' : 'Save job'}</button>
             </div>
-          </form>
+          </AppForm>
         </div>
       )}
     </section>

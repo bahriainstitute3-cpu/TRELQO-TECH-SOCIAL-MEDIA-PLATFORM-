@@ -18,6 +18,16 @@ function subscriptionKeys(subscription: PushSubscription) {
   return { p256dh: data.keys.p256dh, auth: data.keys.auth };
 }
 
+export async function removeCurrentPushSubscription(db: SupabaseClient, userId: string) {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+  const registration = await navigator.serviceWorker.getRegistration('/');
+  const subscription = await registration?.pushManager.getSubscription();
+  if (!subscription) return;
+  const { error } = await db.from('push_subscriptions').delete().eq('user_id', userId).eq('endpoint', subscription.endpoint);
+  if (error) throw error;
+  await subscription.unsubscribe();
+}
+
 export function WebPushSettings({ db, userId }: Props) {
   const [enabled, setEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -48,7 +58,12 @@ export function WebPushSettings({ db, userId }: Props) {
     try {
       const permission = await Notification.requestPermission();
       if (permission !== 'granted') throw new Error(permission === 'denied' ? 'Notifications are blocked in browser settings. Allow them there, then try again.' : 'Notification permission was not granted.');
-      const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+      await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+      // register() can resolve while the worker is still installing. PushManager
+      // requires an active worker, so wait for the browser's activated root
+      // registration before checking/creating this device's push subscription.
+      const registration = await navigator.serviceWorker.ready;
+      if (!registration.active) throw new Error('The notification service worker did not activate. Reload TRELQO and try again.');
       const subscription = await registration.pushManager.getSubscription() ?? await registration.pushManager.subscribe({
         userVisibleOnly: true,
         applicationServerKey: applicationKey(vapidPublicKey) as BufferSource,
@@ -91,6 +106,6 @@ export function WebPushSettings({ db, userId }: Props) {
     <div className="web-push-copy"><p className="eyebrow">WEB PUSH</p><h2>Browser notifications</h2><p className="muted small">Get a push when someone follows you, even when TRELQO is not open. Permission is requested only when you enable it.</p>
       {notice && <p className="status-message" role="status">{notice}</p>}
     </div>
-    <button type="button" className={`button ${enabled ? 'button-outline' : ''}`} disabled={busy || !supported} onClick={() => void (enabled ? disablePush() : enablePush())}>{busy ? 'Saving…' : enabled ? 'Disable' : 'Enable'}</button>
+    <button type="button" className={`button ${enabled ? 'button-outline' : ''}`} disabled={busy || !supported} onClick={() => void (enabled ? disablePush() : enablePush())}>{busy ? 'Saving…' : enabled ? 'Turn off notifications' : 'Turn on notifications'}</button>
   </section>;
 }

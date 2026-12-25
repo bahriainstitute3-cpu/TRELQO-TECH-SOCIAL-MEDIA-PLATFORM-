@@ -1,5 +1,7 @@
 'use client';
 
+import { AppForm, FormInput, FormSelect, FormTextarea } from './FormControls';
+
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
@@ -12,7 +14,7 @@ import {
 } from '../lib/types';
 import { COUNTRIES, DEFAULT_COUNTRY } from '../lib/countries';
 import { matchesExactCatalogLocation } from '../lib/catalog-location';
-import { removeCatalogMedia, uploadCatalogMedia } from '../lib/catalog-media';
+import { catalogSaveErrorMessage, removeCatalogMedia, uploadCatalogMedia } from '../lib/catalog-media';
 import { responsiveImageSizes, responsiveImageSrcSet } from '../lib/media-variants';
 import { WhatsAppEnquiry } from './WhatsAppEnquiry';
 import { whatsappChatUrl } from '../lib/whatsapp';
@@ -413,7 +415,7 @@ export function MarketplaceSection({
       await loadAll();
     } catch (error) {
       await removeCatalogMedia(db, uploadedPaths);
-      onNotify(error instanceof Error ? error.message : 'Failed to save product.');
+      onNotify(catalogSaveErrorMessage(error, 'Failed to save product.'));
     } finally {
       setSubmitting(false);
     }
@@ -508,10 +510,10 @@ export function MarketplaceSection({
     <section className="stack marketplace-section">
       <div className="location-bar">
         <span> <strong>{userCity ? `Showing products in ${userCity}, ${userCountry}` : 'Showing all products · choose a location to filter'}</strong></span>
-        <select aria-label="Your country" value={userCountry || DEFAULT_COUNTRY} onChange={e => onCountryChange(e.target.value)}>
+        <FormSelect aria-label="Your country" value={userCountry || DEFAULT_COUNTRY} onChange={e => onCountryChange(e.target.value)}>
           {COUNTRIES.map(country => <option key={country.code} value={country.name}>{country.name}</option>)}
-        </select>
-        <input aria-label="Your city" value={userCity} onChange={e => onCityChange(e.target.value)} placeholder="City or locality" maxLength={80} />
+        </FormSelect>
+        <FormInput aria-label="Your city" value={userCity} onChange={e => onCityChange(e.target.value)} placeholder="City or locality" maxLength={80} />
         <button type="button" className="button button-outline button-small" title="Allow location in your browser prompt. If blocked, change this site's Location permission to Allow in browser settings." disabled={cityDetecting} onClick={onDetectCity}>
           {cityDetecting ? 'Detectingâ€¦' : 'Use my location'}
         </button>
@@ -531,17 +533,17 @@ export function MarketplaceSection({
       {tab === 'browse' && (
         <>
           <div className="filter-bar">
-            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search products, brandsâ€¦" aria-label="Search products" />
-            <select value={category} onChange={e => setCategory(e.target.value)} aria-label="Category">
+            <FormInput value={search} onChange={e => setSearch(e.target.value)} placeholder="Search products, brandsâ€¦" aria-label="Search products" />
+            <FormSelect value={category} onChange={e => setCategory(e.target.value)} aria-label="Category">
               <option value="">All categories</option>
               {PRODUCT_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
-            </select>
-            <input type="number" min="0" value={maxPrice} onChange={e => setMaxPrice(e.target.value)} placeholder="Max price (Rs)" aria-label="Max price" />
-            <select value={sortBy} onChange={e => setSortBy(e.target.value as typeof sortBy)} aria-label="Sort products">
+            </FormSelect>
+            <FormInput type="number" min="0" value={maxPrice} onChange={e => setMaxPrice(e.target.value)} placeholder="Max price (Rs)" aria-label="Max price" />
+            <FormSelect value={sortBy} onChange={e => setSortBy(e.target.value as typeof sortBy)} aria-label="Sort products">
               <option value="newest">Newest</option>
               <option value="price_asc">Price: Low to High</option>
               <option value="price_desc">Price: High to Low</option>
-            </select>
+            </FormSelect>
           </div>
 
           {loading ? <p className="muted">Loading marketplaceâ€¦</p> : !filteredProducts.length ? (
@@ -617,25 +619,25 @@ export function MarketplaceSection({
                 <div className="spec-row"><span>Delivery charges</span><strong>Rs {cartDelivery.toLocaleString()}</strong></div>
                 <div className="spec-row"><span>Total</span><strong className="price-now">Rs {(cartSubtotal + cartDelivery).toLocaleString()}</strong></div>
               </div>
-              <form className="stack" onSubmit={e => void submitCheckout(e)}>
+              <AppForm className="stack" onSubmit={e => void submitCheckout(e)}>
                 <h3>Checkout & Delivery Details</h3>
                 <div className="form-grid-2">
-                  <label className="field-label">Full name<input name="ship_name" required minLength={2} maxLength={100} /></label>
-                  <label className="field-label">Phone number<input name="ship_phone" required minLength={7} maxLength={30} /></label>
+                  <label className="field-label">Full name<FormInput name="ship_name" required minLength={2} maxLength={100} /></label>
+                  <label className="field-label">Phone number<FormInput name="ship_phone" required minLength={7} maxLength={30} /></label>
                 </div>
-                <label className="field-label">Complete delivery address<textarea name="ship_address" required minLength={5} maxLength={500} rows={2} /></label>
+                <label className="field-label">Complete delivery address<FormTextarea name="ship_address" required minLength={5} maxLength={500} rows={2} /></label>
                 <div className="form-grid-2">
-                  <label className="field-label">Delivery city<input name="ship_city" required defaultValue={userCity} maxLength={80} placeholder="City" /></label>
+                  <label className="field-label">Delivery city<FormInput name="ship_city" required defaultValue={userCity} maxLength={80} placeholder="City" /></label>
                   <label className="field-label">Payment method
-                    <select name="pay_method" defaultValue="cod">
+                    <FormSelect name="pay_method" defaultValue="cod">
                       <option value="cod">Cash on Delivery</option>
                       <option value="bank_transfer">Bank Transfer</option>
-                    </select>
+                    </FormSelect>
                   </label>
                 </div>
-                <label className="field-label">Order notes (optional)<input name="notes" maxLength={500} /></label>
+                <label className="field-label">Order notes (optional)<FormInput name="notes" maxLength={500} /></label>
                 <button className="button self-start" disabled={checkoutBusy || cartHasDifferentCity}>{checkoutBusy ? 'Placing orderâ€¦' : 'Place order'}</button>
-              </form>
+              </AppForm>
             </>
           )}
         </div>
@@ -757,13 +759,13 @@ export function MarketplaceSection({
 
             {selectedProduct.owner !== userId && <div className="card stack">
               <h3>Make an offer</h3>
-              <form className="stack" onSubmit={e => void submitOffer(e)}>
+              <AppForm className="stack" onSubmit={e => void submitOffer(e)}>
                 <div className="form-grid-2">
-                  <label className="field-label">Your offer (Rs)<input type="number" min="1" step="0.01" required value={offerAmount} onChange={e => setOfferAmount(e.target.value)} /></label>
-                  <label className="field-label">Message (optional)<input maxLength={1000} value={offerMessage} onChange={e => setOfferMessage(e.target.value)} /></label>
+                  <label className="field-label">Your offer (Rs)<FormInput type="number" min="1" step="0.01" required value={offerAmount} onChange={e => setOfferAmount(e.target.value)} /></label>
+                  <label className="field-label">Message (optional)<FormInput maxLength={1000} value={offerMessage} onChange={e => setOfferMessage(e.target.value)} /></label>
                 </div>
                 <button className="button self-start">Send offer</button>
-              </form>
+              </AppForm>
             </div>}
             {!!offers.length && <div className="stack"><h3>Offers</h3>{offers.map(offer => <article className="card row" key={offer.id}>
               <div className="grow"><strong>Rs {Number(offer.counter_amount ?? offer.amount).toLocaleString()}</strong><p className="muted small">{offer.message || offer.seller_message || 'No message'} · {offer.status}</p></div>
@@ -783,17 +785,17 @@ export function MarketplaceSection({
 
             <div className="stack" style={{ borderTop: '1px solid var(--line)', paddingTop: '14px' }}>
               <h3>Customer Reviews ({reviews.length})</h3>
-              <form className="stack" onSubmit={e => void submitReview(e)}>
+              <AppForm className="stack" onSubmit={e => void submitReview(e)}>
                 <div className="row">
                   <label className="field-label" style={{ width: 150 }}>Rating
-                    <select value={reviewRating} onChange={e => setReviewRating(Number(e.target.value))}>
+                    <FormSelect value={reviewRating} onChange={e => setReviewRating(Number(e.target.value))}>
                       {[5, 4, 3, 2, 1].map(r => <option key={r} value={r}>{'â˜…'.repeat(r)} ({r})</option>)}
-                    </select>
+                    </FormSelect>
                   </label>
-                  <input className="grow" value={reviewText} onChange={e => setReviewText(e.target.value)} placeholder="Write your reviewâ€¦" maxLength={1000} />
+                  <FormInput className="grow" value={reviewText} onChange={e => setReviewText(e.target.value)} placeholder="Write your reviewâ€¦" maxLength={1000} />
                   <button className="button button-small">Submit</button>
                 </div>
-              </form>
+              </AppForm>
               {reviews.map(r => (
                 <div className="comment" key={r.id}>
                   <div className="row"><strong>{r.reviewer_name}</strong><span className="stars">{'â˜…'.repeat(r.rating)}{'â˜†'.repeat(5 - r.rating)}</span></div>
@@ -807,44 +809,44 @@ export function MarketplaceSection({
 
       {productFormOpen && userId && (
         <div className="modal-backdrop" role="presentation" onClick={() => setProductFormOpen(false)}>
-          <form className="modal card detail-modal stack" onSubmit={e => void saveProduct(e)} onClick={e => e.stopPropagation()}>
+          <AppForm className="modal card detail-modal stack" onSubmit={e => void saveProduct(e)} onClick={e => e.stopPropagation()}>
             <div className="row"><h2>{editingProduct ? 'Edit product' : 'Publish marketplace product'}</h2><button type="button" className="icon-button" onClick={() => setProductFormOpen(false)}>Ã—</button></div>
             <div className="form-grid-2">
-              <label className="field-label">Product name<input name="name" required defaultValue={editingProduct?.name ?? ''} minLength={2} maxLength={140} /></label>
-              <label className="field-label">Brand<input name="brand" defaultValue={editingProduct?.brand ?? ''} /></label>
-              <label className="field-label">Category<select name="category" defaultValue={editingProduct?.category ?? PRODUCT_CATEGORIES[0]}>{PRODUCT_CATEGORIES.map(c => <option key={c}>{c}</option>)}</select></label>
-              <label className="field-label">Subcategory<input name="subcategory" defaultValue={editingProduct?.subcategory ?? ''} /></label>
-              <label className="field-label">Price (Rs)<input name="price" type="number" min="0" step="0.01" required defaultValue={editingProduct?.price ?? ''} /></label>
-              <label className="field-label">Discount price (optional)<input name="discount_price" type="number" min="0" step="0.01" defaultValue={editingProduct?.discount_price ?? ''} /></label>
-              <label className="field-label">Stock quantity<input name="stock_quantity" type="number" min="0" required defaultValue={editingProduct?.stock_quantity ?? 10} /></label>
-              <label className="field-label">SKU<input name="sku" defaultValue={editingProduct?.sku ?? ''} /></label>
-              <label className="field-label">Condition<select name="condition" defaultValue={editingProduct?.condition ?? 'new'}><option value="new">New</option><option value="used">Used</option><option value="refurbished">Refurbished</option></select></label>
-              <label className="field-label">Availability<select name="availability_status" defaultValue={editingProduct?.availability_status ?? 'in_stock'}><option value="in_stock">In stock</option><option value="out_of_stock">Out of stock</option><option value="pre_order">Pre-order</option><option value="discontinued">Discontinued</option></select></label>
-              <label className="field-label">Delivery charges (Rs)<input name="delivery_charges" type="number" min="0" defaultValue={editingProduct?.delivery_charges ?? 200} /></label>
-              <label className="field-label">Country<select name="country" defaultValue={editingProduct?.country ?? userCountry}>{COUNTRIES.map(country => <option key={country.code} value={country.name}>{country.name}</option>)}</select></label>
+              <label className="field-label">Product name<FormInput name="name" required defaultValue={editingProduct?.name ?? ''} minLength={2} maxLength={140} /></label>
+              <label className="field-label">Brand<FormInput name="brand" defaultValue={editingProduct?.brand ?? ''} /></label>
+              <label className="field-label">Category<FormSelect name="category" defaultValue={editingProduct?.category ?? PRODUCT_CATEGORIES[0]}>{PRODUCT_CATEGORIES.map(c => <option key={c}>{c}</option>)}</FormSelect></label>
+              <label className="field-label">Subcategory<FormInput name="subcategory" defaultValue={editingProduct?.subcategory ?? ''} /></label>
+              <label className="field-label">Price (Rs)<FormInput name="price" type="number" min="0" step="0.01" required defaultValue={editingProduct?.price ?? ''} /></label>
+              <label className="field-label">Discount price (optional)<FormInput name="discount_price" type="number" min="0" step="0.01" defaultValue={editingProduct?.discount_price ?? ''} /></label>
+              <label className="field-label">Stock quantity<FormInput name="stock_quantity" type="number" min="0" required defaultValue={editingProduct?.stock_quantity ?? 10} /></label>
+              <label className="field-label">SKU<FormInput name="sku" defaultValue={editingProduct?.sku ?? ''} /></label>
+              <label className="field-label">Condition<FormSelect name="condition" defaultValue={editingProduct?.condition ?? 'new'}><option value="new">New</option><option value="used">Used</option><option value="refurbished">Refurbished</option></FormSelect></label>
+              <label className="field-label">Availability<FormSelect name="availability_status" defaultValue={editingProduct?.availability_status ?? 'in_stock'}><option value="in_stock">In stock</option><option value="out_of_stock">Out of stock</option><option value="pre_order">Pre-order</option><option value="discontinued">Discontinued</option></FormSelect></label>
+              <label className="field-label">Delivery charges (Rs)<FormInput name="delivery_charges" type="number" min="0" defaultValue={editingProduct?.delivery_charges ?? 200} /></label>
+              <label className="field-label">Country<FormSelect name="country" defaultValue={editingProduct?.country ?? userCountry}>{COUNTRIES.map(country => <option key={country.code} value={country.name}>{country.name}</option>)}</FormSelect></label>
             </div>
-            <label className="field-label">City or locality<input name="city" required maxLength={80} defaultValue={editingProduct?.city ?? userCity} placeholder="City or locality" /></label>
-            <label className="field-label">Location / area<input name="location" defaultValue={editingProduct?.location ?? ''} /></label>
-            <label className="field-label">Seller WhatsApp number<input name="whatsapp_phone" type="tel" required minLength={10} maxLength={20} defaultValue={editingProduct?.whatsapp_phone ?? ''} placeholder="+92 300 1234567" /><small className="muted">Buyers can open a WhatsApp chat with this number.</small></label>
-            <label className="field-label">Description<textarea name="description" required rows={4} defaultValue={editingProduct?.description ?? ''} /></label>
+            <label className="field-label">City or locality<FormInput name="city" required maxLength={80} defaultValue={editingProduct?.city ?? userCity} placeholder="City or locality" /></label>
+            <label className="field-label">Location / area<FormInput name="location" defaultValue={editingProduct?.location ?? ''} /></label>
+            <label className="field-label">Seller WhatsApp number<FormInput name="whatsapp_phone" type="tel" required minLength={10} maxLength={20} defaultValue={editingProduct?.whatsapp_phone ?? ''} placeholder="+92 300 1234567" /><small className="muted">Buyers can open a WhatsApp chat with this number.</small></label>
+            <label className="field-label">Description<FormTextarea name="description" required rows={4} defaultValue={editingProduct?.description ?? ''} /></label>
             <div className="form-grid-2">
-              <label className="field-label">Sizes (comma-separated)<input name="sizes" defaultValue={editingProduct?.sizes.join(', ') ?? ''} placeholder="S, M, L, XL" /></label>
-              <label className="field-label">Colors (comma-separated)<input name="colors" defaultValue={editingProduct?.colors.join(', ') ?? ''} placeholder="Black, White, Cyan" /></label>
+              <label className="field-label">Sizes (comma-separated)<FormInput name="sizes" defaultValue={editingProduct?.sizes.join(', ') ?? ''} placeholder="S, M, L, XL" /></label>
+              <label className="field-label">Colors (comma-separated)<FormInput name="colors" defaultValue={editingProduct?.colors.join(', ') ?? ''} placeholder="Black, White, Cyan" /></label>
             </div>
-            <label className="field-label">Variations (comma-separated label:value)<input name="variations" defaultValue={editingProduct?.variations?.map(v => `${v.label}:${v.value}`).join(', ') ?? ''} placeholder="Storage:128GB, Storage:256GB" /></label>
-            <label className="field-label">Return policy<input name="return_policy" defaultValue={editingProduct?.return_policy ?? '7-day easy return'} /></label>
-            <label className="field-label">Specifications (one Key: Value per line)<textarea name="specifications" rows={3} defaultValue={Object.entries(editingProduct?.specifications ?? {}).map(([k, v]) => `${k}: ${v}`).join('\n')} placeholder={'Warranty: 1 Year\nWeight: 500g'} /></label>
-            <label className="field-label">Upload product images<input type="file" name="product_images" accept="image/jpeg,image/png,image/webp,image/gif" multiple /></label>
-            <label className="field-label">Or image URLs (one per line)<textarea name="images_text" rows={2} defaultValue={editingProduct?.images.join('\n') ?? ''} /></label>
+            <label className="field-label">Variations (comma-separated label:value)<FormInput name="variations" defaultValue={editingProduct?.variations?.map(v => `${v.label}:${v.value}`).join(', ') ?? ''} placeholder="Storage:128GB, Storage:256GB" /></label>
+            <label className="field-label">Return policy<FormInput name="return_policy" defaultValue={editingProduct?.return_policy ?? '7-day easy return'} /></label>
+            <label className="field-label">Specifications (one Key: Value per line)<FormTextarea name="specifications" rows={3} defaultValue={Object.entries(editingProduct?.specifications ?? {}).map(([k, v]) => `${k}: ${v}`).join('\n')} placeholder={'Warranty: 1 Year\nWeight: 500g'} /></label>
+            <label className="field-label">Upload product images<FormInput type="file" name="product_images" accept="image/jpeg,image/png,image/webp,image/gif" multiple /></label>
+            <label className="field-label">Or image URLs (one per line)<FormTextarea name="images_text" rows={2} defaultValue={editingProduct?.images.join('\n') ?? ''} /></label>
             <div className="form-grid-2">
-              <label className="field-label">Upload product video (optional)<input type="file" name="product_video" accept="video/mp4,video/webm" /></label>
-              <label className="field-label">Or video URL<input name="video_url" defaultValue={editingProduct?.video_url ?? ''} /></label>
+              <label className="field-label">Upload product video (optional)<FormInput type="file" name="product_video" accept="video/mp4,video/webm" /></label>
+              <label className="field-label">Or video URL<FormInput name="video_url" defaultValue={editingProduct?.video_url ?? ''} /></label>
             </div>
             <div className="row end">
               <button type="button" className="button button-outline" onClick={() => setProductFormOpen(false)}>Cancel</button>
               <button className="button" disabled={submitting}>{submitting ? 'Savingâ€¦' : 'Save product'}</button>
             </div>
-          </form>
+          </AppForm>
         </div>
       )}
     </section>

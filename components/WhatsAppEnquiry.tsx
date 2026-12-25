@@ -1,5 +1,7 @@
 'use client';
 
+import { AppForm, FormInput, FormSelect, FormTextarea } from './FormControls';
+
 import { FormEvent, useState } from 'react';
 import { whatsappChatUrl } from '../lib/whatsapp';
 
@@ -55,10 +57,10 @@ export function WhatsAppEnquiry({ phone, title, city, price, delivery }: Props) 
   }
 
   return (
-    <form className="stack whatsapp-enquiry" onSubmit={submit}>
+    <AppForm className="stack whatsapp-enquiry" onSubmit={submit}>
       <h3>Message the seller on WhatsApp</h3>
       <label className="field-label">Your message
-        <textarea value={message} onChange={event => setMessage(event.target.value)} required maxLength={800} rows={3} />
+        <FormTextarea value={message} onChange={event => setMessage(event.target.value)} required maxLength={800} rows={3} />
       </label>
       <div className="row whatsapp-location-row">
         <button type="button" className="button button-outline button-small" onClick={() => void attachCurrentLocation()} disabled={locationBusy}>
@@ -69,6 +71,6 @@ export function WhatsAppEnquiry({ phone, title, city, price, delivery }: Props) 
       <small className="muted">Your location is only added after you request it. WhatsApp opens with a map pin; tap Send there. To share continuous live location, use WhatsApp’s Share live location control.</small>
       {error && <p className="status-message" role="alert">{error}</p>}
       <button className="button self-start" type="submit">Continue to WhatsApp</button>
-    </form>
+    </AppForm>
   );
 }

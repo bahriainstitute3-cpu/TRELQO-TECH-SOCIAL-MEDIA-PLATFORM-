@@ -1,7 +1,6 @@
 begin;
 
--- Align the one-time Super Admin allow-list with the verified founder email
--- used by the application account: trelqotechcontact@gmail.com.
+-- Align the one-time Super Admin allow-list with the verified admin account.
 do $$
 declare
   function_signature regprocedure;
@@ -17,9 +16,12 @@ begin
   foreach function_signature in array signatures loop
     definition := pg_get_functiondef(function_signature);
     if position('trelqtechcontact@gmail.com' in definition) = 0 then
-      raise exception 'Expected previous Super Admin allow-list value was not found in %', function_signature;
+      if position('trelqotechcontact@gmail.com' in definition) = 0 then
+        raise exception 'Expected Super Admin allow-list value was not found in %', function_signature;
+      end if;
+      definition := replace(definition, 'trelqotechcontact@gmail.com', 'trelqtechcontact@gmail.com');
+      execute definition;
     end if;
-    execute replace(definition, 'trelqtechcontact@gmail.com', 'trelqotechcontact@gmail.com');
   end loop;
 end;
 $$;

@@ -1,5 +1,7 @@
 'use client';
 
+import { AppForm, FormInput, FormSelect, FormTextarea } from '../components/FormControls';
+
 import { ChangeEvent, FormEvent, Fragment, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type TouchEvent as ReactTouchEvent, type VideoHTMLAttributes } from 'react';
 import { createClient, RealtimeChannel, Session, SupabaseClient } from '@supabase/supabase-js';
 import { Upload } from 'tus-js-client';
@@ -40,12 +42,15 @@ import { COUNTRIES } from '../lib/countries';
 import { GlobalLeaderboard } from '../components/GlobalLeaderboard';
 import { SupportCenter } from '../components/SupportCenter';
 import { RewardsPanel } from '../components/RewardsPanel';
-import { WebPushSettings } from '../components/WebPushSettings';
+import { RewardsHub } from '../components/RewardsHub';
+import { NewYearCountdownBanner } from '../components/NewYearCountdown';
+import { removeCurrentPushSubscription, WebPushSettings } from '../components/WebPushSettings';
 import { AccountSecurityCenter } from '../components/AccountSecurityCenter';
 import { SuperAdminAccess } from '../components/SuperAdminAccess';
 import { Icon, type IconName } from '../components/Icon';
 import { Tooltip } from '../components/Tooltip';
-import { createImageVariants, responsiveImageSizes, responsiveImageSrcSet, responsiveImageVariantUrls } from '../lib/media-variants';
+import { AVATAR_VARIANT_WIDTHS, createImageVariants, responsiveImageSizes, responsiveImageVariantPaths, responsiveImageVariantUrls } from '../lib/media-variants';
+import { getCachedSignedStorageUrl, getCachedSignedStorageUrls } from '../lib/signed-media';
 
 const url = supabaseUrl;
 const key = supabaseKey;
@@ -83,6 +88,7 @@ type Profile = {
   reduced_motion?: boolean;
   font_scale?: number;
   verification_badge?: 'golden' | 'blue' | 'black' | 'silver' | 'white' | 'red' | null;
+  reward_badge?: 'diamond' | null;
 };
 type Post = {
   id: string;
@@ -91,6 +97,7 @@ type Post = {
   owner_username?: string;
   owner_avatar_url: string | null;
   owner_verification_badge?: Profile['verification_badge'];
+  owner_reward_badge?: Profile['reward_badge'];
   content: string;
   media_url: string | null;
   media_urls?: string[] | null;
@@ -154,7 +161,19 @@ type SearchHashtagResult = { tag: string; posts: number; recentAt: string };
 type SearchCommunityResult = { id: string; owner: string; title: string; description: string; category: string; city: string; created_at: string };
 type ProfileStats = { followers: number; following: number; posts: number; reels: number };
 type ProfileTab = 'posts' | 'reels' | 'reposted' | 'saved';
-type Comment = { id: string; owner: string; owner_name: string; owner_verification_badge?: Profile['verification_badge']; content: string; parent_id?: string | null; created_at: string };
+
+function describeSupabaseFailure(cause: unknown) {
+  if (!cause || typeof cause !== 'object') return String(cause || 'Unknown Supabase error');
+  const failure = cause as { code?: string; message?: string; details?: string; hint?: string; status?: number };
+  return [
+    failure.code ? `code ${failure.code}` : '',
+    typeof failure.status === 'number' ? `HTTP ${failure.status}` : '',
+    failure.message ?? 'Supabase request failed',
+    failure.details ? `Details: ${failure.details}` : '',
+    failure.hint ? `Hint: ${failure.hint}` : '',
+  ].filter(Boolean).join(' · ');
+}
+type Comment = { id: string; owner: string; owner_name: string; owner_verification_badge?: Profile['verification_badge']; owner_reward_badge?: Profile['reward_badge']; content: string; parent_id?: string | null; created_at: string };
 type Listing = {
   id: string;
   owner: string;
@@ -236,12 +255,13 @@ type MessageReaction = { message_id: string; user_id: string; reaction: string }
 type MessageReceipt = { message_id: string; user_id: string; delivered_at: string | null; read_at: string | null };
 type MessageProfile = { id: string; username: string; name: string; avatar_url: string | null };
 type PostRepost = { post_id: string; user_id: string; created_at: string };
-type ConnectionPerson = { id: string; username: string; name: string; avatar_url: string | null; verification_badge?: Profile['verification_badge'] };
+type ConnectionPerson = { id: string; username: string; name: string; avatar_url: string | null; verification_badge?: Profile['verification_badge']; reward_badge?: Profile['reward_badge'] };
 type RecentJoinee = { id: string; username: string; name: string; avatar_url: string | null; is_private: boolean; created_at: string; follower_count: number };
 
 const navigation = [
   { path: '/search', label: 'Search', icon: '⌕' },
   { path: '/leaderboard', label: 'Leaderboard', icon: '★' },
+  { path: '/rewards', label: 'Rewards Hub', icon: '✦' },
   { path: '/', label: 'Home', icon: '⌂' },
   { path: '/explore', label: 'Explore', icon: '⌕' },
   { path: '/reels', label: 'Reels', icon: '▷' },
@@ -275,6 +295,7 @@ const sidebarGroups: { title: string; items: SidebarEntry[] }[] = [
   ] },
   { title: 'COMMUNITY', items: [
     { path: '/communities', label: 'Communities', icon: 'users' },
+    { path: '/rewards', label: 'Rewards Hub', icon: 'gift' },
     { action: 'story', label: 'Create story', icon: 'camera' }, { path: '/saved', label: 'Saved collections', icon: 'bookmark' },
   ] },
   { title: 'DISCOVER', items: [
@@ -378,54 +399,12 @@ function storagePathFromPublicUrl(publicUrl: string | null, bucket = 'trelqo-med
   }
 }
 
-// Reuse short lived signed URLs across repeated avatar instances (feed, comments,
-// notifications, and chat). Key includes the requested size so full media remains separate.
-const signedImageUrlCache = new Map<string, { expiresAt: number; request: Promise<string | null> }>();
-function cachedSignedImageUrl(bucket: MediaBucket, path: string, avatar: boolean) {
-  const key = `${bucket}:${path}:${avatar ? 'avatar' : 'original'}`;
-  const cached = signedImageUrlCache.get(key);
-  if (cached && cached.expiresAt > Date.now()) return cached.request;
-  const request = db
-    ? db.storage.from(bucket).createSignedUrl(path, 86400).then(({ data, error }) => error ? null : data?.signedUrl ?? null)
-    : Promise.resolve(null);
-  // URLs are valid for 24h; refresh with a one-hour safety margin and cap the
-  // browser cache so long sessions cannot retain every media path forever.
-  signedImageUrlCache.set(key, { expiresAt: Date.now() + 23 * 60 * 60 * 1000, request });
-  if (signedImageUrlCache.size > 1500) signedImageUrlCache.delete(signedImageUrlCache.keys().next().value!);
-  void request.then(value => { if (!value && signedImageUrlCache.get(key)?.request === request) signedImageUrlCache.delete(key); });
-  return request;
+async function cachedSignedImageUrls(bucket: MediaBucket, paths: Iterable<string>) {
+  return db ? getCachedSignedStorageUrls(db, bucket, paths) : new Map<string, string>();
 }
 
-async function cachedSignedImageUrls(bucket: MediaBucket, paths: Iterable<string>) {
-  const uniquePaths = [...new Set(paths)];
-  const result = new Map<string, string>();
-  const missing: string[] = [];
-  for (const path of uniquePaths) {
-    const cached = signedImageUrlCache.get(`${bucket}:${path}:original`);
-    if (cached && cached.expiresAt > Date.now()) {
-      const url = await cached.request;
-      if (url) result.set(path, url);
-    } else missing.push(path);
-  }
-  if (!db || !missing.length) return result;
-  const batch = db.storage.from(bucket).createSignedUrls(missing, 86400).then(({ data, error }) => {
-    if (error) return new Map<string, string>();
-    return new Map((data ?? []).flatMap(item => item.path && item.signedUrl ? [[item.path, item.signedUrl] as const] : []));
-  });
-  const expiry = Date.now() + 23 * 60 * 60 * 1000;
-  for (const path of missing) {
-    const request = batch.then(urls => urls.get(path) ?? null);
-    const key = `${bucket}:${path}:original`;
-    signedImageUrlCache.set(key, { expiresAt: expiry, request });
-    void request.then(url => { if (!url && signedImageUrlCache.get(key)?.request === request) signedImageUrlCache.delete(key); });
-  }
-  if (signedImageUrlCache.size > 1500) {
-    const excess = signedImageUrlCache.size - 1500;
-    for (let index = 0; index < excess; index += 1) signedImageUrlCache.delete(signedImageUrlCache.keys().next().value!);
-  }
-  const signed = await batch;
-  signed.forEach((url, path) => result.set(path, url));
-  return result;
+function cachedSignedImageUrl(bucket: MediaBucket, path: string) {
+  return db ? getCachedSignedStorageUrl(db, bucket, path) : Promise.resolve(null);
 }
 
 const reactionOptions = ['❤️', '😂', '👍', '😮', '😢', '🙏'] as const;
@@ -552,6 +531,7 @@ function uploadResumableMedia(
   onProgress: (percent: number) => void,
   bucket = 'trelqo-media',
   signal?: AbortSignal,
+  cacheControl = '31536000',
 ) {
   if (!url || !key) return Promise.reject(new Error('Supabase is not configured.'));
   return new Promise<void>((resolve, reject) => {
@@ -575,7 +555,7 @@ function uploadResumableMedia(
         bucketName: bucket,
         objectName: path,
         contentType: file.type,
-          cacheControl: '31536000',
+        cacheControl,
       },
       chunkSize: 6 * 1024 * 1024,
       uploadDataDuringCreation: true,
@@ -623,8 +603,9 @@ async function uploadResponsiveImage(
   file: File,
   accessToken: string,
   onProgress?: (percent: number) => void,
+  variantWidths?: readonly number[],
 ): Promise<{ primaryPath: string; paths: string[] }> {
-  const variants = await createImageVariants(file);
+  const variants = await createImageVariants(file, variantWidths);
   if (!variants.length) {
     await uploadStorageObject(client, bucket, basePath, file, accessToken, onProgress);
     return { primaryPath: basePath, paths: [basePath] };
@@ -653,6 +634,7 @@ function extractHashtags(content: string | null | undefined): string[] {
 
 function SignedImage({ src, alt, className, onError }: { src?: string | null; alt: string; className?: string; onError?: () => void }) {
   const [signedUrl, setSignedUrl] = useState<string | null>(null);
+  const [signedSrcSet, setSignedSrcSet] = useState<string | undefined>();
   const [failed, setFailed] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
   const [nearViewport, setNearViewport] = useState(false);
@@ -675,12 +657,12 @@ function SignedImage({ src, alt, className, onError }: { src?: string | null; al
   useEffect(() => {
     setFailed(false);
     setSignedUrl(null);
+    setSignedSrcSet(undefined);
     if (!src) {
       return;
     }
     const bucket = storageBucketFromUrl(src);
     const path = bucket ? storagePathFromPublicUrl(src, bucket) : null;
-    if (bucket && src.includes('/storage/v1/object/sign/')) { setSignedUrl(src); return; }
     if (!path) {
       setSignedUrl(src);
       return;
@@ -692,12 +674,24 @@ function SignedImage({ src, alt, className, onError }: { src?: string | null; al
         setSignedUrl(src);
         return;
       }
-      const signed = await cachedSignedImageUrl(bucket!, path, isAvatar);
+      const variantPaths = responsiveImageVariantPaths(path, isAvatar);
+      const signedVariants = await cachedSignedImageUrls(bucket!, variantPaths);
       if (!active) return;
+      const signed = signedVariants.get(path) ?? null;
       if (!signed) {
         setFailed(true);
         setSignedUrl(null);
-      } else setSignedUrl(signed);
+      } else {
+        setSignedUrl(signed);
+        if (variantPaths.length > 1) {
+          const candidates = variantPaths.flatMap(variantPath => {
+            const url = signedVariants.get(variantPath);
+            const width = Number(variantPath.match(/\.w(\d+)\.webp$/i)?.[1] ?? 0);
+            return url && width ? [`${url} ${width}w`] : [];
+          });
+          setSignedSrcSet(candidates.length > 1 ? candidates.join(', ') : undefined);
+        }
+      }
     })();
     return () => {
       active = false;
@@ -707,7 +701,7 @@ function SignedImage({ src, alt, className, onError }: { src?: string | null; al
     return <span className={`media-unavailable ${className ?? ''}`} role="button" tabIndex={0} aria-label="Image unavailable. Activate to retry." onClick={() => setRetryCount(value => value + 1)} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') setRetryCount(value => value + 1); }} />;
   }
   if (!signedUrl) return <span ref={placeholderRef} className={`media-loading ${className ?? ''}`} role="status" aria-label={alt} />;
-  return <img src={signedUrl} srcSet={responsiveImageSrcSet(signedUrl)} sizes={responsiveImageSizes()} alt={alt} className={className} loading="lazy" decoding="async" onError={() => { setFailed(true); onError?.(); }} />;
+  return <img src={signedUrl} srcSet={signedSrcSet} sizes={isAvatar ? '48px' : responsiveImageSizes()} alt={alt} className={className} loading={isAvatar ? 'eager' : 'lazy'} decoding="async" fetchPriority={isAvatar ? 'high' : 'auto'} onError={() => { setFailed(true); onError?.(); }} />;
 }
 
 function SignedVideo({ src, className, ...props }: { src?: string | null; className?: string } & Omit<VideoHTMLAttributes<HTMLVideoElement>, 'src'>) {
@@ -732,7 +726,6 @@ function SignedVideo({ src, className, ...props }: { src?: string | null; classN
     }
     const bucket = storageBucketFromUrl(src);
     const path = bucket ? storagePathFromPublicUrl(src, bucket) : null;
-    if (bucket && src.includes('/storage/v1/object/sign/')) { setSignedUrl(src); return; }
     if (!path) {
       setSignedUrl(src);
       return;
@@ -744,7 +737,7 @@ function SignedVideo({ src, className, ...props }: { src?: string | null; classN
         setSignedUrl(src);
         return;
       }
-      const url = await cachedSignedImageUrl(bucket!, path, false);
+      const url = await cachedSignedImageUrl(bucket!, path);
       if (!active) return;
       if (!url) {
         setSignFailed(true);
@@ -822,10 +815,10 @@ function emptyProfile(id: string): Profile {
   };
 }
 
-function Avatar({ name, src, size = 'normal' }: { name: string; src?: string | null; size?: 'normal' | 'large' }) {
+function Avatar({ name, src, size = 'normal', className: extraClass = '' }: { name: string; src?: string | null; size?: 'normal' | 'large'; className?: string }) {
   const [imageFailed, setImageFailed] = useState(false);
   useEffect(() => setImageFailed(false), [src]);
-  const className = `avatar ${size === 'large' ? 'avatar-large' : ''}`;
+  const className = `avatar ${size === 'large' ? 'avatar-large' : ''} ${extraClass}`.trim();
   return src && !imageFailed
     ? <SignedImage src={src} alt="" className={`${className} avatar-image`} onError={() => setImageFailed(true)} />
     : <span className={className} aria-hidden="true">{initials(name)}</span>;
@@ -925,10 +918,9 @@ function RecentJoineesRail({ db, userId, following, pending, busyIds, onFollow, 
   </section>;
 }
 
-function VerifiedMark({ badge }: { badge?: Profile['verification_badge'] }) {
-  if (!badge) return null;
-  const title = `${badge[0].toUpperCase()}${badge.slice(1)} verified`;
-  return <span className={`verified-badge verified-${badge}`} role="img" aria-label={title} title={title}>✓</span>;
+function VerifiedMark({ badge, rewardBadge }: { badge?: Profile['verification_badge']; rewardBadge?: Profile['reward_badge'] }) {
+  const title = badge ? `${badge[0].toUpperCase()}${badge.slice(1)} verified` : '';
+  return <>{badge && <span className={`verified-badge verified-${badge}`} role="img" aria-label={title} title={title}>✓</span>}{rewardBadge === 'diamond' && <span className="verified-badge verified-diamond-reward" role="img" aria-label="Diamond collectible reward badge; not identity verification" title="Diamond collectible reward">◆</span>}</>;
 }
 
 function CaptionWithHashtags({ content, onHashtag }: { content: string; onHashtag?: (tag: string) => void }) {
@@ -1064,7 +1056,7 @@ function PostCard({
         <button className="identity-button" onClick={() => onProfile(post.owner)}>
           <Avatar name={post.owner_name} src={post.owner_avatar_url} />
           <span className="grow">
-            <strong>{post.owner_name} <VerifiedMark badge={post.owner_verification_badge} /></strong>
+            <strong>{post.owner_name} <VerifiedMark badge={post.owner_verification_badge} rewardBadge={post.owner_reward_badge} /></strong>
             <span className="muted small">{post.owner_username ? `@${post.owner_username} · ` : ''}{formatDate(post.created_at)}</span>
           </span>
         </button>
@@ -1119,11 +1111,11 @@ function PostCard({
           {rootComments.map(item => (
             <div className="stack" key={item.id} style={{ gap: 6 }}>
               <div className="comment comment-row">
-                {editingCommentId === item.id ? <form className="reply-form" onSubmit={event => void submitCommentEdit(event, item.id)}>
-                  <input autoFocus value={editingCommentText} onChange={event => setEditingCommentText(event.target.value)} maxLength={1000} aria-label="Edit comment" />
+                {editingCommentId === item.id ? <AppForm className="reply-form" onSubmit={event => void submitCommentEdit(event, item.id)}>
+                  <FormInput autoFocus value={editingCommentText} onChange={event => setEditingCommentText(event.target.value)} maxLength={1000} aria-label="Edit comment" />
                   <button type="submit" className="button button-small" disabled={savingCommentEdit || !editingCommentText.trim()}>{savingCommentEdit ? 'Saving…' : 'Save'}</button>
                   <button type="button" className="text-button" onClick={() => setEditingCommentId(null)}>Cancel</button>
-                </form> : <span><strong>{item.owner_name} <VerifiedMark badge={item.owner_verification_badge} /></strong> {item.content}</span>}
+                </AppForm> : <span><strong>{item.owner_name} <VerifiedMark badge={item.owner_verification_badge} rewardBadge={item.owner_reward_badge} /></strong> {item.content}</span>}
                 <span className="row" style={{ gap: 6 }}>
                   <button type="button" className="text-button comment-delete" onClick={() => { setReplyingTo(replyingTo === item.id ? null : item.id); setReplyText(''); }}>Reply</button>
                   {item.owner === currentUserId && (
@@ -1138,11 +1130,11 @@ function PostCard({
                 <div className="comment-replies">
                   {(repliesByParent.get(item.id) ?? []).map(reply => (
                     <div className="comment comment-row" key={reply.id}>
-                      {editingCommentId === reply.id ? <form className="reply-form" onSubmit={event => void submitCommentEdit(event, reply.id)}>
-                        <input autoFocus value={editingCommentText} onChange={event => setEditingCommentText(event.target.value)} maxLength={1000} aria-label="Edit reply" />
+                      {editingCommentId === reply.id ? <AppForm className="reply-form" onSubmit={event => void submitCommentEdit(event, reply.id)}>
+                        <FormInput autoFocus value={editingCommentText} onChange={event => setEditingCommentText(event.target.value)} maxLength={1000} aria-label="Edit reply" />
                         <button type="submit" className="button button-small" disabled={savingCommentEdit || !editingCommentText.trim()}>{savingCommentEdit ? 'Saving…' : 'Save'}</button>
                         <button type="button" className="text-button" onClick={() => setEditingCommentId(null)}>Cancel</button>
-                      </form> : <span><strong>{reply.owner_name} <VerifiedMark badge={reply.owner_verification_badge} /></strong> {reply.content}</span>}
+                      </AppForm> : <span><strong>{reply.owner_name} <VerifiedMark badge={reply.owner_verification_badge} rewardBadge={reply.owner_reward_badge} /></strong> {reply.content}</span>}
                       {reply.owner === currentUserId && (
                         <button type="button" className="text-button comment-delete" onClick={() => { setEditingCommentId(reply.id); setEditingCommentText(reply.content); }}>Edit</button>
                       )}
@@ -1154,19 +1146,19 @@ function PostCard({
                 </div>
               )}
               {replyingTo === item.id && (
-                <form className="reply-form" onSubmit={e => void submitReply(e, item.id)}>
-                  <input autoFocus value={replyText} onChange={e => setReplyText(e.target.value)} placeholder={`Reply to ${item.owner_name}…`} maxLength={1000} />
+                <AppForm className="reply-form" onSubmit={e => void submitReply(e, item.id)}>
+                  <FormInput autoFocus value={replyText} onChange={e => setReplyText(e.target.value)} placeholder={`Reply to ${item.owner_name}…`} maxLength={1000} />
                   <button className="button button-small" disabled={sending || !replyText.trim()}>Reply</button>
-                </form>
+                </AppForm>
               )}
             </div>
           ))}
           {!rootComments.length && <p className="muted small">Be the first to comment.</p>}
           {commentsLoaded && hasMoreComments && <button type="button" className="text-button self-start" disabled={commentsLoading} onClick={onLoadComments}>{commentsLoading ? 'Loading…' : 'Load more comments'}</button>}
-          {post.allow_comments !== false ? <form className="inline-form" onSubmit={submitComment}>
-            <input value={comment} onChange={event => setComment(event.target.value)} placeholder="Write a comment" maxLength={1000} />
+          {post.allow_comments !== false ? <AppForm className="inline-form" onSubmit={submitComment}>
+            <FormInput value={comment} onChange={event => setComment(event.target.value)} placeholder="Write a comment" maxLength={1000} />
             <button className="button button-small" disabled={sending || !comment.trim()}>{sending ? 'Sending...' : 'Send'}</button>
-          </form> : <p className="muted small">The creator turned comments off for this post.</p>}
+          </AppForm> : <p className="muted small">The creator turned comments off for this post.</p>}
         </div>
       )}
     </article>
@@ -1269,7 +1261,7 @@ function SponsoredAdCard({ ad, placement }: { ad: DeliveredAd; placement: 'feed'
   };
   return <article ref={cardRef} className={`card sponsored-ad-card ${placement === 'reels' ? 'sponsored-reel-card reel-slide' : ''}`}>
     <span className="sponsored-label">Sponsored</span>
-    {ad.media_url && ad.media_type === 'video' ? <video src={ad.media_url} controls muted playsInline preload="metadata" />
+    {ad.media_url && ad.media_type === 'video' ? <video src={ad.media_url} controls muted playsInline preload="none" />
       : ad.media_url ? <img src={ad.media_url} alt={ad.title} loading="lazy" decoding="async" /> : null}
     <div className="sponsored-copy"><h3>{ad.title}</h3><p>{ad.content}</p>
       {destination && <a className="button button-small self-start" href={destination} target="_blank" rel="noopener noreferrer" onClick={followClick}>{ad.call_to_action || 'Learn more'}</a>}
@@ -1312,8 +1304,91 @@ function ReelsPhotoCard({ post, liked, saved, following, own, comments, commentC
   }
   return <article className="reels-photo-card">
     <div className="reels-photo-media"><button type="button" className="reels-photo-open" onClick={onOpenPost} aria-label="Open full photo post">{images.length > 0 && <SignedImage className="reels-photo-image" src={images[imageIndex] ?? images[0]} alt={post.alt_text || `Photo by ${post.owner_name}`} />}</button>{images.length > 1 && <div className="reels-photo-carousel"><button type="button" aria-label="Previous photo" disabled={imageIndex === 0} onClick={() => setImageIndex(index => Math.max(0, index - 1))}>‹</button><span>{imageIndex + 1} / {images.length}</span><button type="button" aria-label="Next photo" disabled={imageIndex >= images.length - 1} onClick={() => setImageIndex(index => Math.min(images.length - 1, index + 1))}>›</button></div>}</div>
-    <div className="reels-photo-copy"><button type="button" className="identity-button reels-photo-creator" onClick={onOpenProfile}><Avatar name={post.owner_name} src={post.owner_avatar_url} /><span><strong>{post.owner_name} <VerifiedMark badge={post.owner_verification_badge} /></strong><small>@{post.owner_username}</small></span></button><p>{post.content}</p><div className="reels-photo-actions"><button type="button" className={liked ? 'active' : ''} onClick={onLike} aria-label="Like photo post">♥ <span>{post.like_count}</span></button><button type="button" onClick={() => { const open = !commentsOpen; setCommentsOpen(open); if (open && !commentsLoaded) onLoadComments(); }} aria-expanded={commentsOpen}>Comments <span>{commentCount}</span></button><button type="button" onClick={onShare}>Share</button><button type="button" className={saved ? 'active' : ''} onClick={onSave}>{saved ? 'Saved' : 'Save'}</button><button type="button" onClick={onOpenPost}>Open post</button>{!own && !following && <button type="button" onClick={onFollow}>Follow</button>}{!own && <button type="button" onClick={onReport}>Report</button>}</div>
-      {commentsOpen && <div className="reels-photo-comments"><div className="reels-photo-comment-list">{comments.slice(-5).map(comment => <p key={comment.id}><strong>{comment.owner_name}</strong> {comment.content}</p>)}{!comments.length && <span className="muted small">No comments loaded yet.</span>}</div><form onSubmit={event => void submitComment(event)}><input value={draft} onChange={event => setDraft(event.target.value)} maxLength={1000} placeholder="Write a comment" aria-label="Write a comment on this photo"/><button type="submit" disabled={sending || !draft.trim()}>{sending ? 'Sending…' : 'Send'}</button></form></div>}</div>
+    <div className="reels-photo-copy"><button type="button" className="identity-button reels-photo-creator" onClick={onOpenProfile}><Avatar name={post.owner_name} src={post.owner_avatar_url} /><span><strong>{post.owner_name} <VerifiedMark badge={post.owner_verification_badge} rewardBadge={post.owner_reward_badge} /></strong><small>@{post.owner_username}</small></span></button><p>{post.content}</p><div className="reels-photo-actions"><button type="button" className={liked ? 'active' : ''} onClick={onLike} aria-label="Like photo post">♥ <span>{post.like_count}</span></button><button type="button" onClick={() => { const open = !commentsOpen; setCommentsOpen(open); if (open && !commentsLoaded) onLoadComments(); }} aria-expanded={commentsOpen}>Comments <span>{commentCount}</span></button><button type="button" onClick={onShare}>Share</button><button type="button" className={saved ? 'active' : ''} onClick={onSave}>{saved ? 'Saved' : 'Save'}</button><button type="button" onClick={onOpenPost}>Open post</button>{!own && !following && <button type="button" onClick={onFollow}>Follow</button>}{!own && <button type="button" onClick={onReport}>Report</button>}</div>
+      {commentsOpen && <div className="reels-photo-comments"><div className="reels-photo-comment-list">{comments.slice(-5).map(comment => <p key={comment.id}><strong>{comment.owner_name}</strong> {comment.content}</p>)}{!comments.length && <span className="muted small">No comments loaded yet.</span>}</div><AppForm onSubmit={event => void submitComment(event)}><FormInput value={draft} onChange={event => setDraft(event.target.value)} maxLength={1000} placeholder="Write a comment" aria-label="Write a comment on this photo"/><button type="submit" disabled={sending || !draft.trim()}>{sending ? 'Sending…' : 'Send'}</button></AppForm></div>}</div>
+  </article>;
+}
+
+function ReelPhotoSlide({ post, liked, saved, following, pending, own, comments, commentCount, commentsLoaded, onLoadComments, onLike, onSave, onShare, onFollow, onComment, onOpenProfile, onOpenPost, onReport }: {
+  post: Post;
+  liked: boolean;
+  saved: boolean;
+  following: boolean;
+  pending: boolean;
+  own: boolean;
+  comments: Comment[];
+  commentCount: number | string;
+  commentsLoaded: boolean;
+  onLoadComments: () => void;
+  onLike: () => void;
+  onSave: () => void;
+  onShare: () => void;
+  onFollow: () => void;
+  onComment: (content: string) => Promise<boolean>;
+  onOpenProfile: () => void;
+  onOpenPost: () => void;
+  onReport: () => void;
+}) {
+  const images = post.media_urls?.length ? post.media_urls : post.media_url ? [post.media_url] : [];
+  const [imageIndex, setImageIndex] = useState(0);
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const [resolvedImage, setResolvedImage] = useState('');
+  const touchStart = useRef<{ x: number; y: number } | null>(null);
+  const image = images[imageIndex] ?? images[0];
+  useEffect(() => setResolvedImage(''), [image]);
+  async function submitComment(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!draft.trim()) return;
+    setSending(true);
+    if (await onComment(draft.trim())) setDraft('');
+    setSending(false);
+  }
+  function openComments() {
+    const opening = !commentsOpen;
+    setCommentsOpen(opening);
+    if (opening && !commentsLoaded) onLoadComments();
+  }
+  return <article className="reel-slide reel-photo-slide" data-reel-id={post.id}
+    onTouchStart={event => {
+      if ((event.target as HTMLElement).closest('button,input,textarea,aside')) return;
+      touchStart.current = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+    }}
+    onTouchEnd={event => {
+      const start = touchStart.current;
+      touchStart.current = null;
+      if (!start || (event.target as HTMLElement).closest('button,input,textarea,aside')) return;
+      const dx = event.changedTouches[0].clientX - start.x;
+      const dy = event.changedTouches[0].clientY - start.y;
+      if (Math.abs(dx) < 45 || Math.abs(dx) <= Math.abs(dy)) return;
+      setImageIndex(index => Math.max(0, Math.min(images.length - 1, index + (dx < 0 ? 1 : -1))));
+    }}>
+    <div className="reel-frame reel-photo-frame">
+      {image && <>
+        {resolvedImage && <img className="reel-photo-backdrop" src={resolvedImage} alt="" aria-hidden="true" loading="lazy" decoding="async" />}
+        <img className="reel-photo-image" src={image} alt={post.alt_text || `Photo by ${post.owner_name}`} loading="lazy" decoding="async" onLoad={event => setResolvedImage(event.currentTarget.currentSrc || image)} />
+      </>}
+      {images.length > 1 && <div className="reel-photo-carousel">
+        <button type="button" data-photo-nav="previous" aria-label="Previous photo" disabled={imageIndex === 0} onClick={() => setImageIndex(index => Math.max(0, index - 1))}><Icon name="arrow-left" size={18} /></button>
+        <div className="reel-photo-dots" role="group" aria-label={`Photo ${imageIndex + 1} of ${images.length}`}>{images.map((_, index) => <button key={index} type="button" className={index === imageIndex ? 'active' : ''} aria-label={`Show photo ${index + 1}`} aria-current={index === imageIndex ? 'true' : undefined} onClick={() => setImageIndex(index)} />)}</div>
+        <button type="button" data-photo-nav="next" aria-label="Next photo" disabled={imageIndex >= images.length - 1} onClick={() => setImageIndex(index => Math.min(images.length - 1, index + 1))}><Icon name="arrow-right" size={18} /></button>
+      </div>}
+      <div className="reel-caption reel-photo-caption">
+        <div className="reel-photo-identity"><button type="button" className="identity-button reel-creator" onClick={onOpenProfile}><Avatar name={post.owner_name} src={post.owner_avatar_url} /><strong>{post.owner_name} <VerifiedMark badge={post.owner_verification_badge} rewardBadge={post.owner_reward_badge} />{post.owner_username && <span className="reel-creator-username"> @{post.owner_username}</span>}</strong></button>{!own && <button type="button" className={`reel-follow ${following || pending ? 'following' : ''}`} onClick={onFollow}>{following ? 'Following' : pending ? 'Requested' : 'Follow'}</button>}</div>
+        <p>{post.content}</p>
+      </div>
+      <div className="reel-action-rail reel-photo-action-rail">
+        <button type="button" className={liked ? 'reel-action active' : 'reel-action'} onClick={onLike} aria-label="Like photo"><Icon name="heart" size={24} /><span>{post.like_count}</span></button>
+        <button type="button" className="reel-action" onClick={openComments} aria-label="Show comments" aria-expanded={commentsOpen}><Icon name="message" size={23} /><span>{commentCount}</span></button>
+        <button type="button" className="reel-action" onClick={onShare} aria-label="Share photo"><Icon name="share" size={23} /><span>Share</span></button>
+        <button type="button" className={saved ? 'reel-action active' : 'reel-action'} onClick={onSave} aria-label={saved ? 'Unsave photo' : 'Save photo'} aria-pressed={saved}><Icon name="bookmark" size={23} /><span>{saved ? 'Saved' : 'Save'}</span></button>
+        <button type="button" className="reel-action" onClick={() => setMoreOpen(value => !value)} aria-label="More photo options" aria-expanded={moreOpen}><Icon name="more" size={23} /><span>More</span></button>
+      </div>
+      {moreOpen && <aside className="reel-feedback-menu reel-photo-more-menu" aria-label="Photo options"><button type="button" onClick={() => { onOpenPost(); setMoreOpen(false); }}>Open post</button>{!own && <button type="button" onClick={() => { onReport(); setMoreOpen(false); }}>Report</button>}</aside>}
+      {commentsOpen && <aside className="reel-comments reel-photo-comments"><div className="row"><strong>Comments</strong><button type="button" className="icon-button" aria-label="Close comments" onClick={() => setCommentsOpen(false)}><Icon name="close" size={18} /></button></div><div className="reel-comment-list">{comments.slice(-5).map(comment => <p className="comment" key={comment.id}><strong>{comment.owner_name}</strong> {comment.content}</p>)}{!comments.length && <p className="muted small">No comments loaded yet.</p>}</div><AppForm className="inline-form" onSubmit={event => void submitComment(event)}><FormInput value={draft} onChange={event => setDraft(event.target.value)} maxLength={1000} placeholder="Write a comment" aria-label="Write a comment on this photo"/><button type="submit" className="button button-small" disabled={sending || !draft.trim()}>{sending ? 'Sending…' : 'Send'}</button></AppForm></aside>}
+    </div>
   </article>;
 }
 
@@ -1371,9 +1446,12 @@ function ReelsViewer({
   onShareToStory: (post: Post) => void;
   onBlock: (userId: string) => void;
 }) {
-  const reelPosts = posts.filter(post => post.media_type === 'video' && post.media_url);
-  const photoPosts = posts.filter(post => post.media_type === 'image' && (post.media_url || post.media_urls?.length));
+  const feedPosts = posts.filter(post => post.media_type === 'video'
+    ? Boolean(post.media_url)
+    : Boolean(post.media_url || post.media_urls?.length));
   const scrollRef = useRef<HTMLDivElement>(null);
+  const scrollPositionsByMode = useRef<Record<'forYou' | 'following' | 'trending' | 'newest', number>>({ forYou: 0, following: 0, trending: 0, newest: 0 });
+  const appliedStartPostId = useRef('');
   const endReelRef = useRef<HTMLDivElement>(null);
   const videoRefs = useRef<Map<string, HTMLVideoElement>>(new Map());
   const frameRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -1444,41 +1522,48 @@ function ReelsViewer({
   }, [volume, muted, autoScroll, playbackRate, captionsEnabled, reelPreferencesLoaded]);
 
   useEffect(() => {
-    if (!startPostId || !scrollRef.current) return;
+    if (!startPostId || !scrollRef.current || appliedStartPostId.current === startPostId) return;
     const slide = Array.from(scrollRef.current.children).find(
       child => child.getAttribute('data-reel-id') === startPostId,
     );
     if (slide instanceof HTMLElement) {
       const root = scrollRef.current;
       root.scrollTo({ top: root.scrollTop + slide.getBoundingClientRect().top - root.getBoundingClientRect().top, behavior: 'auto' });
+      appliedStartPostId.current = startPostId;
     }
-  }, [startPostId, reelPosts.length]);
+  }, [startPostId, feedPosts.length]);
 
   useEffect(() => {
-    if (!reelPosts.length) {
+    const root = scrollRef.current;
+    if (!root || !feedPosts.length || (startPostId && appliedStartPostId.current !== startPostId)) return;
+    root.scrollTop = scrollPositionsByMode.current[reelMode];
+  }, [feedPosts.length, reelMode, startPostId]);
+
+  useEffect(() => {
+    if (!feedPosts.length) {
       setActiveReelId('');
       previousActiveReel.current = '';
       return;
     }
-    if (startPostId && reelPosts.some(post => post.id === startPostId)) {
+    if (startPostId && feedPosts.some(post => post.id === startPostId)) {
       setActiveReelId(startPostId);
       return;
     }
-    setActiveReelId(current => (current && reelPosts.some(post => post.id === current) ? current : reelPosts[0].id));
-  }, [startPostId, reelPosts]);
+    setActiveReelId(current => (current && feedPosts.some(post => post.id === current) ? current : feedPosts[0].id));
+  }, [startPostId, feedPosts]);
 
   useEffect(() => {
     const previousId = previousActiveReel.current;
     if (previousId && previousId !== activeReelId) {
-      const previousPost = reelPosts.find(post => post.id === previousId);
+      const previousPost = feedPosts.find(post => post.id === previousId);
       const video = videoRefs.current.get(previousId);
-      if (previousPost && video && video.duration > 0 && video.currentTime / video.duration < 0.5) {
+      if (previousPost?.media_type === 'video' && video && video.duration > 0 && video.currentTime / video.duration < 0.5) {
         const tag = extractHashtags(previousPost.content)[0];
         onTrack(previousPost.id, 'skip', Math.round(video.currentTime * 1000), video.currentTime / video.duration * 100, tag ? `#${tag}` : undefined);
       }
     }
     previousActiveReel.current = activeReelId;
-  }, [activeReelId, reelPosts, onTrack]);
+  }, [activeReelId, feedPosts, onTrack]);
 
   useEffect(() => {
     const root = scrollRef.current;
@@ -1494,15 +1579,15 @@ function ReelsViewer({
     root.querySelectorAll('.reel-slide').forEach(slide => observer.observe(slide));
 
   return () => observer.disconnect();
-  }, [reelPosts.length, promotedJobs.length, sponsoredAds.length, reelMode]);
+  }, [feedPosts.length, promotedJobs.length, sponsoredAds.length, reelMode]);
 
   useEffect(() => {
     if (!pendingAutoAdvance.current || !autoScroll || !activeReelId) return;
-    const index = reelPosts.findIndex(post => post.id === activeReelId);
-    if (index < 0 || index >= reelPosts.length - 1) return;
+    const index = feedPosts.findIndex(post => post.id === activeReelId);
+    if (index < 0 || index >= feedPosts.length - 1) return;
     pendingAutoAdvance.current = false;
     scrollToReel(1);
-  }, [activeReelId, autoScroll, reelPosts.length]);
+  }, [activeReelId, autoScroll, feedPosts.length]);
 
   useEffect(() => {
     if (!hasMoreReels || loadingMoreReels) return;
@@ -1514,7 +1599,7 @@ function ReelsViewer({
     }, { root, rootMargin: '600px' });
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [hasMoreReels, loadingMoreReels, onLoadMoreReels, reelPosts.length]);
+  }, [hasMoreReels, loadingMoreReels, onLoadMoreReels, feedPosts.length]);
 
   useEffect(() => {
     const playAttempt = ++playAttemptRef.current;
@@ -1573,8 +1658,16 @@ function ReelsViewer({
         togglePlayback(activeReelId);
       } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
         event.preventDefault();
-        const video = videoRefs.current.get(activeReelId);
-        if (video) video.currentTime = Math.max(0, Math.min(video.duration || Infinity, video.currentTime + (event.key === 'ArrowLeft' ? -5 : 5)));
+        const activePost = feedPosts.find(post => post.id === activeReelId);
+        if (activePost?.media_type === 'image') {
+          const direction = event.key === 'ArrowLeft' ? 'previous' : 'next';
+          const activeSlide = Array.from(scrollRef.current?.querySelectorAll<HTMLElement>('.reel-photo-slide') ?? [])
+            .find(slide => slide.dataset.reelId === activeReelId);
+          activeSlide?.querySelector<HTMLButtonElement>(`[data-photo-nav="${direction}"]:not(:disabled)`)?.click();
+        } else {
+          const video = videoRefs.current.get(activeReelId);
+          if (video) video.currentTime = Math.max(0, Math.min(video.duration || Infinity, video.currentTime + (event.key === 'ArrowLeft' ? -5 : 5)));
+        }
       } else if (event.key.toLowerCase() === 'm') {
         event.preventDefault();
         setMuted(current => !current);
@@ -1604,7 +1697,7 @@ function ReelsViewer({
     };
     root.addEventListener('wheel', onWheel, { passive: false });
     return () => root.removeEventListener('wheel', onWheel);
-  }, [activeReelId, reelPosts]);
+  }, [activeReelId, feedPosts]);
 
   useEffect(() => {
     const video = videoRefs.current.get(activeReelId);
@@ -1721,8 +1814,8 @@ function ReelsViewer({
   }, [activeReelId, videoContextMenu]);
 
   function scrollToReel(offset: number) {
-    const index = reelPosts.findIndex(post => post.id === activeReelId);
-    const target = reelPosts[index + offset];
+    const index = feedPosts.findIndex(post => post.id === activeReelId);
+    const target = feedPosts[index + offset];
     if (!target) {
       if (offset > 0 && hasMoreReels && !loadingMoreReels) onLoadMoreReels();
       return;
@@ -1732,6 +1825,12 @@ function ReelsViewer({
       const root = scrollRef.current;
       root.scrollTo({ top: root.scrollTop + slide.getBoundingClientRect().top - root.getBoundingClientRect().top, behavior: 'smooth' });
     }
+  }
+
+  function switchReelMode(mode: 'forYou' | 'following' | 'trending' | 'newest') {
+    if (mode === reelMode) return;
+    if (scrollRef.current) scrollPositionsByMode.current[reelMode] = scrollRef.current.scrollTop;
+    onReelModeChange(mode);
   }
 
   function openCreator(post: Post) {
@@ -1784,7 +1883,7 @@ function ReelsViewer({
     const dx = touch.clientX - origin.x;
     const dy = touch.clientY - origin.y;
     if (Math.abs(dx) > 72 && Math.abs(dx) > Math.abs(dy) * 1.35 && dx < 0) {
-      const activePost = reelPosts.find(post => post.id === activeReelId);
+      const activePost = feedPosts.find(post => post.id === activeReelId);
       if (activePost) {
         suppressVideoTapUntil.current = Date.now() + 500;
         openCreator(activePost);
@@ -1805,7 +1904,7 @@ function ReelsViewer({
     if (!origin) return;
     const dx = event.clientX - origin.x;
     const dy = event.clientY - origin.y;
-    const activePost = reelPosts.find(post => post.id === activeReelId);
+    const activePost = feedPosts.find(post => post.id === activeReelId);
     if (activePost && dx < -90 && Math.abs(dx) > Math.abs(dy) * 1.4) {
       suppressVideoTapUntil.current = Date.now() + 500;
       openCreator(activePost);
@@ -1968,32 +2067,33 @@ function ReelsViewer({
     setSendingComment(false);
   }
 
-  const contextMenuPost = videoContextMenu ? reelPosts.find(post => post.id === videoContextMenu.postId) : null;
+  const contextMenuPost = videoContextMenu ? feedPosts.find(post => post.id === videoContextMenu.postId) : null;
   const contextMenuVideo = contextMenuPost ? videoRefs.current.get(contextMenuPost.id) : null;
   const contextCaptionsAvailable = Boolean(contextMenuVideo && Array.from(contextMenuVideo.textTracks).some(track => track.kind === 'captions' || track.kind === 'subtitles'));
-  const activeReelIndex = reelPosts.findIndex(post => post.id === activeReelId);
+  const activeReelIndex = feedPosts.findIndex(post => post.id === activeReelId);
 
   return (
     <section className="reels-viewer" aria-label="Reels">
       <div className="reels-mode-bar" role="group" aria-label="Reel feed">
-        <button type="button" className={reelMode === 'forYou' ? 'active' : ''} onClick={() => onReelModeChange('forYou')}>For You</button>
-        <button type="button" className={reelMode === 'following' ? 'active' : ''} onClick={() => onReelModeChange('following')}>Following</button>
-        <button type="button" className={reelMode === 'trending' ? 'active' : ''} onClick={() => onReelModeChange('trending')}>Trending</button>
-        <button type="button" className={reelMode === 'newest' ? 'active' : ''} onClick={() => onReelModeChange('newest')}>Newest</button>
+        <button type="button" className={reelMode === 'forYou' ? 'active' : ''} onClick={() => switchReelMode('forYou')}>For You</button>
+        <button type="button" className={reelMode === 'following' ? 'active' : ''} onClick={() => switchReelMode('following')}>Following</button>
+        <button type="button" className={reelMode === 'trending' ? 'active' : ''} onClick={() => switchReelMode('trending')}>Trending</button>
+        <button type="button" className={reelMode === 'newest' ? 'active' : ''} onClick={() => switchReelMode('newest')}>Newest</button>
         <button type="button" className="reels-feed-options" aria-label="Reel feed options" onClick={() => setFeedbackMenuId(current => current === '__feed' ? '' : '__feed')}><Icon name="more" size={19} /></button>
         {recommendationError && <span className="muted small">{recommendationError}</span>}
       </div>
       {feedbackMenuId === '__feed' && <aside className="reel-feed-menu" aria-label="Reel feed options"><strong>Feed options</strong><button type="button" onClick={() => { onResetPreferences(); setFeedbackMenuId(''); }}>Reset recommendations</button></aside>}
       <button type="button" className="reels-close" onClick={onClose} aria-label="Close reels">×</button>
       {message && <p role="status" className="reel-status">{message}</p>}
-      {!!photoPosts.length && <section className="reels-photo-discovery" aria-label="Photo posts in discovery"><div className="row"><div><p className="eyebrow">PHOTO DISCOVERY</p><h2>Explore photos</h2></div><span className="muted small">Posts from your feed</span></div><div className="reels-photo-strip">{photoPosts.slice(0, 12).map(post => <ReelsPhotoCard key={post.id} post={post} liked={likedPosts.has(post.id)} saved={savedItems.has(`post:${post.id}`)} following={following.has(post.owner)} own={post.owner === currentUserId} comments={comments[post.id] ?? []} commentsLoaded={commentsLoaded.has(post.id)} commentCount={commentCounts[post.id] ?? '—'} onLoadComments={() => onLoadComments(post.id)} onLike={() => onLike(post)} onSave={() => onSave(post.id)} onShare={() => onShare(post)} onFollow={() => onFollow(post.owner)} onComment={content => onComment(post.id, content)} onOpenProfile={() => onProfile(post.owner, post.id, 0)} onOpenPost={() => onOpenPost(post)} onReport={() => onReport(post)} />)}</div></section>}
-      {!reelPosts.length && !(reelMode === 'forYou' && (promotedJobs.length || sponsoredAds.length)) ? (
-        <div className="reels-empty"><h2>{photoPosts.length ? 'No videos in this feed yet' : 'No reels yet'}</h2><p>{photoPosts.length ? 'Photo posts are available above. New videos will appear here.' : 'Upload a video post and it will appear here.'}</p><button className="button" onClick={onClose}>Go back</button></div>
+      {!feedPosts.length && !loadingMoreReels && !(reelMode === 'forYou' && (promotedJobs.length || sponsoredAds.length)) ? (
+        <div className="reels-empty"><h2>{recommendationError ? 'Reels could not load' : 'No reels yet'}</h2><p>{recommendationError ? 'The feed request failed. Retry to load real posts from Supabase.' : 'Upload a video or photo post and it will appear here.'}</p>{recommendationError && <button className="button" onClick={onLoadMoreReels}>Retry</button>}<button className="button button-outline" onClick={onClose}>Go back</button></div>
       ) : (
         <div className="reels-scroll" ref={scrollRef}>
-          {!reelPosts.length && reelMode === 'forYou' && promotedJobs.slice(0, 10).map(job => <ReelJobCard key={`job-${job.id}`} job={job} onOpen={onOpenJob} />)}
-          {!reelPosts.length && reelMode === 'forYou' && sponsoredAds.map(ad => <SponsoredAdCard key={`ad-${ad.id}`} ad={ad} placement="reels" />)}
-          {reelPosts.map((post, postIndex) => {
+          {!feedPosts.length && loadingMoreReels && <article className="reel-slide reel-loading reel-loading-skeleton" role="status"><span className="sr-only">Loading reels</span><i /></article>}
+          {!feedPosts.length && reelMode === 'forYou' && promotedJobs.slice(0, 10).map(job => <ReelJobCard key={`job-${job.id}`} job={job} onOpen={onOpenJob} />)}
+          {!feedPosts.length && reelMode === 'forYou' && sponsoredAds.map(ad => <SponsoredAdCard key={`ad-${ad.id}`} ad={ad} placement="reels" />)}
+          {feedPosts.map((post, postIndex) => {
+            if (post.media_type === 'image') return <ReelPhotoSlide key={post.id} post={post} liked={likedPosts.has(post.id)} saved={savedItems.has(`post:${post.id}`)} following={following.has(post.owner)} pending={pendingFollowTargets.has(post.owner)} own={post.owner === currentUserId} comments={comments[post.id] ?? []} commentCount={commentCounts[post.id] ?? 'Comments'} commentsLoaded={commentsLoaded.has(post.id)} onLoadComments={() => onLoadComments(post.id)} onLike={() => onLike(post)} onSave={() => onSave(post.id)} onShare={() => onShare(post)} onFollow={() => onFollow(post.owner)} onComment={content => onComment(post.id, content)} onOpenProfile={() => onProfile(post.owner, post.id, 0)} onOpenPost={() => onOpenPost(post)} onReport={() => onReport(post)} />;
             const postComments = comments[post.id] ?? [];
             const repostCount = reposts.filter(item => item.post_id === post.id).length;
             const isReposted = reposts.some(item => item.post_id === post.id && item.user_id === currentUserId);
@@ -2009,10 +2109,10 @@ function ReelsViewer({
                   <video
                     className="reel-video"
                     tabIndex={active ? 0 : -1}
-                    src={active || postIndex === activeReelIndex + 1 ? post.media_url ?? undefined : undefined}
+                    src={active ? post.media_url ?? undefined : undefined}
                     poster={post.thumbnail_url ?? undefined}
                     playsInline
-                    preload={active ? 'auto' : postIndex === activeReelIndex + 1 ? 'metadata' : 'none'}
+                    preload={active ? 'auto' : 'none'}
                     onClick={event => handleVideoTap(event, post)}
                     onPlay={event => {
                       if (!active) return;
@@ -2064,7 +2164,7 @@ function ReelsViewer({
                       const video = videoRefs.current.get(post.id);
                       if (!milestones.has(100)) onTrack(post.id, 'complete', Math.round((video?.duration || 0) * 1000), 100, extractHashtags(post.content)[0] ? `#${extractHashtags(post.content)[0]}` : undefined);
                       if (autoScroll) {
-                        const nextReel = reelPosts[postIndex + 1];
+                        const nextReel = feedPosts[postIndex + 1];
                         if (nextReel) scrollToReel(1);
                         else if (hasMoreReels) { pendingAutoAdvance.current = true; onLoadMoreReels(); }
                       }
@@ -2082,13 +2182,13 @@ function ReelsViewer({
                   />
                   {active && videoLoading && !videoError && <div className="reel-loading reel-loading-skeleton" role="status"><span className="sr-only">Loading reel</span><i /></div>}
                   {active && videoError && <div className="reel-loading reel-error" role="alert"><span>{videoError}</span><button type="button" onClick={() => { const video = videoRefs.current.get(post.id); setVideoError(''); setVideoLoading(true); if (video) { video.load(); void video.play().catch(() => undefined); } }}>Retry</button></div>}
-                  {active && <div className="reel-volume-control" ref={volumeControlRef}>
+                  {active && <div className="reel-volume-control" ref={volumeControlRef} onMouseEnter={() => setVolumeOpen(true)} onMouseLeave={() => setVolumeOpen(false)} onTouchStart={() => setVolumeOpen(true)}>
                     <button type="button" className="reel-volume-button" aria-label={muted || volume === 0 ? 'Turn sound on' : 'Mute reel'} aria-pressed={muted || volume === 0} onClick={toggleReelSound}>
                       <Icon name={muted || volume === 0 ? 'volume-x' : volume < 0.5 ? 'volume-low' : 'volume'} size={19} />
                     </button>
                     <button type="button" className="reel-volume-settings-button" aria-label="Adjust reel volume" aria-expanded={volumeOpen} onClick={toggleVolumeSlider}>⋯</button>
                     {volumeOpen && <div className="reel-volume-popover" role="group" aria-label="Reel volume control">
-                      <input aria-label="Reel volume" type="range" min="0" max="1" step="0.01" value={muted ? 0 : volume} onChange={event => updateReelVolume(Number(event.target.value))} />
+                      <FormInput aria-label="Reel volume" type="range" min="0" max="1" step="0.01" value={muted ? 0 : volume} onChange={event => updateReelVolume(Number(event.target.value))} />
                       <output>{Math.round((muted ? 0 : volume) * 100)}%</output>
                     </div>}
                   </div>}
@@ -2096,12 +2196,12 @@ function ReelsViewer({
                   {heartBurst?.postId === post.id && <span key={heartBurst.id} className="reel-heart-burst" style={{ left: heartBurst.x, top: heartBurst.y }} aria-hidden="true">♥</span>}
                   <div className="reel-player-controls">
                     <div className="reel-control-row">
-                      <button onClick={() => scrollToReel(-1)} disabled={reelPosts[0]?.id === post.id} aria-label="Previous reel">↑</button>
+                      <button onClick={() => scrollToReel(-1)} disabled={feedPosts[0]?.id === post.id} aria-label="Previous reel">↑</button>
                       <button onClick={() => togglePlayback(post.id)} aria-label={isPlaying ? 'Pause reel' : 'Play reel'}>{isPlaying ? '❚❚' : '▶'}</button>
-                      <button onClick={() => scrollToReel(1)} disabled={reelPosts[reelPosts.length - 1]?.id === post.id} aria-label="Next reel">↓</button>
+                      <button onClick={() => scrollToReel(1)} disabled={feedPosts[feedPosts.length - 1]?.id === post.id} aria-label="Next reel">↓</button>
                       <span>{formatMediaTime(currentTime)} / {formatMediaTime(duration)}</span>
                     </div>
-                    <input
+                    <FormInput
                       aria-label="Reel progress"
                       type="range"
                       min="0"
@@ -2125,36 +2225,36 @@ function ReelsViewer({
                         const video = videoRefs.current.get(post.id);
                         if (video) video.currentTime = Math.min(video.duration || 0, video.currentTime + 10);
                       }} aria-label="Seek forward 10 seconds">+10s</button>
-                      <select aria-label="Playback speed" value={playbackRate} onChange={event => setPlaybackRate(Number(event.target.value))}>
+                      <FormSelect aria-label="Playback speed" value={playbackRate} onChange={event => setPlaybackRate(Number(event.target.value))}>
       {[0.75, 1, 1.25, 1.5, 2].map(rate => <option key={rate} value={rate}>{rate}×</option>)}
-                      </select>
+                      </FormSelect>
                       <button onClick={() => void toggleFullscreen(post.id)} aria-label="Toggle fullscreen">⛶</button>
                     </div>
                   </div>
                   <div className="reel-caption">
-                    <button className="identity-button reel-creator" onClick={() => openCreator(post)}>
+                    <div className="reel-creator-row"><button className="identity-button reel-creator" onClick={() => openCreator(post)}>
                       <Avatar name={post.owner_name} src={post.owner_avatar_url} />
-                      <strong>{post.owner_name} <VerifiedMark badge={post.owner_verification_badge} />{post.owner_username && <span className="reel-creator-username"> @{post.owner_username}</span>}</strong>
-                    </button>
+                      <strong>{post.owner_name} <VerifiedMark badge={post.owner_verification_badge} rewardBadge={post.owner_reward_badge} />{post.owner_username && <span className="reel-creator-username"> @{post.owner_username}</span>}</strong>
+                    </button>{post.owner !== currentUserId && <button className={`reel-follow ${following.has(post.owner) || pendingFollowTargets.has(post.owner) ? 'following' : ''}`} onClick={() => onFollow(post.owner)}>{following.has(post.owner) ? 'Following' : pendingFollowTargets.has(post.owner) ? 'Requested' : 'Follow'}</button>}</div>
                     <p className={expandedCaptionId === post.id ? 'expanded' : ''} onClick={() => setExpandedCaptionId(id => id === post.id ? '' : post.id)}>{post.content}{post.content.length > 100 && <button type="button" className="caption-expand" onClick={event => { event.stopPropagation(); setExpandedCaptionId(id => id === post.id ? '' : post.id); }}>{expandedCaptionId === post.id ? ' less' : ' more'}</button>}</p>
                   </div>
                 </div>
-                <div className="reel-nav-arrows" aria-label="Reel navigation"><button type="button" onClick={() => scrollToReel(-1)} disabled={postIndex === 0} aria-label="Previous reel"><Icon name="arrow-up" size={22} /></button><button type="button" onClick={() => scrollToReel(1)} disabled={postIndex >= reelPosts.length - 1 && !hasMoreReels} aria-label="Next reel"><Icon name="arrow-down" size={22} /></button></div>
+                <div className="reel-nav-arrows" aria-label="Reel navigation"><button type="button" onClick={() => scrollToReel(-1)} disabled={postIndex === 0} aria-label="Previous reel"><Icon name="arrow-up" size={22} /></button><button type="button" onClick={() => scrollToReel(1)} disabled={postIndex >= feedPosts.length - 1 && !hasMoreReels} aria-label="Next reel"><Icon name="arrow-down" size={22} /></button></div>
                 <div className="reel-action-rail">
                   <button type="button" className="reel-creator-action" onClick={() => openCreator(post)} aria-label={`View ${post.owner_name} profile`}><Avatar name={post.owner_name} src={post.owner_avatar_url} /></button>
-                  <button className={likedPosts.has(post.id) ? 'reel-action active' : 'reel-action'} onClick={() => onLike(post)} aria-label="Like reel">♥<span>{post.like_count}</span></button>
-                  <button className="reel-action" onClick={() => { const opening = commentPostId !== post.id; setCommentPostId(opening ? post.id : ''); if (opening && !commentsLoaded.has(post.id)) onLoadComments(post.id); }} aria-label="Show comments">◌<span>{commentCounts[post.id] ?? 'Comments'}</span></button>
-                  <button className="reel-action" onClick={() => onShare(post)} aria-label="Share reel">↗<span>Share</span></button>
-                  <button className={isReposted ? 'reel-action active' : 'reel-action'} onClick={() => onRepost(post.id)} aria-label="Repost reel">⟳<span>{isReposted ? 'Reposted' : `Repost${repostCount ? ` · ${repostCount}` : ''}`}</span></button>
+                  <button type="button" className={likedPosts.has(post.id) ? 'reel-action active' : 'reel-action'} onClick={() => onLike(post)} aria-label="Like reel"><Icon name="heart" size={23} /><span>{post.like_count}</span></button>
+                  <button type="button" className="reel-action" onClick={() => { const opening = commentPostId !== post.id; setCommentPostId(opening ? post.id : ''); if (opening && !commentsLoaded.has(post.id)) onLoadComments(post.id); }} aria-label="Show comments"><Icon name="message" size={23} /><span>{commentCounts[post.id] ?? 'Comments'}</span></button>
+                  <button type="button" className="reel-action" onClick={() => onShare(post)} aria-label="Share reel"><Icon name="share" size={23} /><span>Share</span></button>
+                  <button type="button" className={isReposted ? 'reel-action active' : 'reel-action'} onClick={() => onRepost(post.id)} aria-label="Repost reel" aria-pressed={isReposted}><Icon name="repeat" size={23} /><span>{repostCount}</span></button>
                   <span className="reel-views" aria-label={`${post.view_count} views`}>◉ {post.view_count}</span>
-                  <button type="button" className={savedItems.has(`post:${post.id}`) ? 'reel-action active' : 'reel-action'} aria-pressed={savedItems.has(`post:${post.id}`)} onClick={() => onSave(post.id)} aria-label={savedItems.has(`post:${post.id}`) ? 'Unsave reel' : 'Save reel'}>♡<span>{savedItems.has(`post:${post.id}`) ? 'Saved' : 'Save'}</span></button>
-                  {post.owner !== currentUserId && <button className={`reel-follow ${following.has(post.owner) || pendingFollowTargets.has(post.owner) ? 'following' : ''}`} onClick={() => onFollow(post.owner)}>{following.has(post.owner) ? 'Following' : pendingFollowTargets.has(post.owner) ? 'Requested' : 'Follow'}</button>}
+                  <button type="button" className={savedItems.has(`post:${post.id}`) ? 'reel-action active' : 'reel-action'} aria-pressed={savedItems.has(`post:${post.id}`)} onClick={() => onSave(post.id)} aria-label={savedItems.has(`post:${post.id}`) ? 'Unsave reel' : 'Save reel'}><Icon name="bookmark" size={23} /><span>{savedItems.has(`post:${post.id}`) ? 'Saved' : 'Save'}</span></button>
                   <button type="button" className="reel-more-button" aria-label="More reel options" aria-expanded={feedbackMenuId === post.id} onClick={() => setFeedbackMenuId(current => current === post.id ? '' : post.id)}>•••</button>
                 </div>
                 {feedbackMenuId === post.id && <aside className="reel-feedback-menu" aria-label="Recommendation controls">
                   <strong>Reel options</strong>
                   <button type="button" onClick={() => { onShareToStory(post); setFeedbackMenuId(''); }}>Add to Story</button>
                   <button type="button" onClick={() => { openCreator(post); setFeedbackMenuId(''); }}>View creator profile</button>
+                  <button type="button" onClick={() => { onOpenPost(post); setFeedbackMenuId(''); }}>Open post</button>
                   <button type="button" onClick={() => { onShare(post); setFeedbackMenuId(''); }}>Share reel</button>
                   <button type="button" aria-pressed={savedItems.has(`post:${post.id}`)} onClick={() => { onSave(post.id); setFeedbackMenuId(''); }}>{savedItems.has(`post:${post.id}`) ? 'Remove from saved' : 'Save reel'}</button>
                   <button type="button" onClick={() => { onCopyLink(post); setFeedbackMenuId(''); }}>Copy reel link</button>
@@ -2172,23 +2272,31 @@ function ReelsViewer({
                   <aside className="reel-comments">
                     <div className="row"><strong>Comments</strong><button type="button" className="icon-button" aria-label="Close comments" onClick={() => setCommentPostId('')}>×</button></div>
                     <div className="reel-comment-list">
-                      {postComments.filter(item => !item.parent_id).map(item => <div className="reel-comment-thread" key={item.id}><p className="comment"><strong>{item.owner_name} <VerifiedMark badge={item.owner_verification_badge} /></strong> {item.content}{item.owner === currentUserId && <button type="button" className="text-button" onClick={() => onDeleteComment(post.id, item.id)}>Delete</button>}</p>{postComments.filter(reply => reply.parent_id === item.id).map(reply => <p className="comment reel-comment-reply" key={reply.id}><strong>{reply.owner_name} <VerifiedMark badge={reply.owner_verification_badge} /></strong> {reply.content}{reply.owner === currentUserId && <button type="button" className="text-button" onClick={() => onDeleteComment(post.id, reply.id)}>Delete</button>}</p>)}<button type="button" className="text-button" onClick={() => { setReplyToCommentId(item.id); setCommentText(`@${item.owner_name} `); }}>Reply</button></div>)}
+                      {postComments.filter(item => !item.parent_id).map(item => (
+                        <div className="reel-comment-thread" key={item.id}>
+                          <p className="comment"><strong>{item.owner_name} <VerifiedMark badge={item.owner_verification_badge} rewardBadge={item.owner_reward_badge} /></strong> {item.content}{item.owner === currentUserId && <button type="button" className="text-button" onClick={() => onDeleteComment(post.id, item.id)}>Delete</button>}</p>
+                          {postComments.filter(reply => reply.parent_id === item.id).map(reply => (
+                            <p className="comment reel-comment-reply" key={reply.id}><strong>{reply.owner_name} <VerifiedMark badge={reply.owner_verification_badge} rewardBadge={reply.owner_reward_badge} /></strong> {reply.content}{reply.owner === currentUserId && <button type="button" className="text-button" onClick={() => onDeleteComment(post.id, reply.id)}>Delete</button>}</p>
+                          ))}
+                          <button type="button" className="text-button" onClick={() => { setReplyToCommentId(item.id); setCommentText(`@${item.owner_name} `); }}>Reply</button>
+                        </div>
+                      ))}
                       {!postComments.length && !commentsLoading.has(post.id) && <p className="muted small">Be the first to comment.</p>}
                       {commentsLoading.has(post.id) && <p className="muted small">Loading comments…</p>}
                       {commentsLoaded.has(post.id) && commentsHaveMore[post.id] && <button type="button" className="text-button self-start" onClick={() => onLoadComments(post.id)} disabled={commentsLoading.has(post.id)}>{commentsLoading.has(post.id) ? 'Loading…' : 'Load more comments'}</button>}
                     </div>
-                    <form className="inline-form" onSubmit={event => void submitReelComment(event, post.id)}>
-                      <input value={commentText} onChange={event => setCommentText(event.target.value)} placeholder={replyToCommentId ? 'Write a reply' : 'Write a comment'} maxLength={1000} />
+                    <AppForm className="inline-form" onSubmit={event => void submitReelComment(event, post.id)}>
+                      <FormInput value={commentText} onChange={event => setCommentText(event.target.value)} placeholder={replyToCommentId ? 'Write a reply' : 'Write a comment'} maxLength={1000} />
                       <button className="button button-small" disabled={sendingComment || !commentText.trim()}>{sendingComment ? 'Sending…' : 'Send'}</button>
-                    </form>
+                    </AppForm>
                   </aside>
                 )}
               </article>
-              {reelMode === 'forYou' && ((postIndex + 1) % 4 === 0 || postIndex === reelPosts.length - 1) && promotedJobs[Math.floor(postIndex / 4)] && (() => {
+              {reelMode === 'forYou' && ((postIndex + 1) % 4 === 0 || postIndex === feedPosts.length - 1) && promotedJobs[Math.floor(postIndex / 4)] && (() => {
                 const job = promotedJobs[Math.floor(postIndex / 4)];
                 return <ReelJobCard key={`job-${job.id}`} job={job} onOpen={onOpenJob} />;
               })()}
-              {((postIndex + 1) % 6 === 0 || postIndex === reelPosts.length - 1) && sponsoredAds.length > 0 && <SponsoredAdCard key={`reel-ad-${postIndex}-${sponsoredAds[Math.floor(postIndex / 6) % sponsoredAds.length].id}`} ad={sponsoredAds[Math.floor(postIndex / 6) % sponsoredAds.length]} placement="reels" />}
+              {((postIndex + 1) % 6 === 0 || postIndex === feedPosts.length - 1) && sponsoredAds.length > 0 && <SponsoredAdCard key={`reel-ad-${postIndex}-${sponsoredAds[Math.floor(postIndex / 6) % sponsoredAds.length].id}`} ad={sponsoredAds[Math.floor(postIndex / 6) % sponsoredAds.length]} placement="reels" />}
               </Fragment>
             );
           })}
@@ -2203,9 +2311,9 @@ function ReelsViewer({
       )}
       {videoContextMenu && contextMenuPost && videoContextMenu.postId === activeReelId && <aside ref={contextMenuRef} className="reel-video-context-menu" role="menu" aria-label="Video options" style={{ left: videoContextMenu.x, top: videoContextMenu.y }} onContextMenu={event => event.preventDefault()}>
         <div className="reel-context-menu-heading">Playback</div>
-        <label className="reel-context-speed"><span><Icon name="play" /> Playback speed</span><select aria-label="Playback speed" value={[0.75, 1, 1.25, 1.5, 2].includes(playbackRate) ? playbackRate : 1} onChange={event => { setPlaybackRate(Number(event.target.value)); setVideoContextMenu(null); }}>
+        <label className="reel-context-speed"><span><Icon name="play" /> Playback speed</span><FormSelect aria-label="Playback speed" value={[0.75, 1, 1.25, 1.5, 2].includes(playbackRate) ? playbackRate : 1} onChange={event => { setPlaybackRate(Number(event.target.value)); setVideoContextMenu(null); }}>
           <option value="0.75">0.75x</option><option value="1">1.0x</option><option value="1.25">1.25x</option><option value="1.5">1.5x</option><option value="2">2.0x</option>
-        </select></label>
+        </FormSelect></label>
         <button type="button" role="switch" aria-checked={autoScroll} className="reel-context-menu-row" onClick={() => { setAutoScroll(value => !value); setVideoContextMenu(null); }}><span><Icon name="arrow-down" /> Auto scroll</span><span className={`reel-context-switch ${autoScroll ? 'active' : ''}`} aria-hidden="true"><i /></span></button>
         <button type="button" className="reel-context-menu-row" onClick={() => { setVideoContextMenu(null); void toggleFloatingPlayer(contextMenuPost.id); }}><span><Icon name="clapperboard" /> Floating player</span><span className="reel-context-menu-trailing">{floatingPlayerId === contextMenuPost.id ? 'On' : 'Open'}</span></button>
         <button type="button" className={`reel-context-menu-row ${contextCaptionsAvailable ? '' : 'unavailable'}`} onClick={() => { toggleCaptions(contextMenuPost.id); setVideoContextMenu(null); }}><span><Icon name="message" /> Captions</span><span className="reel-context-menu-trailing">{contextCaptionsAvailable ? captionsEnabled ? 'On' : 'Off' : 'Unavailable'}</span></button>
@@ -2407,7 +2515,7 @@ function CreateDialog({
   return (
     <>
     <div className="modal-backdrop" onMouseDown={onClose}>
-      <form ref={formRef} className={`card modal create-dialog ${isPost ? 'create-post-dialog' : ''}`} onChange={scheduleDraftAutosave} onSubmit={event => {
+      <AppForm ref={formRef} className={`card modal create-dialog ${isPost ? 'create-post-dialog' : ''}`} onChange={scheduleDraftAutosave} onSubmit={event => {
         if (isPost && postStep < 4) { event.preventDefault(); setPostStep(step => Math.min(4, step + 1)); return; }
         if (draftTimerRef.current) clearTimeout(draftTimerRef.current);
         onSubmit(event);
@@ -2423,9 +2531,9 @@ function CreateDialog({
             <fieldset className="create-post-step" hidden={postStep !== 0}>
               <legend>Select media</legend>
               <div className="composer-media-actions"><button type="button" className="composer-media-button" onClick={() => galleryInputRef.current?.click()}><Icon name="camera"/> Add photos</button><button type="button" className="composer-media-button" onClick={() => videoInputRef.current?.click()}><Icon name="clapperboard"/> Add video</button><button type="button" className="composer-media-button" onClick={() => setCameraTarget('post')}><Icon name="camera"/> Open camera</button></div>
-              <input ref={galleryInputRef} className="composer-file-input" type="file" name="media" accept="image/jpeg,image/png,image/webp,image/gif" multiple onChange={event => { setSelectedMedia(Array.from(event.currentTarget.files ?? [])); setSelectedCameraMedia([]); if (cameraInputRef.current) cameraInputRef.current.value = ''; if (videoInputRef.current) videoInputRef.current.value = ''; }} aria-label="Choose photos from gallery" />
-            <input ref={videoInputRef} className="composer-file-input" type="file" name="video_media" accept="video/mp4,video/webm" onChange={event => { setSelectedMedia(Array.from(event.currentTarget.files ?? [])); setSelectedCameraMedia([]); if (galleryInputRef.current) galleryInputRef.current.value = ''; if (cameraInputRef.current) cameraInputRef.current.value = ''; }} aria-label="Choose a video from gallery" />
-              <input ref={cameraInputRef} className="composer-file-input" type="file" name="camera_media" accept="image/*" capture="environment" onChange={event => { setSelectedCameraMedia(Array.from(event.currentTarget.files ?? [])); setSelectedMedia([]); if (galleryInputRef.current) galleryInputRef.current.value = ''; if (videoInputRef.current) videoInputRef.current.value = ''; }} aria-label="Take a photo with camera" />
+              <FormInput ref={galleryInputRef} className="composer-file-input" type="file" name="media" accept="image/jpeg,image/png,image/webp,image/gif" multiple onChange={event => { setSelectedMedia(Array.from(event.currentTarget.files ?? [])); setSelectedCameraMedia([]); if (cameraInputRef.current) cameraInputRef.current.value = ''; if (videoInputRef.current) videoInputRef.current.value = ''; }} aria-label="Choose photos from gallery" />
+            <FormInput ref={videoInputRef} className="composer-file-input" type="file" name="video_media" accept="video/mp4,video/webm" onChange={event => { setSelectedMedia(Array.from(event.currentTarget.files ?? [])); setSelectedCameraMedia([]); if (galleryInputRef.current) galleryInputRef.current.value = ''; if (cameraInputRef.current) cameraInputRef.current.value = ''; }} aria-label="Choose a video from gallery" />
+              <FormInput ref={cameraInputRef} className="composer-file-input" type="file" name="camera_media" accept="image/*" capture="environment" onChange={event => { setSelectedCameraMedia(Array.from(event.currentTarget.files ?? [])); setSelectedMedia([]); if (galleryInputRef.current) galleryInputRef.current.value = ''; if (videoInputRef.current) videoInputRef.current.value = ''; }} aria-label="Take a photo with camera" />
               <p className="muted tiny composer-media-hint">Choose up to 10 photos, or one MP4/WebM video. Select again to replace your selection.</p>
               {(draftPreviewMedia.length > 0 || allSelectedMedia.length > 0) && <div className="media-upload-previews" aria-label="Post media preview">
                 {draftPreviewMedia.map((item, index) => <div className="create-media-preview" key={`${item.url}-${index}`}>
@@ -2437,29 +2545,29 @@ function CreateDialog({
                   <button type="button" aria-label={`Remove ${file.name}`} onClick={() => { if (index < selectedMedia.length) setSelectedMedia(current => current.filter((_, itemIndex) => itemIndex !== index)); else setSelectedCameraMedia(current => current.filter((_, itemIndex) => itemIndex !== index - selectedMedia.length)); }}>Remove</button>
                 </div>)}
               </div>}
-              <label className="field-label">Cover image (optional)<input ref={coverInputRef} type="file" name="cover_media" accept="image/jpeg,image/png,image/webp,image/gif" onChange={event => setSelectedCover(event.currentTarget.files?.[0] ?? null)} /><small className="muted">Choose an image to use as the video cover.</small></label>
+              <label className="field-label">Cover image (optional)<FormInput ref={coverInputRef} type="file" name="cover_media" accept="image/jpeg,image/png,image/webp,image/gif" onChange={event => setSelectedCover(event.currentTarget.files?.[0] ?? null)} /><small className="muted">Choose an image to use as the video cover.</small></label>
               {selectedCover && coverPreviewUrl && <div className="create-cover-preview"><img src={coverPreviewUrl} alt="Selected cover preview"/><button type="button" className="text-button" onClick={() => { setSelectedCover(null); if (coverInputRef.current) coverInputRef.current.value = ''; }}>Remove cover</button></div>}
               {!selectedCover && savedCoverUrl && <div className="create-cover-preview"><SignedImage src={savedCoverUrl} alt="Saved cover preview"/><button type="button" className="text-button" onClick={() => setSavedCoverUrl(null)}>Remove cover</button></div>}
             </fieldset>
             <fieldset className="create-post-step" hidden={postStep !== 1}>
               <legend>Post details</legend>
-              <label className="field-label">Caption<textarea name="content" defaultValue={initialDraft?.content ?? editingPost?.content ?? ''} placeholder="Write a caption. Add #hashtags or @mentions…" maxLength={3000} rows={6} /></label>
+              <label className="field-label">Caption<FormTextarea name="content" defaultValue={initialDraft?.content ?? editingPost?.content ?? ''} placeholder="Write a caption. Add #hashtags or @mentions…" maxLength={3000} rows={6} /></label>
               <p className="muted tiny">Hashtags and @mentions in your caption are linked automatically.</p>
-              <label className="field-label">Location<input name="location" defaultValue={initialDraft?.location ?? editingPost?.location ?? ''} placeholder="Add a place" maxLength={160} /></label>
-              <label className="field-label">Accessibility description<input name="alt_text" defaultValue={initialDraft?.alt_text ?? editingPost?.alt_text ?? ''} placeholder="Describe the media for screen reader users" maxLength={500} /></label>
+              <label className="field-label">Location<FormInput name="location" defaultValue={initialDraft?.location ?? editingPost?.location ?? ''} placeholder="Add a place" maxLength={160} /></label>
+              <label className="field-label">Accessibility description<FormInput name="alt_text" defaultValue={initialDraft?.alt_text ?? editingPost?.alt_text ?? ''} placeholder="Describe the media for screen reader users" maxLength={500} /></label>
             </fieldset>
             <fieldset className="create-post-step" hidden={postStep !== 2}>
               <legend>Audience and privacy</legend>
-              <label className="field-label">Who can see this post<select name="visibility" defaultValue={initialDraft?.visibility ?? editingPost?.visibility ?? 'public'}><option value="public">Public</option><option value="private">Followers</option><option value="only_me">Only me</option></select></label>
+              <label className="field-label">Who can see this post<FormSelect name="visibility" defaultValue={initialDraft?.visibility ?? editingPost?.visibility ?? 'public'}><option value="public">Public</option><option value="private">Followers</option><option value="only_me">Only me</option></FormSelect></label>
               <div className="audience-explanations"><p><strong>Public</strong><span>Anyone can view it. Private accounts still limit access to approved followers.</span></p><p><strong>Followers</strong><span>Only approved followers can view it.</span></p><p><strong>Only me</strong><span>Only you can view it.</span></p></div>
             </fieldset>
             <fieldset className="create-post-step" hidden={postStep !== 3}>
               <legend>Advanced options</legend>
-              <label className="checkbox-row"><input type="checkbox" name="allow_comments" defaultChecked={initialDraft?.allow_comments ?? editingPost?.allow_comments ?? true} /> Allow comments</label>
-              <label className="checkbox-row"><input type="checkbox" name="allow_sharing" defaultChecked={initialDraft?.allow_sharing ?? editingPost?.allow_sharing ?? true} /> Allow sharing</label>
-              <label className="checkbox-row"><input type="checkbox" name="allow_repost" defaultChecked={initialDraft?.allow_repost ?? editingPost?.allow_repost ?? true} /> Allow reposting</label>
-              <label className="checkbox-row"><input type="checkbox" name="allow_download" defaultChecked={initialDraft?.allow_download ?? editingPost?.allow_download ?? false} /> Allow video downloads where supported</label>
-              <label className="checkbox-row"><input type="checkbox" name="hide_like_count" defaultChecked={initialDraft?.hide_like_count ?? editingPost?.hide_like_count ?? false} /> Hide like counts</label>
+              <label className="checkbox-row"><FormInput type="checkbox" name="allow_comments" defaultChecked={initialDraft?.allow_comments ?? editingPost?.allow_comments ?? true} /> Allow comments</label>
+              <label className="checkbox-row"><FormInput type="checkbox" name="allow_sharing" defaultChecked={initialDraft?.allow_sharing ?? editingPost?.allow_sharing ?? true} /> Allow sharing</label>
+              <label className="checkbox-row"><FormInput type="checkbox" name="allow_repost" defaultChecked={initialDraft?.allow_repost ?? editingPost?.allow_repost ?? true} /> Allow reposting</label>
+              <label className="checkbox-row"><FormInput type="checkbox" name="allow_download" defaultChecked={initialDraft?.allow_download ?? editingPost?.allow_download ?? false} /> Allow video downloads where supported</label>
+              <label className="checkbox-row"><FormInput type="checkbox" name="hide_like_count" defaultChecked={initialDraft?.hide_like_count ?? editingPost?.hide_like_count ?? false} /> Hide like counts</label>
             </fieldset>
             <section className="create-post-step" hidden={postStep !== 4} aria-label="Review and publish">
               <h3>Review your post</h3>
@@ -2468,57 +2576,57 @@ function CreateDialog({
               {draftStatus && <p className={draftStatus.startsWith('Draft save failed') ? 'status-message' : 'muted small'} role="status">{draftStatus}</p>}
             </section>
             {!draftStatus && initialDraft && <span className="sr-only">Draft opened</span>}
-            <input type="hidden" name="draft_id" value={draftId ?? ''} />
+            <FormInput type="hidden" name="draft_id" value={draftId ?? ''} />
             {draftStatus && postStep !== 4 && <p className={`draft-autosave-status ${draftStatus.startsWith('Draft save failed') ? 'error' : ''}`} role="status">{draftStatus}</p>}
           </>
         ) : isStory ? (
           <>
             {sharedReel && <div className="story-reel-share-preview">{sharedReel.thumbnail_url ? <SignedImage src={sharedReel.thumbnail_url} alt="Reel preview"/> : sharedReel.media_url && <SignedVideo src={sharedReel.media_url} muted playsInline preload="metadata"/>}<span><strong>{sharedReel.owner_name}</strong><small>Original Reel</small><small>{sharedReel.content}</small></span></div>}
-            <label className="field-label">Story text (optional)<textarea name="caption" placeholder="Add a status or caption…" maxLength={500} rows={3} /></label>
+            <label className="field-label">Story text (optional)<FormTextarea name="caption" placeholder="Add a status or caption…" maxLength={500} rows={3} /></label>
             {!sharedReel && <div className="composer-media-actions"><button type="button" className="composer-media-button" onClick={() => storyGalleryInputRef.current?.click()}><Icon name="plus"/> Choose story media</button><button type="button" className="composer-media-button" onClick={() => setCameraTarget('story')}><Icon name="camera"/> Open camera</button></div>}
             {!sharedReel && <>
-            <input ref={storyGalleryInputRef} className="composer-file-input" type="file" name="story_media" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" onChange={event => { const file = event.currentTarget.files?.[0] ?? null; setSelectedStoryMedia(file); if (storyCameraInputRef.current) storyCameraInputRef.current.value = ''; }} aria-label="Choose story photo or video" />
-            <input ref={storyCameraInputRef} className="composer-file-input" type="file" name="story_camera" accept="image/*,video/mp4,video/webm" capture="environment" onChange={event => { const file = event.currentTarget.files?.[0] ?? null; setSelectedStoryMedia(file); if (storyGalleryInputRef.current) storyGalleryInputRef.current.value = ''; }} aria-label="Take a story photo with camera" />
+            <FormInput ref={storyGalleryInputRef} className="composer-file-input" type="file" name="story_media" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" onChange={event => { const file = event.currentTarget.files?.[0] ?? null; setSelectedStoryMedia(file); if (storyCameraInputRef.current) storyCameraInputRef.current.value = ''; }} aria-label="Choose story photo or video" />
+            <FormInput ref={storyCameraInputRef} className="composer-file-input" type="file" name="story_camera" accept="image/*,video/mp4,video/webm" capture="environment" onChange={event => { const file = event.currentTarget.files?.[0] ?? null; setSelectedStoryMedia(file); if (storyGalleryInputRef.current) storyGalleryInputRef.current.value = ''; }} aria-label="Take a story photo with camera" />
             {selectedStoryMedia && <div className="create-media-preview story-create-preview">{selectedStoryMedia.type.startsWith('video/') ? <video src={storyPreviewUrl} controls playsInline preload="metadata" /> : <img src={storyPreviewUrl} alt="Story preview" />}<button type="button" onClick={() => { setSelectedStoryMedia(null); if (storyGalleryInputRef.current) storyGalleryInputRef.current.value = ''; if (storyCameraInputRef.current) storyCameraInputRef.current.value = ''; }}>Remove</button></div>}
             <p className="muted tiny composer-media-hint">Stories expire after 24 hours. Camera access depends on your device and browser.</p>
-            <label className="field-label">Add music / audio (optional)<input type="file" name="story_audio" accept="audio/*" /><span className="muted tiny">Upload audio you have permission to use. Viewers can play it with the story.</span></label>
+            <label className="field-label">Add music / audio (optional)<FormInput type="file" name="story_audio" accept="audio/*" /><span className="muted tiny">Upload audio you have permission to use. Viewers can play it with the story.</span></label>
             </>}
           </>
         ) : isAd ? (
           <>
-            <label className="field-label">Campaign name<input name="title" required minLength={3} maxLength={100} /></label>
-            <label className="field-label">Advertisement text<textarea name="content" placeholder="What are you promoting?" required maxLength={1000} rows={3} /></label>
-            <label className="field-label">Image or video<input name="ad_media" type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" required /><span className="muted tiny">Up to 30 MB. Your ad must pass review before delivery.</span></label>
-            <label className="field-label">Destination website<input name="destination_url" type="url" placeholder="https://example.com" required /></label>
+            <label className="field-label">Campaign name<FormInput name="title" required minLength={3} maxLength={100} /></label>
+            <label className="field-label">Advertisement text<FormTextarea name="content" placeholder="What are you promoting?" required maxLength={1000} rows={3} /></label>
+            <label className="field-label">Image or video<FormInput name="ad_media" type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" required /><span className="muted tiny">Up to 30 MB. Your ad must pass review before delivery.</span></label>
+            <label className="field-label">Destination website<FormInput name="destination_url" type="url" placeholder="https://example.com" required /></label>
             <div className="form-grid-2">
-              <label className="field-label">Total budget (Rs)<input name="budget" type="number" min="1" step="1" required /></label>
-              <label className="field-label">Daily limit (optional)<input name="daily_budget" type="number" min="1" step="1" /><span className="muted tiny">Must not exceed total budget.</span></label>
-              <label className="field-label">Audience area<select name="audience" defaultValue="All Pakistan"><option>All Pakistan</option><option>Lahore</option><option>Karachi</option><option>Islamabad</option><option>Remote</option></select></label>
-              <label className="field-label">Call to action<select name="call_to_action" defaultValue="Learn more"><option>Learn more</option><option>Shop now</option><option>Sign up</option><option>Contact us</option><option>Book now</option></select></label>
-              <label className="field-label">Starts<input name="starts_at" type="datetime-local" required defaultValue={localDateTime(1)} /></label>
-              <label className="field-label">Ends<input name="ends_at" type="datetime-local" required defaultValue={localDateTime(24 * 7)} /></label>
+              <label className="field-label">Total budget (Rs)<FormInput name="budget" type="number" min="1" step="1" required /></label>
+              <label className="field-label">Daily limit (optional)<FormInput name="daily_budget" type="number" min="1" step="1" /><span className="muted tiny">Must not exceed total budget.</span></label>
+              <label className="field-label">Audience area<FormSelect name="audience" defaultValue="All Pakistan"><option>All Pakistan</option><option>Lahore</option><option>Karachi</option><option>Islamabad</option><option>Remote</option></FormSelect></label>
+              <label className="field-label">Call to action<FormSelect name="call_to_action" defaultValue="Learn more"><option>Learn more</option><option>Shop now</option><option>Sign up</option><option>Contact us</option><option>Book now</option></FormSelect></label>
+              <label className="field-label">Starts<FormInput name="starts_at" type="datetime-local" required defaultValue={localDateTime(1)} /></label>
+              <label className="field-label">Ends<FormInput name="ends_at" type="datetime-local" required defaultValue={localDateTime(24 * 7)} /></label>
             </div>
             <fieldset className="ad-placement-fieldset"><legend>Placements</legend>
-              {(['feed', 'reels', 'explore'] as const).map((placement, index) => <label className="checkbox-row" key={placement}><input type="checkbox" name="placements" value={placement} defaultChecked={index === 0} />{placement === 'feed' ? 'Home feed' : placement === 'reels' ? 'Reels' : 'Explore'}</label>)}
+              {(['feed', 'reels', 'explore'] as const).map((placement, index) => <label className="checkbox-row" key={placement}><FormInput type="checkbox" name="placements" value={placement} defaultChecked={index === 0} />{placement === 'feed' ? 'Home feed' : placement === 'reels' ? 'Reels' : 'Explore'}</label>)}
             </fieldset>
           </>
         ) : (
           <>
-            <input name="title" placeholder={kind === 'business' ? 'Business name' : 'Title'} required minLength={3} maxLength={100} />
-            <select name="category" defaultValue={kind === 'job' ? 'Business' : 'Other'}>
+            <FormInput name="title" placeholder={kind === 'business' ? 'Business name' : 'Title'} required minLength={3} maxLength={100} />
+            <FormSelect name="category" defaultValue={kind === 'job' ? 'Business' : 'Other'}>
               {categories.map(category => <option key={category}>{category}</option>)}
-            </select>
-            <textarea name="description" placeholder="Description" required maxLength={3000} rows={4} />
-            <input name="city" placeholder="City or Remote" defaultValue="Remote" maxLength={80} />
-            {needsPrice && <input name="price" type="number" min="0" step="1" placeholder={kind === 'job' ? 'Monthly pay (Rs, optional)' : 'Price (Rs)'} required={kind !== 'job'} />}
-            {kind === 'job' && <select name="jobType"><option>Full-time</option><option>Part-time</option><option>Internship</option><option>Freelance</option></select>}
+            </FormSelect>
+            <FormTextarea name="description" placeholder="Description" required maxLength={3000} rows={4} />
+            <FormInput name="city" placeholder="City or Remote" defaultValue="Remote" maxLength={80} />
+            {needsPrice && <FormInput name="price" type="number" min="0" step="1" placeholder={kind === 'job' ? 'Monthly pay (Rs, optional)' : 'Price (Rs)'} required={kind !== 'job'} />}
+            {kind === 'job' && <FormSelect name="jobType"><option>Full-time</option><option>Part-time</option><option>Internship</option><option>Freelance</option></FormSelect>}
           </>
         )}
         <div className="row end">
           <button type="button" className="button button-outline" onClick={onClose}>Cancel</button>
           <button className="button" disabled={busy}>{busy ? 'Publishing...' : 'Publish'}</button>
         </div>
-      </form>
+      </AppForm>
     </div>
     {cameraTarget && <CameraCapture onClose={() => setCameraTarget(null)} onFallback={() => (cameraTarget === 'story' ? storyCameraInputRef.current : cameraInputRef.current)?.click()} onCapture={file => {
       if (cameraTarget === 'story') {
@@ -2748,6 +2856,21 @@ export default function Page() {
   const [floatingChatConversationId, setFloatingChatConversationId] = useState('');
   const [sidebarPreferenceLoaded, setSidebarPreferenceLoaded] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
+  const [hasRewardProfileFrame, setHasRewardProfileFrame] = useState(false);
+  useEffect(() => {
+    if (!db || !session?.user.id) { setHasRewardProfileFrame(false); return; }
+    let active = true;
+    const refresh = async () => {
+      const { data, error } = await db.rpc('has_feature', { target_user: session.user.id, requested_feature: 'profile_frame' });
+      if (active && !error) setHasRewardProfileFrame(Boolean(data));
+    };
+    void refresh();
+    const channel = db.channel(`profile-reward-frame:${session.user.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'user_feature_entitlements', filter: `user_id=eq.${session.user.id}` }, () => void refresh())
+      .subscribe();
+    return () => { active = false; void db.removeChannel(channel); };
+  }, [db, session?.user.id]);
+  const authUserIdRef = useRef<string | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [message, setMessage] = useState('');
   const clearMessage = useCallback(() => setMessage(''), []);
@@ -2755,7 +2878,7 @@ export default function Page() {
     setMessage(error instanceof Error ? `Reel playback error: ${error.message}` : 'Reel playback failed.');
   }, []);
   const recordReelView = useCallback(async (postId: string) => {
-    if (!db || !session) return;
+    if (!db || !session?.user.id) return;
     const { data, error } = await db.rpc('record_reel_view', { target_post: postId });
     if (error) {
       setMessage(error.message);
@@ -2767,7 +2890,7 @@ export default function Page() {
     setReelPosts(current => current.map(post => post.id === postId
       ? { ...post, view_count: Number(data) }
       : post));
-  }, [session]);
+  }, [session?.user.id]);
   const recordRecommendationEvent = useCallback(async (postId: string | null, eventType: 'watch' | 'complete' | 'rewatch' | 'skip' | 'search' | 'profile_visit' | 'hashtag_view', watchMs = 0, completionPct = 0, eventContext?: string) => {
     if (!db || !session) return;
     const { error } = await db.rpc('record_recommendation_event', {
@@ -2817,6 +2940,10 @@ export default function Page() {
   const [catalogSearch, setCatalogSearch] = useState('');
   const [deviceAccounts, setDeviceAccounts] = useState<DeviceAccount[]>([]);
   const [activeAccountId, setActiveAccountId] = useState('');
+  const [messagesAccountSwitcherOpen, setMessagesAccountSwitcherOpen] = useState(false);
+  const [messagesAccountUnreadCounts, setMessagesAccountUnreadCounts] = useState<Record<string, number>>({});
+  const [messagesAccountCountsLoading, setMessagesAccountCountsLoading] = useState(false);
+  const messagesAccountCountRequest = useRef(0);
   const [accountManagerOpen, setAccountManagerOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [accountMode, setAccountMode] = useState<'login' | 'create'>('login');
@@ -3029,7 +3156,8 @@ export default function Page() {
   const reelPostsRef = useRef<Post[]>([]);
   const feedCursorRef = useRef<PageCursor | null>(null);
   const reelCursorRef = useRef<{ time: string; id: string } | null>(null);
-  const reelOffsetRef = useRef(0);
+  const reelPhotoCursorRef = useRef<PageCursor | null>(null);
+  const reelFeedGenerationRef = useRef(0);
   const profileCursorRef = useRef<PageCursor | null>(null);
   const profileGenerationRef = useRef(0);
   const profileLoadingRef = useRef(false);
@@ -3122,7 +3250,6 @@ export default function Page() {
     reelPostsRef.current = [];
     feedCursorRef.current = null;
     reelCursorRef.current = null;
-    reelOffsetRef.current = 0;
     setHasMoreFeed(true);
     setHasMoreReels(true);
     setRecommendationError('');
@@ -3148,15 +3275,16 @@ export default function Page() {
 
   async function signPostRows(rows: Post[]): Promise<Post[]> {
     if (!db) return rows;
-    const urls = rows.flatMap(row => [row.media_url, ...(row.media_urls ?? []), row.thumbnail_url].filter((value): value is string => Boolean(value)));
     const grouped = new Map<MediaBucket, Set<string>>();
-    urls.forEach(mediaUrl => {
+    const addPath = (mediaUrl: string) => {
       const bucket = storageBucketFromUrl(mediaUrl);
       const path = bucket ? storagePathFromPublicUrl(mediaUrl, bucket) : null;
       if (!bucket || !path) return;
       if (!grouped.has(bucket)) grouped.set(bucket, new Set());
-      grouped.get(bucket)!.add(path);
-    });
+      responsiveImageVariantPaths(path).forEach(variantPath => grouped.get(bucket)!.add(variantPath));
+    };
+    rows.forEach(row => [row.media_url, ...(row.media_urls ?? []), row.thumbnail_url]
+      .filter((value): value is string => Boolean(value)).forEach(addPath));
     if (!grouped.size) return rows;
     const signed = new Map<string, string>();
     await Promise.all([...grouped].map(async ([bucket, paths]) => {
@@ -3182,20 +3310,25 @@ export default function Page() {
     const ownerIds = [...new Set(rows.map(post => post.owner))];
     const [profilesResult, likesResult, mediaResult] = await Promise.all([
       db.from('profiles').select('id,name,username,avatar_url').in('id', ownerIds),
-      db.from('post_likes').select('post_id,user_id').in('post_id', rows.map(post => post.id)),
+      db.rpc('get_post_like_counts', { p_post_ids: rows.map(post => post.id) }),
       db.from('posts').select('id,media_urls,thumbnail_url').in('id', rows.map(post => post.id)),
     ]);
-    if (profilesResult.error || likesResult.error || mediaResult.error) {
-      throw new Error(profilesResult.error?.message ?? likesResult.error?.message ?? mediaResult.error?.message ?? 'Could not enrich posts');
+    const enrichmentErrors = [
+      profilesResult.error && `profiles: ${describeSupabaseFailure(profilesResult.error)}`,
+      likesResult.error && `like counts: ${describeSupabaseFailure(likesResult.error)}`,
+      mediaResult.error && `posts media: ${describeSupabaseFailure(mediaResult.error)}`,
+    ].filter(Boolean);
+    if (enrichmentErrors.length) {
+      throw new Error(`Reel enrichment failed: ${enrichmentErrors.join(' | ')}`);
     }
-    const badgeResult = ownerIds.length ? await db.from('profiles').select('id,verification_badge').in('id', ownerIds) : { data: [] };
-    const badgeById = new Map(((badgeResult.data ?? []) as { id: string; verification_badge?: Profile['verification_badge'] }[]).map(item => [item.id, item.verification_badge]));
+    const badgeResult = ownerIds.length ? await db.from('profiles').select('id,verification_badge,reward_badge').in('id', ownerIds) : { data: [], error: null };
+    if (badgeResult.error) throw new Error(`Profile badges: ${describeSupabaseFailure(badgeResult.error)}`);
+    const badgeById = new Map(((badgeResult.data ?? []) as { id: string; verification_badge?: Profile['verification_badge']; reward_badge?: Profile['reward_badge'] }[]).map(item => [item.id, item]));
     const mediaById = new Map(((mediaResult.data ?? []) as { id: string; media_urls: string[]; thumbnail_url: string | null }[]).map(item => [item.id, item]));
     const names = new Map(((profilesResult.data ?? []) as { id: string; name: string; username: string; avatar_url: string | null }[])
       .map(item => [item.id, item]));
-    const likes = (likesResult.data ?? []) as { post_id: string; user_id: string }[];
-    const likeCounts = new Map<string, number>();
-    likes.forEach(like => likeCounts.set(like.post_id, (likeCounts.get(like.post_id) ?? 0) + 1));
+    const likeCounts = new Map(((likesResult.data ?? []) as { post_id: string; like_count: number | string }[])
+      .map(item => [item.post_id, Number(item.like_count)]));
     const enriched = rows.map(post => ({
       ...post,
       media_urls: mediaById.get(post.id)?.media_urls ?? post.media_urls ?? (post.media_url ? [post.media_url] : []),
@@ -3203,7 +3336,8 @@ export default function Page() {
       owner_name: names.get(post.owner)?.name ?? 'Member',
       owner_username: names.get(post.owner)?.username,
       owner_avatar_url: names.get(post.owner)?.avatar_url ?? null,
-      owner_verification_badge: badgeById.get(post.owner) ?? null,
+      owner_verification_badge: badgeById.get(post.owner)?.verification_badge ?? null,
+      owner_reward_badge: badgeById.get(post.owner)?.reward_badge ?? null,
       like_count: likeCounts.get(post.id) ?? 0,
     }));
     return signPostRows(enriched);
@@ -3331,30 +3465,41 @@ export default function Page() {
   }
 
   useEffect(() => {
+    let routeTimer: number | undefined;
     const readRoute = () => {
-      const params = new URLSearchParams(window.location.search);
-      const pathnameRoute = window.location.pathname.replace(/\/+$/, '') || '/';
-      const route = params.get('view') ?? (pathnameRoute.startsWith('/admin/') ? pathnameRoute : null);
-      const adminRoutes = ['/admin/login', '/admin/dashboard', '/admin/users', '/admin/content', '/admin/reports', '/admin/messages', '/admin/rewards', '/admin/subscriptions', '/admin/notifications', '/admin/analytics', '/admin/roles', '/admin/security', '/admin/settings'];
-      const path = route && (navigation.some(item => item.path === route) || adminRoutes.includes(route)) ? route : '/';
-      setCurrentPath(path);
-      if (path === '/search') setSearch(params.get('q') ?? '');
-      if (path === '/settings') {
-        const requestedSection = window.location.hash.slice(1);
-        if (settingsCategories.some(category => category.target === `#${requestedSection}`)) setSettingsActiveCategory(requestedSection);
-      }
-      setProfileTargetId(path === '/profile' ? params.get('user') ?? '' : '');
-      setReelTargetId(path === '/reels' ? params.get('reel') ?? '' : '');
-      setReelResumeTime(path === '/reels' ? Math.max(0, Number(params.get('reelTime') ?? 0)) : 0);
-      setProfilePostId(path === '/' ? params.get('post') ?? '' : '');
-      setSearchResultProductId(path === '/marketplace' ? params.get('product') ?? '' : '');
-      setSearchResultServiceId(path === '/services' ? params.get('service') ?? '' : '');
-      if (path !== '/profile') setProfileFromReels(false);
+      if (routeTimer !== undefined) window.clearTimeout(routeTimer);
+      // Next's patched history/popstate handlers can still be rendering Router
+      // when this listener runs. Apply React state after that navigation stack
+      // completes to avoid cross-component render updates and route reloads.
+      routeTimer = window.setTimeout(() => {
+        const params = new URLSearchParams(window.location.search);
+        const pathnameRoute = window.location.pathname.replace(/\/+$/, '') || '/';
+        const hashRoute = /^#settings-[a-z0-9-]+$/i.test(window.location.hash) ? '/settings' : null;
+        const route = params.get('view') ?? (pathnameRoute.startsWith('/admin/') ? pathnameRoute : null) ?? hashRoute;
+        const adminRoutes = ['/admin/login', '/admin/dashboard', '/admin/users', '/admin/content', '/admin/reports', '/admin/messages', '/admin/rewards', '/admin/subscriptions', '/admin/notifications', '/admin/analytics', '/admin/roles', '/admin/security', '/admin/settings'];
+        const path = route && (navigation.some(item => item.path === route) || adminRoutes.includes(route)) ? route : '/';
+        setCurrentPath(current => current === path ? current : path);
+        if (path === '/search') setSearch(params.get('q') ?? '');
+        if (path === '/settings') {
+          const requestedSection = window.location.hash.slice(1);
+          if (settingsCategories.some(category => category.target === `#${requestedSection}`)) setSettingsActiveCategory(requestedSection);
+        }
+        setProfileTargetId(path === '/profile' ? params.get('user') ?? '' : '');
+        setReelTargetId(path === '/reels' ? params.get('reel') ?? '' : '');
+        setReelResumeTime(path === '/reels' ? Math.max(0, Number(params.get('reelTime') ?? 0)) : 0);
+        setProfilePostId(path === '/' ? params.get('post') ?? '' : '');
+        setSearchResultProductId(path === '/marketplace' ? params.get('product') ?? '' : '');
+        setSearchResultServiceId(path === '/services' ? params.get('service') ?? '' : '');
+        if (path !== '/profile') setProfileFromReels(false);
+      }, 0);
     };
     readRoute();
     window.addEventListener('popstate', readRoute);
 
-  return () => window.removeEventListener('popstate', readRoute);
+    return () => {
+      if (routeTimer !== undefined) window.clearTimeout(routeTimer);
+      window.removeEventListener('popstate', readRoute);
+    };
   }, []);
 
   useEffect(() => {
@@ -3432,11 +3577,11 @@ export default function Page() {
       const rows = (pageResult.data ?? []) as Omit<Comment, 'owner_name'>[];
       const ownerIds = [...new Set(rows.map(row => row.owner))];
       const profileResult = ownerIds.length
-        ? await db.from('profiles').select('id,name,verification_badge').in('id', ownerIds)
+        ? await db.from('profiles').select('id,name,verification_badge,reward_badge').in('id', ownerIds)
         : { data: [], error: null };
       if (profileResult.error) throw profileResult.error;
-      const commentProfiles = new Map(((profileResult.data ?? []) as { id: string; name: string; verification_badge?: Profile['verification_badge'] }[]).map(person => [person.id, person]));
-      const incoming = rows.map(row => ({ ...row, owner_name: commentProfiles.get(row.owner)?.name ?? 'Member', owner_verification_badge: commentProfiles.get(row.owner)?.verification_badge ?? null }));
+      const commentProfiles = new Map(((profileResult.data ?? []) as { id: string; name: string; verification_badge?: Profile['verification_badge']; reward_badge?: Profile['reward_badge'] }[]).map(person => [person.id, person]));
+      const incoming = rows.map(row => ({ ...row, owner_name: commentProfiles.get(row.owner)?.name ?? 'Member', owner_verification_badge: commentProfiles.get(row.owner)?.verification_badge ?? null, owner_reward_badge: commentProfiles.get(row.owner)?.reward_badge ?? null }));
       const ordered = (items: Comment[]) => items.sort((left, right) =>
         left.created_at.localeCompare(right.created_at) || left.id.localeCompare(right.id));
       setComments(current => ({
@@ -3459,7 +3604,10 @@ export default function Page() {
   async function loadCommentCounts(postIds: string[]) {
     if (!db || !postIds.length) return;
     const { data, error } = await db.rpc('get_post_comment_counts', { target_posts: postIds });
-    if (error) return;
+    if (error) {
+      setMessage(`Comment counts could not load: ${describeSupabaseFailure(error)}. Apply migration 059_reels_home_feed_repairs.sql.`);
+      return;
+    }
     setCommentCounts(current => ({
       ...current,
       ...Object.fromEntries(((data ?? []) as { post_id: string; comment_count: number }[])
@@ -3520,7 +3668,7 @@ export default function Page() {
       db.rpc('get_home_feed_page', { p_before_created_at: null, p_before_post_id: null, p_page_limit: 20 }),
       db.from('post_reposts').select('post_id,user_id,created_at').eq('user_id', userId),
       db.from('listings').select('id,owner,kind,title,description,category,city,price,details,created_at').order('created_at', { ascending: false }).limit(100),
-      db.from('services').select('id,owner,title,description,price,city,category,created_at').order('created_at', { ascending: false }).limit(50),
+      db.from('services_catalog').select('id,owner,title,description,price,city,category,created_at').eq('availability_status', 'available').order('created_at', { ascending: false }).limit(50),
       db.from('listing_actions').select('listing_id,action').eq('user_id', userId),
       db.from('saved_items').select('post_id,listing_id').eq('user_id', userId),
       db.from('follows').select('followed').eq('follower', userId),
@@ -3533,7 +3681,7 @@ export default function Page() {
     // discoverable on projects where that RPC is missing or returns no rows by
     // falling back to the posts table; Postgres RLS still filters private posts.
     const publicPostFallback = postResult.error || !postResult.data?.length
-      ? await db.from('posts').select('id,owner,content,media_url,media_urls,thumbnail_url,media_type,created_at,like_count,view_count,visibility,allow_download,allow_comments,allow_sharing,allow_repost,hide_like_count,location,alt_text')
+      ? await db.from('posts').select('id,owner,content,media_url,media_urls,thumbnail_url,media_type,created_at,view_count,visibility,allow_download,allow_comments,allow_sharing,allow_repost,hide_like_count,location,alt_text')
         .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(20)
       : null;
     const homeFeedRows = postResult.data?.length
@@ -3577,7 +3725,7 @@ export default function Page() {
     const extraPostIds = [...new Set([...savedPostIds, ...repostedPostIds])]
       .filter(postId => !postRows.some(post => post.id === postId));
     if (extraPostIds.length) {
-      const extraPostsResult = await db.from('posts').select('id,owner,content,media_url,media_urls,thumbnail_url,media_type,created_at,like_count,view_count,visibility,allow_download,allow_comments,allow_sharing,allow_repost,hide_like_count,location,alt_text').in('id', extraPostIds);
+      const extraPostsResult = await db.from('posts').select('id,owner,content,media_url,media_urls,thumbnail_url,media_type,created_at,view_count,visibility,allow_download,allow_comments,allow_sharing,allow_repost,hide_like_count,location,alt_text').in('id', extraPostIds);
       if (requestId !== workspaceGenerationRef.current) return;
       if (extraPostsResult.error) setMessage(extraPostsResult.error.message);
       else {
@@ -3590,19 +3738,23 @@ export default function Page() {
     // Count and identify likes only for posts currently in memory. The previous
     // workspace boot read every like in the database, which grew with platform
     // activity rather than with the visible feed page.
-    const likeResult = postRows.length
-      ? await db.from('post_likes').select('post_id,user_id').in('post_id', postRows.map(post => post.id))
-      : { data: [], error: null };
+    const [likeResult, likedByUserResult] = postRows.length
+      ? await Promise.all([
+        db.rpc('get_post_like_counts', { p_post_ids: postRows.map(post => post.id) }),
+        db.from('post_likes').select('post_id').eq('user_id', userId).in('post_id', postRows.map(post => post.id)),
+      ])
+      : [{ data: [], error: null }, { data: [], error: null }];
     if (requestId !== workspaceGenerationRef.current) return;
-    if (likeResult.error) {
-      setMessage(likeResult.error.message);
+    const likeLoadError = likeResult.error ?? likedByUserResult.error;
+    if (likeLoadError) {
+      setMessage(likeLoadError.message);
       setLoading(false);
       return;
     }
 
     const listingRows = (listingResult.data ?? []) as Omit<Listing, 'owner_name'>[];
     const legacyRows = (legacyServiceResult.data ?? []) as {
-      id: number; owner: string; title: string; description: string; price: number; city: string; category: string; created_at: string;
+      id: string; owner: string; title: string; description: string; price: number; city: string; category: string; created_at: string;
     }[];
     const memberRows = (conversationMemberResult.data ?? []) as ConversationMember[];
     const conversationIds = memberRows.map(member => member.conversation_id);
@@ -3646,7 +3798,7 @@ export default function Page() {
       ...((blockedResult.data ?? []) as { blocked_user_id: string }[]).map(item => item.blocked_user_id),
     ])];
     const profileResult = await db.from('profiles')
-      .select('id,username,name,headline,bio,skills,location,city,is_private,account_status,role,avatar_url,cover_url,website,instagram_url,linkedin_url,youtube_url,links,message_privacy,app_language,reduced_motion,font_scale')
+      .select('id,username,name,headline,bio,skills,location,city,is_private,account_status,role,avatar_url,cover_url,website,instagram_url,linkedin_url,youtube_url,links,message_privacy,app_language,reduced_motion,font_scale,reward_badge')
       .in('id', ids);
     if (requestId !== workspaceGenerationRef.current) return;
     if (profileResult.error) {
@@ -3657,14 +3809,13 @@ export default function Page() {
 
     const profileRows = (profileResult.data ?? []) as Profile[];
     const badgeResult = profileRows.length
-      ? await db.from('profiles').select('id,verification_badge').in('id', profileRows.map(item => item.id))
+      ? await db.from('profiles').select('id,verification_badge,reward_badge').in('id', profileRows.map(item => item.id))
       : { data: [] };
-    const badgesById = new Map(((badgeResult.data ?? []) as { id: string; verification_badge?: Profile['verification_badge'] }[]).map(row => [row.id, row.verification_badge]));
-    const profiles = profileRows.map(item => ({ ...item, verification_badge: badgesById.get(item.id) ?? null }));
+    const badgesById = new Map(((badgeResult.data ?? []) as { id: string; verification_badge?: Profile['verification_badge']; reward_badge?: Profile['reward_badge'] }[]).map(row => [row.id, row]));
+    const profiles = profileRows.map(item => ({ ...item, verification_badge: badgesById.get(item.id)?.verification_badge ?? null, reward_badge: badgesById.get(item.id)?.reward_badge ?? null }));
     const profileMap = new Map(profiles.map(item => [item.id, item]));
-    const likes = (likeResult.data ?? []) as { post_id: string; user_id: string }[];
-    const likeCounts = new Map<string, number>();
-    likes.forEach(like => likeCounts.set(like.post_id, (likeCounts.get(like.post_id) ?? 0) + 1));
+    const likeCounts = new Map(((likeResult.data ?? []) as { post_id: string; like_count: number | string }[])
+      .map(item => [item.post_id, Number(item.like_count)]));
     if (!repostResult.error) setPostReposts((repostResult.data ?? []) as PostRepost[]);
     const saved = (savedResult.data ?? []) as { post_id: string | null; listing_id: string | null }[];
     const actions = (actionResult.data ?? []) as { listing_id: string; action: string }[];
@@ -3694,11 +3845,12 @@ export default function Page() {
       owner_name: profileMap.get(post.owner)?.name ?? 'Member',
       owner_avatar_url: profileMap.get(post.owner)?.avatar_url ?? null,
       owner_verification_badge: profileMap.get(post.owner)?.verification_badge ?? null,
+      owner_reward_badge: profileMap.get(post.owner)?.reward_badge ?? null,
       like_count: likeCounts.get(post.id) ?? 0,
     }));
     setPosts(await signPostRows(hydratedPosts));
     void loadCommentCounts(postRows.map(post => post.id));
-    setLikedPosts(new Set(likes.filter(like => like.user_id === userId).map(like => like.post_id)));
+    setLikedPosts(new Set(((likedByUserResult.data ?? []) as { post_id: string }[]).map(like => like.post_id)));
     setListings([
       ...listingRows.map(listing => ({
         ...listing,
@@ -3812,7 +3964,7 @@ export default function Page() {
       });
       let rows = (data ?? []) as Post[];
       if (error || !rows.length) {
-        let fallbackQuery = db.from('posts').select('id,owner,content,media_url,media_urls,thumbnail_url,media_type,created_at,like_count,view_count,visibility,allow_download,allow_comments,allow_sharing,allow_repost,hide_like_count,location,alt_text')
+        let fallbackQuery = db.from('posts').select('id,owner,content,media_url,media_urls,thumbnail_url,media_type,created_at,view_count,visibility,allow_download,allow_comments,allow_sharing,allow_repost,hide_like_count,location,alt_text')
           .or(`created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.lt.${cursor.id})`)
           .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(20);
         const fallbackResult = await fallbackQuery;
@@ -3912,42 +4064,73 @@ export default function Page() {
 
   const loadReelFeed = useCallback(async (reset = false) => {
     if (!db || !session || loadingReelsRef.current) return;
+    const generation = reset ? ++reelFeedGenerationRef.current : reelFeedGenerationRef.current;
     if (reset) {
       setReelPosts([]);
       reelPostsRef.current = [];
       reelCursorRef.current = null;
-      reelOffsetRef.current = 0;
+      reelPhotoCursorRef.current = null;
       setHasMoreReels(true);
       setRecommendationError('');
     }
     loadingReelsRef.current = true;
     setLoadingMoreReels(true);
     try {
-      const { data, error } = await db.rpc('get_reel_feed', {
-        p_limit: 10,
-        p_mode: reelMode === 'forYou' ? 'for_you' : reelMode,
-        p_offset: reelOffsetRef.current,
-      });
-      if (error) throw error;
-      const rows = (data ?? []) as Post[];
-      reelOffsetRef.current += rows.length;
-      setHasMoreReels(rows.length === 10);
+      const followedIds = [...following].filter(id => id !== session.user.id);
+      const photoCursor = reelPhotoCursorRef.current;
+      let photoQuery = db.from('posts')
+        .select('id,owner,content,media_url,media_urls,thumbnail_url,media_type,created_at,view_count,visibility,allow_download,allow_comments,allow_sharing,allow_repost,hide_like_count,location,alt_text')
+        .eq('media_type', 'image')
+        .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(10);
+      if (reelMode === 'following') {
+        photoQuery = followedIds.length ? photoQuery.in('owner', followedIds) : photoQuery.limit(0);
+      }
+      if (photoCursor) photoQuery = photoQuery.or(`created_at.lt.${photoCursor.created_at},and(created_at.eq.${photoCursor.created_at},id.lt.${photoCursor.id})`);
+      const cursor = reelCursorRef.current;
+      const [videoResult, photoResult] = await Promise.all([
+        db.rpc('get_reel_feed', {
+          p_limit: 10,
+          p_mode: reelMode === 'forYou' ? 'for_you' : reelMode,
+          p_before: cursor?.time ?? null,
+          p_before_id: cursor?.id ?? null,
+        }),
+        photoQuery,
+      ]);
+      if (generation !== reelFeedGenerationRef.current) return;
+      const feedErrors = [
+        videoResult.error && `get_reel_feed: ${describeSupabaseFailure(videoResult.error)}`,
+        photoResult.error && `posts image query: ${describeSupabaseFailure(photoResult.error)}`,
+      ].filter(Boolean);
+      if (feedErrors.length) throw new Error(feedErrors.join(' | '));
+      const videoRows = (videoResult.data ?? []) as Post[];
+      const photoRows = (photoResult.data ?? []) as Post[];
+      if (videoRows.length) {
+        const oldestVideo = videoRows.reduce((oldest, item) => item.created_at < oldest.created_at || (item.created_at === oldest.created_at && item.id < oldest.id) ? item : oldest);
+        reelCursorRef.current = { time: oldestVideo.created_at, id: oldestVideo.id };
+      }
+      if (photoRows.length) reelPhotoCursorRef.current = pageCursor(photoRows);
+      setHasMoreReels(videoRows.length === 10 || photoRows.length === 10);
+      const rows = [...videoRows, ...photoRows].sort((left, right) => right.created_at.localeCompare(left.created_at) || right.id.localeCompare(left.id));
       const freshRows = rows.filter(post => !reelPostsRef.current.some(item => item.id === post.id));
       if (!freshRows.length) {
         return;
       }
       const enriched = await enrichPostRows(freshRows);
+      if (generation !== reelFeedGenerationRef.current) return;
       const merged = mergePageById(reelPostsRef.current, enriched);
       setReelPosts(merged);
       reelPostsRef.current = merged;
     } catch (error) {
-      setRecommendationError(error instanceof Error ? error.message : 'Could not load more reels.');
+      if (generation !== reelFeedGenerationRef.current) return;
+      setRecommendationError(describeSupabaseFailure(error));
       setHasMoreReels(false);
     } finally {
-      loadingReelsRef.current = false;
-      setLoadingMoreReels(false);
+      if (generation === reelFeedGenerationRef.current) {
+        loadingReelsRef.current = false;
+        setLoadingMoreReels(false);
+      }
     }
-  }, [db, session?.user.id, reelMode]);
+  }, [db, session?.user.id, reelMode, following]);
   const loadMoreReels = useCallback(() => {
     void loadReelFeed(false);
   }, [loadReelFeed]);
@@ -3984,7 +4167,9 @@ export default function Page() {
     setReelPosts([]);
     reelPostsRef.current = [];
     reelCursorRef.current = null;
-    reelOffsetRef.current = 0;
+    reelPhotoCursorRef.current = null;
+    reelFeedGenerationRef.current += 1;
+    loadingReelsRef.current = false;
     setHasMoreReels(true);
     setMessage('Recommendation preferences reset.');
     void loadReelFeed(true);
@@ -3996,7 +4181,9 @@ export default function Page() {
     setReelPosts([]);
     reelPostsRef.current = [];
     reelCursorRef.current = null;
-    reelOffsetRef.current = 0;
+    reelPhotoCursorRef.current = null;
+    reelFeedGenerationRef.current += 1;
+    loadingReelsRef.current = false;
     setHasMoreReels(true);
     setRecommendationError('');
   }, [reelMode]);
@@ -4160,12 +4347,13 @@ export default function Page() {
   }, [currentPath, homeFeedMode, hasMoreFeed, hasMoreHomeFollowing, loadMorePosts, loadMoreHomeFollowing]);
 
   const scheduleWorkspaceReload = useCallback((userId: string) => {
+    if (currentPath === '/reels') return;
     if (workspaceReloadTimerRef.current) clearTimeout(workspaceReloadTimerRef.current);
     workspaceReloadTimerRef.current = setTimeout(() => {
       workspaceReloadTimerRef.current = null;
       void loadWorkspace(userId);
     }, 350);
-  }, [loadWorkspace]);
+  }, [currentPath, loadWorkspace]);
 
   useEffect(() => {
     if (!db || !session) return;
@@ -4215,13 +4403,20 @@ export default function Page() {
     }
 
     const { data: { subscription } } = db.auth.onAuthStateChange((event, nextSession) => {
+      const nextUserId = nextSession?.user.id ?? null;
+      const identityChanged = authUserIdRef.current !== nextUserId;
+      authUserIdRef.current = nextUserId;
+      // Supabase refreshes tokens when a background tab becomes active. The
+      // client has already persisted that token; updating root React state for
+      // this event remounts state-bound media/effects without changing identity.
+      if (event === 'TOKEN_REFRESHED' && !identityChanged) return;
       if (event === 'PASSWORD_RECOVERY') {
         setPasswordRecovery(true);
         setPassword('');
         setMessage('Choose a new password for your account.');
       }
       setSession(nextSession);
-      if (nextSession) {
+      if (nextSession && (identityChanged || event !== 'TOKEN_REFRESHED')) {
         setMfaCheckPending(true);
         window.setTimeout(() => void checkSessionMfa(nextSession), 0);
       } else {
@@ -4236,12 +4431,15 @@ export default function Page() {
           cleaned.searchParams.delete('code');
           window.history.replaceState({}, '', cleaned);
         }
-        window.setTimeout(() => void rememberAccountSession(nextSession), 0);
+        if (identityChanged || event !== 'TOKEN_REFRESHED') {
+          window.setTimeout(() => void rememberAccountSession(nextSession), 0);
+        }
       }
     });
     void db.auth.getSession().then(({ data, error }) => {
       if (!active) return;
       if (error) setMessage(error.message);
+      authUserIdRef.current = data.session?.user.id ?? null;
       setSession(data.session);
       if (data.session) void checkSessionMfa(data.session);
       finishAuthBootstrap();
@@ -4278,15 +4476,26 @@ export default function Page() {
     if (session?.user.id) {
       void loadWorkspace(session.user.id);
       if (db) {
-        void db.rpc('is_admin').then(({ data }) => setIsAdmin(Boolean(data)));
         void loadTrelqoExtras(session.user.id);
       }
     } else {
-      setIsAdmin(false);
       setNotifications([]);
       setFollowRequests([]);
     }
   }, [session?.user.id, loadWorkspace]);
+
+  useEffect(() => {
+    let active = true;
+    if (!db || !session?.user.id) {
+      setIsAdmin(false);
+      return () => { active = false; };
+    }
+    setIsAdmin(false);
+    void db.rpc('is_admin').then(({ data, error }) => {
+      if (active) setIsAdmin(!error && Boolean(data));
+    });
+    return () => { active = false; };
+  }, [db, session?.user.id]);
 
   useEffect(() => {
     if (!db || !session || !isAdmin || !['/admin', '/admin/dashboard'].includes(currentPath)) return;
@@ -5623,7 +5832,7 @@ useEffect(() => {
     }
   }
 
-  async function switchAccount(userId: string, allowBusy = false) {
+  async function switchAccount(userId: string, allowBusy = false, returnPath?: string) {
     if (!db || !session || accountBusy && !allowBusy) return false;
     if (userId === session.user.id) {
       setAccountManagerOpen(false);
@@ -5664,7 +5873,7 @@ useEffect(() => {
       setActiveAccountId(userId);
       setAccountManagerOpen(false);
       setAccountPassword('');
-      navigate('/');
+      navigate(returnPath ?? '/');
       const account = deviceAccounts.find(item => item.id === userId);
       setMessage(`Switched to ${account?.username ? `@${account.username}` : account?.name ?? 'account'}.`);
       return true;
@@ -5782,10 +5991,10 @@ useEffect(() => {
       if (accountAvatarFile) {
         const optimizedAvatar = await optimizePhotoForUpload(accountAvatarFile, 256, true);
         const fileName = sanitizeFileName(optimizedAvatar.name);
-        const path = `${userId}/${crypto.randomUUID()}-${fileName}`;
+        const path = `${userId}/profile/avatar-${crypto.randomUUID()}-${fileName}`;
         try {
-          await uploadStorageObject(client, 'avatars', path, optimizedAvatar, data.session.access_token);
-          avatarUrl = client.storage.from('avatars').getPublicUrl(path).data.publicUrl;
+          const uploadedAvatar = await uploadResponsiveImage(client, 'avatars', path, optimizedAvatar, data.session.access_token, undefined, AVATAR_VARIANT_WIDTHS);
+          avatarUrl = client.storage.from('avatars').getPublicUrl(uploadedAvatar.primaryPath).data.publicUrl;
         } catch (uploadError) {
           profileWarning = ` Account created, but profile photo upload failed: ${uploadError instanceof Error ? uploadError.message : 'Please try again from Settings.'}`;
         }
@@ -5844,6 +6053,10 @@ useEffect(() => {
     setMessage(logOutAll ? 'Logging out of all accounts…' : 'Removing account…');
     try {
       if (logOutAll) {
+        if (session?.user.id) {
+          try { await removeCurrentPushSubscription(db, session.user.id); }
+          catch (error) { console.warn('Push subscription cleanup failed during logout:', error); }
+        }
         const results = await Promise.all([
           db.auth.signOut({ scope: 'local' }),
           ...deviceAccounts.map(account => getAccountAuthClient(account.id).auth.signOut({ scope: 'local' })),
@@ -5861,6 +6074,10 @@ useEffect(() => {
       }
 
       const remaining = deviceAccounts.filter(account => account.id !== userId);
+      if (userId === session?.user.id) {
+        try { await removeCurrentPushSubscription(db, session.user.id); }
+        catch (error) { console.warn('Push subscription cleanup failed during logout:', error); }
+      }
       if (userId === session?.user.id && remaining.length) {
         const switched = await switchAccount(remaining[0].id, true);
         if (!switched) return;
@@ -6383,6 +6600,9 @@ useEffect(() => {
         ? await db.from('post_likes').delete().eq('post_id', post.id).eq('user_id', session.user.id)
         : await db.from('post_likes').insert({ post_id: post.id, user_id: session.user.id });
       if (result.error) throw result.error;
+      if (!alreadyLiked && post.owner !== session.user.id) {
+        void db.functions.invoke('dispatch-activity-push', { body: { kind: 'post_like', target_type: 'post', target_id: post.id } });
+      }
     } catch (error) {
       setLikedPosts(current => {
         const next = new Set(current);
@@ -6546,10 +6766,10 @@ useEffect(() => {
       }
       const fallbackRows = (fallback.data ?? []) as ConnectionPerson[];
       const fallbackBadges = fallbackRows.length
-        ? await db.from('profiles').select('id,verification_badge').in('id', fallbackRows.map(person => person.id))
+        ? await db.from('profiles').select('id,verification_badge,reward_badge').in('id', fallbackRows.map(person => person.id))
         : { data: [] };
-      const badgeById = new Map(((fallbackBadges.data ?? []) as { id: string; verification_badge?: Profile['verification_badge'] }[]).map(row => [row.id, row.verification_badge]));
-      setConnectionProfiles(fallbackRows.map(person => ({ ...person, verification_badge: badgeById.get(person.id) ?? null })));
+      const badgeById = new Map(((fallbackBadges.data ?? []) as { id: string; verification_badge?: Profile['verification_badge']; reward_badge?: Profile['reward_badge'] }[]).map(row => [row.id, row]));
+      setConnectionProfiles(fallbackRows.map(person => ({ ...person, verification_badge: badgeById.get(person.id)?.verification_badge ?? null, reward_badge: badgeById.get(person.id)?.reward_badge ?? null })));
       setConnectionsHasMore(false);
       setConnectionsLoading(false);
       return;
@@ -6570,10 +6790,10 @@ useEffect(() => {
       }
     }
     const badgeResult = people.length
-      ? await db.from('profiles').select('id,verification_badge').in('id', people.map(person => person.id))
+      ? await db.from('profiles').select('id,verification_badge,reward_badge').in('id', people.map(person => person.id))
       : { data: [] };
-    const badgeById = new Map(((badgeResult.data ?? []) as { id: string; verification_badge?: Profile['verification_badge'] }[]).map(row => [row.id, row.verification_badge]));
-    setConnectionProfiles(people.map(person => ({ ...person, verification_badge: badgeById.get(person.id) ?? null })));
+    const badgeById = new Map(((badgeResult.data ?? []) as { id: string; verification_badge?: Profile['verification_badge']; reward_badge?: Profile['reward_badge'] }[]).map(row => [row.id, row]));
+    setConnectionProfiles(people.map(person => ({ ...person, verification_badge: badgeById.get(person.id)?.verification_badge ?? null, reward_badge: badgeById.get(person.id)?.reward_badge ?? null })));
     setConnectionsCursor(nextCursor);
     setConnectionsHasMore(hasMore);
     setConnectionsLoading(false);
@@ -6598,10 +6818,10 @@ useEffect(() => {
     const page = data as { items?: ConnectionPerson[]; nextCursor?: { name: string; id: string } | null; hasMore?: boolean };
     const people = page.items ?? [];
     const badgeResult = people.length
-      ? await db.from('profiles').select('id,verification_badge').in('id', people.map(person => person.id))
+      ? await db.from('profiles').select('id,verification_badge,reward_badge').in('id', people.map(person => person.id))
       : { data: [] };
-    const badgeById = new Map(((badgeResult.data ?? []) as { id: string; verification_badge?: Profile['verification_badge'] }[]).map(row => [row.id, row.verification_badge]));
-    setConnectionProfiles(current => mergePageById(current, people.map(person => ({ ...person, verification_badge: badgeById.get(person.id) ?? null }))));
+    const badgeById = new Map(((badgeResult.data ?? []) as { id: string; verification_badge?: Profile['verification_badge']; reward_badge?: Profile['reward_badge'] }[]).map(row => [row.id, row]));
+    setConnectionProfiles(current => mergePageById(current, people.map(person => ({ ...person, verification_badge: badgeById.get(person.id)?.verification_badge ?? null, reward_badge: badgeById.get(person.id)?.reward_badge ?? null }))));
     setConnectionsCursor(page.nextCursor ?? null);
     setConnectionsHasMore(Boolean(page.hasMore));
     setConnectionsLoading(false);
@@ -6793,6 +7013,9 @@ useEffect(() => {
       return false;
     }
     const inserted = data as Omit<Comment, 'owner_name'>;
+    if (parentId || postId) {
+      void db.functions.invoke('dispatch-activity-push', { body: { kind: parentId ? 'comment_reply' : 'post_comment', target_type: 'post', target_id: postId } });
+    }
     if (commentsLoadedRef.current.has(postId)) {
       const ownName = profile?.name ?? 'Member';
       setComments(current => ({
@@ -7140,6 +7363,7 @@ useEffect(() => {
       return null;
     }
     let row = data as Message;
+    void db.functions.invoke('dispatch-activity-push', { body: { kind: 'message', target_type: 'conversation', target_id: row.conversation_id } });
     if (row.attachment_path) {
       const { data: signed, error: signedError } = await db.storage.from('trelqo-dm').createSignedUrl(row.attachment_path, 3600);
       if (signedError) setMessage(signedError.message);
@@ -7188,7 +7412,7 @@ useEffect(() => {
     const extension = safeFileExtension(file.name, file.type);
     const path = `${activeConversation}/${session.user.id}/${crypto.randomUUID()}.${extension}`;
     try {
-      await uploadResumableMedia(file, path, session.access_token, setAttachmentUploadProgress, 'trelqo-dm', abortController.signal);
+      await uploadResumableMedia(file, path, session.access_token, setAttachmentUploadProgress, 'trelqo-dm', abortController.signal, '300');
       const row = await persistMessage({
         content: messageDraft.trim() || (messageType === 'image' ? file.name : messageType === 'video' ? 'Video' : file.name),
         messageType,
@@ -7305,7 +7529,7 @@ useEffect(() => {
     const extension = mimeType.includes('ogg') ? 'ogg' : mimeType.includes('mp4') ? 'm4a' : 'webm';
     const path = `${activeConversation}/${session.user.id}/${crypto.randomUUID()}.${extension}`;
     const file = new File([voiceBlob], `voice-note.${extension}`, { type: mimeType });
-    const { error } = await db.storage.from('trelqo-dm').upload(path, file, { contentType: mimeType, upsert: false });
+    const { error } = await db.storage.from('trelqo-dm').upload(path, file, { contentType: mimeType, cacheControl: '300', upsert: false });
     if (error) {
       setMessage(error.message);
       setAttachmentUploading(false);
@@ -7457,7 +7681,7 @@ useEffect(() => {
             const blob = await response.blob();
             const extension = source.attachment_path.split('.').pop()?.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'bin';
             attachmentPath = `${conversationId}/${session.user.id}/${crypto.randomUUID()}.${extension}`;
-            const { error } = await db.storage.from('trelqo-dm').upload(attachmentPath, blob, { contentType: source.attachment_mime ?? blob.type ?? 'application/octet-stream', upsert: false });
+            const { error } = await db.storage.from('trelqo-dm').upload(attachmentPath, blob, { contentType: source.attachment_mime ?? blob.type ?? 'application/octet-stream', cacheControl: '300', upsert: false });
             if (error) throw error;
             uploadedPaths.push(attachmentPath);
           }
@@ -7782,13 +8006,20 @@ useEffect(() => {
       const optimizedFile = await optimizePhotoForUpload(file, fieldName === 'avatar' ? 256 : 1600, fieldName === 'avatar');
       const bucket: MediaBucket = fieldName === 'avatar' ? 'avatars' : 'trelqo-media';
       const path = `${session.user.id}/profile/${fieldName}-${crypto.randomUUID()}-${sanitizeFileName(optimizedFile.name)}`;
+      let deliveryPath = path;
       try {
-        await uploadStorageObject(db, bucket, path, optimizedFile, session.access_token);
+        if (fieldName === 'avatar') {
+          const uploaded = await uploadResponsiveImage(db, bucket, path, optimizedFile, session.access_token, undefined, AVATAR_VARIANT_WIDTHS);
+          uploadedPaths.push(...uploaded.paths.map(uploadPath => ({ bucket, path: uploadPath })));
+          deliveryPath = uploaded.primaryPath;
+        } else {
+          await uploadStorageObject(db, bucket, path, optimizedFile, session.access_token);
+          uploadedPaths.push({ bucket, path });
+        }
       } catch (error) {
         return { url: existingUrl, error: error instanceof Error ? error.message : 'Profile photo upload failed.', replaced: false };
       }
-      uploadedPaths.push({ bucket, path });
-      return { url: db.storage.from(bucket).getPublicUrl(path).data.publicUrl, error: '', replaced: true };
+      return { url: db.storage.from(bucket).getPublicUrl(deliveryPath).data.publicUrl, error: '', replaced: true };
     };
     const [avatarResult, coverResult] = await Promise.all([
       uploadPhoto('avatar', profile?.avatar_url ?? null),
@@ -8109,7 +8340,7 @@ useEffect(() => {
 
   if (mfaCheckPending) return <main className="setup-page"><div className="auth-card"><Brand /><p className="muted">Checking account security…</p></div></main>;
 
-  if (mfaRequired && session) return <main className="setup-page"><div className="auth-card"><Brand /><p className="eyebrow">ACCOUNT SECURITY</p><h1>Verify it’s you</h1><p className="muted">Enter a current authenticator code{mfaFactorType === 'recovery_code' ? ' or a one-time recovery code' : ''} to finish signing in.</p><form className="stack" onSubmit={event => void verifyLoginMfa(event)}><label className="field-label">{mfaFactorType === 'recovery_code' ? 'Authenticator or recovery code' : 'Authenticator code'}<input autoFocus autoComplete="one-time-code" inputMode="numeric" value={mfaCode} onChange={event => setMfaCode(event.target.value)} required /></label><button className="button button-full" disabled={mfaBusy || !mfaCode.trim()}>{mfaBusy ? 'Verifying…' : 'Verify and continue'}</button></form>{mfaRecoveryFactorId && mfaFactorType === 'totp' && <button className="text-button self-start" type="button" disabled={mfaBusy} onClick={() => { setMfaFactorId(mfaRecoveryFactorId); setMfaFactorType('recovery_code'); setMfaCode(''); setMfaError(''); }}>Use a recovery code</button>}{mfaFactorType === 'recovery_code' && mfaTotpFactorId && <button className="text-button self-start" type="button" disabled={mfaBusy} onClick={() => { setMfaFactorId(mfaTotpFactorId); setMfaFactorType('totp'); setMfaCode(''); setMfaError(''); }}>Use authenticator app instead</button>}{mfaError && <p className="status-message" role="alert">{mfaError}</p>}<button className="text-button self-start" disabled={mfaBusy} onClick={() => void db.auth.signOut()}>{mfaBusy ? 'Please wait…' : 'Cancel and log out'}</button></div></main>;
+  if (mfaRequired && session) return <main className="setup-page"><div className="auth-card"><Brand /><p className="eyebrow">ACCOUNT SECURITY</p><h1>Verify it’s you</h1><p className="muted">Enter a current authenticator code{mfaFactorType === 'recovery_code' ? ' or a one-time recovery code' : ''} to finish signing in.</p><AppForm className="stack" onSubmit={event => void verifyLoginMfa(event)}><label className="field-label">{mfaFactorType === 'recovery_code' ? 'Authenticator or recovery code' : 'Authenticator code'}<FormInput autoFocus autoComplete="one-time-code" inputMode="numeric" value={mfaCode} onChange={event => setMfaCode(event.target.value)} required /></label><button className="button button-full" disabled={mfaBusy || !mfaCode.trim()}>{mfaBusy ? 'Verifying…' : 'Verify and continue'}</button></AppForm>{mfaRecoveryFactorId && mfaFactorType === 'totp' && <button className="text-button self-start" type="button" disabled={mfaBusy} onClick={() => { setMfaFactorId(mfaRecoveryFactorId); setMfaFactorType('recovery_code'); setMfaCode(''); setMfaError(''); }}>Use a recovery code</button>}{mfaFactorType === 'recovery_code' && mfaTotpFactorId && <button className="text-button self-start" type="button" disabled={mfaBusy} onClick={() => { setMfaFactorId(mfaTotpFactorId); setMfaFactorType('totp'); setMfaCode(''); setMfaError(''); }}>Use authenticator app instead</button>}{mfaError && <p className="status-message" role="alert">{mfaError}</p>}<button className="text-button self-start" disabled={mfaBusy} onClick={() => void db.auth.signOut()}>{mfaBusy ? 'Please wait…' : 'Cancel and log out'}</button></div></main>;
 
   if (passwordRecovery && session) {
 
@@ -8118,10 +8349,10 @@ useEffect(() => {
         <div className="auth-card">
           <Brand />
           <div><p className="eyebrow">ACCOUNT SECURITY</p><h1>Set a new password</h1><p className="muted">Choose a password with at least 8 characters.</p></div>
-          <form className="stack" onSubmit={updateRecoveredPassword}>
-            <label className="field-label">New password<input type="password" value={password} onChange={event => setPassword(event.target.value)} required minLength={8} autoComplete="new-password" /></label>
+          <AppForm className="stack" onSubmit={updateRecoveredPassword}>
+            <label className="field-label">New password<FormInput type="password" value={password} onChange={event => setPassword(event.target.value)} required minLength={8} autoComplete="new-password" /></label>
             <button className="button button-full" disabled={busy}>{busy ? 'Updating…' : 'Update password'}</button>
-          </form>
+          </AppForm>
           <p role="status" className="status-message">{message}</p>
         </div>
       </main>
@@ -8135,12 +8366,12 @@ useEffect(() => {
         <div className="auth-card">
           <Brand />
           <div><p className="eyebrow">Connect. Discover. Grow.</p><h1>{signingUp ? 'Join the community' : 'Welcome back'}</h1><p className="muted">A home for people building businesses, finding work and sharing opportunities.</p></div>
-          <form className="stack" onSubmit={submitAuth}>
-            {signingUp && <label className="field-label">Name<input value={name} onChange={event => setName(event.target.value)} required maxLength={60} autoComplete="name" /></label>}
-            <label className="field-label">Email<input type="email" value={email} onChange={event => setEmail(event.target.value)} required autoComplete="email" /></label>
-            <label className="field-label">Password<input type="password" value={password} onChange={event => setPassword(event.target.value)} required minLength={8} autoComplete={signingUp ? 'new-password' : 'current-password'} /></label>
+          <AppForm className="stack" onSubmit={submitAuth}>
+            {signingUp && <label className="field-label">Name<FormInput value={name} onChange={event => setName(event.target.value)} required maxLength={60} autoComplete="name" /></label>}
+            <label className="field-label">Email<FormInput type="email" value={email} onChange={event => setEmail(event.target.value)} required autoComplete="email" /></label>
+            <label className="field-label">Password<FormInput type="password" value={password} onChange={event => setPassword(event.target.value)} required minLength={8} autoComplete={signingUp ? 'new-password' : 'current-password'} /></label>
             <button className="button button-full" disabled={busy}>{busy ? 'Please wait…' : signingUp ? 'Create account' : 'Log in'}</button>
-          </form>
+          </AppForm>
           {!signingUp && <button className="text-button self-start" onClick={() => void requestPasswordReset()} disabled={busy}>Forgot password?</button>}
           <button className="button button-outline button-full" onClick={() => void signInWithGoogle()} disabled={busy}>Continue with Google</button>
           {unconfirmedEmail && <button className="text-button" onClick={() => void resendConfirmation()} disabled={busy}>{busy ? 'Sending…' : 'Resend confirmation email'}</button>}
@@ -8186,7 +8417,7 @@ useEffect(() => {
       : inboxTab === 'groups'
         ? conversation.status === 'accepted' && conversation.is_group
         : inboxTab === 'messages'
-          ? conversation.status === 'accepted' && !conversation.is_group
+          ? conversation.status === 'accepted'
           : false;
     const searchableConversation = normalizeSearchText(
       `${conversation.other_name} ${conversation.other_username} ${conversation.title} ${conversation.last_message}`,
@@ -8196,6 +8427,53 @@ useEffect(() => {
     return matchesTab && matchesSearch;
   });
   const unreadConversationCount = conversations.reduce((total, conversation) => total + conversation.unread_count, 0);
+
+  async function toggleMessagesAccountSwitcher() {
+    if (!session) return;
+    if (messagesAccountSwitcherOpen) {
+      setMessagesAccountSwitcherOpen(false);
+      return;
+    }
+    setMessagesAccountSwitcherOpen(true);
+    const requestId = ++messagesAccountCountRequest.current;
+    setMessagesAccountCountsLoading(true);
+    const counts = await Promise.all(deviceAccounts.map(async account => {
+      if (account.id === session.user.id) return [account.id, unreadConversationCount] as const;
+      try {
+        const accountClient = getAccountAuthClient(account.id);
+        const { data: sessionData, error: sessionError } = await accountClient.auth.getSession();
+        if (sessionError || sessionData.session?.user.id !== account.id) return null;
+        const { data: members, error: membersError } = await accountClient.from('conversation_members')
+          .select('conversation_id,last_read_at')
+          .eq('user_id', account.id).neq('status', 'declined');
+        if (membersError) return null;
+        const rows = (members ?? []) as { conversation_id: string; last_read_at: string | null }[];
+        if (!rows.length) return [account.id, 0] as const;
+        const conversationIds = rows.map(row => row.conversation_id);
+        const { data: settings, error: settingsError } = await accountClient.from('conversation_user_settings')
+          .select('conversation_id,cleared_at').eq('user_id', account.id).in('conversation_id', conversationIds);
+        if (settingsError) return null;
+        const clearedByConversation = new Map(((settings ?? []) as { conversation_id: string; cleared_at: string | null }[])
+          .map(item => [item.conversation_id, item.cleared_at]));
+        const unreadResults = await Promise.all(rows.map(row => {
+          const readAt = row.last_read_at ?? '1970-01-01T00:00:00.000Z';
+          const clearedAt = clearedByConversation.get(row.conversation_id) ?? '1970-01-01T00:00:00.000Z';
+          const since = readAt > clearedAt ? readAt : clearedAt;
+          return accountClient.from('messages').select('id', { count: 'exact', head: true })
+            .eq('conversation_id', row.conversation_id).neq('sender', account.id).gt('created_at', since);
+        }));
+        if (unreadResults.some(result => result.error)) return null;
+        return [account.id, unreadResults.reduce((total, result) => total + (result.count ?? 0), 0)] as const;
+      } catch {
+        return null;
+      }
+    }));
+    if (requestId === messagesAccountCountRequest.current) {
+      setMessagesAccountUnreadCounts(Object.fromEntries(counts.filter((item): item is readonly [string, number] => Boolean(item))));
+      setMessagesAccountCountsLoading(false);
+    }
+  }
+
   const floatingConversationRows = conversations.filter(conversation => normalizeSearchText(`${conversation.other_name} ${conversation.other_username} ${conversation.last_message}`).includes(normalizeSearchText(floatingMessagesSearch))).slice(0, 8);
   const messageRequestCount = conversations.filter(conversation => conversation.status === 'pending').length;
   const visibleMessages = (messageSearch.trim().length >= 2 ? messageSearchResults : messages).filter(item => !hiddenMessageIds.has(item.id));
@@ -8222,7 +8500,7 @@ useEffect(() => {
 
   const unreadNotificationCount = notifications.filter(n => !n.is_read).length + followRequests.length;
   const canSeeAdminLogin = session.user.email?.trim().toLowerCase() === 'trelqotechcontact@gmail.com' && Boolean(session.user.email_confirmed_at);
-  const visibleNav = navigation.filter(item => item.path !== '/admin' || isAdmin);
+  const visibleNav = navigation.filter(item => item.path !== '/admin' || canSeeAdminLogin);
 
   return (
     <div className={`app-shell ${currentPath === '/profile' ? 'profile-view-mode' : ''} ${currentPath === '/' ? 'home-view-mode' : ''} ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
@@ -8233,7 +8511,7 @@ useEffect(() => {
         <div className="global-search-wrap" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setSearchOpen(false); }}>
           <button type="button" className="mobile-search-trigger" aria-label="Open search" onClick={() => { setSearchOpen(true); window.setTimeout(() => searchInputRef.current?.focus(), 0); }}><Icon name="search"/></button>
           <div className="global-search-entry">
-            <label className="search-box"><span aria-hidden="true"><Icon name="search" /></span><input ref={searchInputRef} value={search} onFocus={() => setSearchOpen(true)} onKeyDown={event => { if (event.key === 'Escape') setSearchOpen(false); if (event.key === 'Enter') { event.preventDefault(); submitGlobalSearch(search); } }} onChange={event => setSearch(event.target.value)} placeholder="Search people, posts, products, services…" aria-label="Search TRELQO" /><button type="button" className="global-search-submit" aria-label="Search" onMouseDown={event => event.preventDefault()} onClick={() => submitGlobalSearch(search)}><Icon name="arrow-right" size={17}/></button></label>
+            <label className="search-box"><span aria-hidden="true"><Icon name="search" /></span><FormInput ref={searchInputRef} value={search} onFocus={() => setSearchOpen(true)} onKeyDown={event => { if (event.key === 'Escape') setSearchOpen(false); if (event.key === 'Enter') { event.preventDefault(); submitGlobalSearch(search); } }} onChange={event => setSearch(event.target.value)} placeholder="Search people, posts, products, services…" aria-label="Search TRELQO" /><button type="button" className="global-search-submit" aria-label="Search" onMouseDown={event => event.preventDefault()} onClick={() => submitGlobalSearch(search)}><Icon name="arrow-right" size={17}/></button></label>
             {searchOpen && <button type="button" className="search-close" aria-label="Close search" onMouseDown={event => event.preventDefault()} onClick={() => { setSearchOpen(false); setSearch(''); }}><Icon name="close" /></button>}
           </div>
           {searchOpen && <div className="global-search-panel card" role="listbox" aria-label="TRELQO search results">
@@ -8286,7 +8564,7 @@ useEffect(() => {
           </div>
           <nav className="sidebar-nav" aria-label="Main navigation">
             {sidebarGroups.map(group => {
-              const groupItems = group.items.filter(item => item.path !== '/admin' || isAdmin);
+              const groupItems = group.items.filter(item => item.path !== '/admin' || canSeeAdminLogin);
               return groupItems.length ? <div className="sidebar-nav-group" key={group.title}>
                 <p className="sidebar-group-label">{group.title}</p>
                 {groupItems.map(item => {
@@ -8332,7 +8610,6 @@ useEffect(() => {
               <Avatar name={profile?.name ?? 'Member'} src={profile?.avatar_url} />
               <span className="grow"><strong>{profile?.name ?? 'Your profile'}</strong><span className="muted small">{profile?.headline || 'Edit your profile'}</span></span>
             </button>
-            <button type="button" className="sidebar-logout" title={sidebarCollapsed ? 'Log out' : undefined} onClick={() => void signOut()}><Icon name="close" /><span>Log out</span></button>
           </div>
         </aside>
         {sidebarOpen && <button type="button" className="sidebar-scrim" aria-label="Close navigation menu" onClick={() => setSidebarOpen(false)} />}
@@ -8344,12 +8621,15 @@ useEffect(() => {
           </div>
           {message && !createKind && <p role="status" className="status-message">{message}</p>}
           {loading && <p className="muted loading-message">Syncing your workspace…</p>}
+          {currentPath === '/' && db && <NewYearCountdownBanner db={db} />}
           {loading && currentPath === '/' && posts.length === 0 && <div className="feed-initial-skeleton" role="status" aria-label="Loading home feed">
             {[0, 1, 2].map(item => <article className="feed-skeleton-card" key={item} aria-hidden="true"><div className="feed-skeleton-author"><span/><i/><i/></div><div className="feed-skeleton-copy"/><div className="feed-skeleton-media"/><div className="feed-skeleton-actions"/></article>)}
           </div>}
 
           {currentPath === '/leaderboard' ? (
             <GlobalLeaderboard db={db} currentUserId={session.user.id} following={following} onProfile={openProfile} onFollow={id => void toggleFollow(id)} />
+          ) : currentPath === '/rewards' ? (
+            <RewardsHub db={db} userId={session.user.id} />
           ) : currentPath === '/verified' ? (
             <VerificationHub db={db} userId={session.user.id} name={profile?.name ?? ''} username={profile?.username ?? ''} />
           ) : currentPath === '/analytics' ? (
@@ -8371,7 +8651,7 @@ useEffect(() => {
             />
           ) : currentPath === '/reels' ? (
             <ReelsViewer
-              posts={searchResultReelPost && !reelPosts.some(post => post.id === searchResultReelPost.id) ? [...reelPosts, ...posts.filter(post => post.media_type === 'image'), searchResultReelPost] : [...reelPosts, ...posts.filter(post => post.media_type === 'image')]}
+              posts={searchResultReelPost && !reelPosts.some(post => post.id === searchResultReelPost.id) ? [...reelPosts, searchResultReelPost] : reelPosts}
               promotedJobs={reelJobs}
               sponsoredAds={sponsoredAds}
               onOpenJob={openJobFromReel}
@@ -8409,7 +8689,7 @@ useEffect(() => {
               onProfile={openProfileFromReel}
               onView={recordReelView}
               onError={reportReelError}
-              onReport={post => void reportEntity('reel', post.id, post.owner)}
+              onReport={post => void reportEntity(post.media_type === 'video' ? 'reel' : 'post', post.id, post.owner)}
               onCopyLink={copyReelLink}
               onMessage={setMessage}
               onOpenContentPreferences={() => { setSettingsActiveCategory('settings-content'); navigate('/settings'); }}
@@ -8430,9 +8710,9 @@ useEffect(() => {
                     </div>
                     <div className="public-profile-body">
                       <div className="row profile-heading-row">
-                        <Avatar name={viewedProfile.name} src={viewedProfile.avatar_url} size="large" />
+                        <Avatar name={viewedProfile.name} src={viewedProfile.avatar_url} size="large" className={viewingOwnProfile && hasRewardProfileFrame ? 'reward-profile-frame-active' : ''} />
                         <div className="grow">
-                          <h2 className="profile-verified-name">{viewedProfile.name} <VerifiedMark badge={viewedProfile.verification_badge} /></h2>
+                          <h2 className="profile-verified-name">{viewedProfile.name} <VerifiedMark badge={viewedProfile.verification_badge} rewardBadge={viewedProfile.reward_badge} /></h2>
                           <p className="muted small">@{viewedProfile.username}</p>
                           {viewingOwnProfile && viewedProfile.is_private && <span className="account-privacy-pill">Private account</span>}
                           <p className="muted tiny profile-view-count">◉ {profileViewCounts[viewedProfileId] ?? 0} profile visits</p>
@@ -8527,7 +8807,7 @@ useEffect(() => {
               <header className="settings-hub-header"><button type="button" className="settings-mobile-back" onClick={() => window.history.length > 1 ? window.history.back() : navigate('/')}>‹ Back</button><p className="eyebrow">TRELQO ACCOUNT CENTER</p><h1>Settings and privacy</h1><p className="muted small">Manage your profile, privacy, account access and app preferences.</p></header>
               <div className="settings-layout">
                 <aside className="settings-sidebar" aria-label="Settings navigation">
-                  <label className="settings-search"><Icon name="search"/><input type="search" value={settingsSearch} onChange={event => setSettingsSearch(event.target.value)} placeholder="Search settings" aria-label="Search settings categories"/><button type="button" aria-label="Clear settings search" hidden={!settingsSearch} onClick={() => setSettingsSearch('')}>×</button></label>
+                  <label className="settings-search"><Icon name="search"/><FormInput type="search" value={settingsSearch} onChange={event => setSettingsSearch(event.target.value)} placeholder="Search settings" aria-label="Search settings categories"/><button type="button" aria-label="Clear settings search" hidden={!settingsSearch} onClick={() => setSettingsSearch('')}>×</button></label>
                   <nav className="settings-hub-nav" aria-label="Settings sections">
                     {settingsCategories.filter(category => !settingsSearch.trim() || `${category.label} ${category.detail} ${category.searchTerms ?? ''}`.toLowerCase().includes(settingsSearch.trim().toLowerCase())).map(category => {
                       const sectionId = category.target.startsWith('#') ? category.target.slice(1) : '';
@@ -8588,33 +8868,33 @@ useEffect(() => {
                 </div>
               </div>
               <div className="profile-section-heading" hidden={settingsActiveCategory !== 'settings-profile'}><div><h2>Edit your profile</h2><p className="muted">Add a photo, bio and links so people can get to know you.</p></div><button type="button" className="button button-outline button-small" onClick={() => navigate('/profile')}>View profile</button></div>
-              <form id="settings-profile" className="stack settings-anchor" hidden={settingsActiveCategory !== 'settings-profile'} key={profile?.id ?? 'profile-loading'} onSubmit={saveProfile}>
+              <AppForm id="settings-profile" className="stack settings-anchor" hidden={settingsActiveCategory !== 'settings-profile'} key={profile?.id ?? 'profile-loading'} onSubmit={saveProfile}>
                 <div className="profile-image-grid">
-                  <label className="field-label">Profile photo<input name="avatar" type="file" accept="image/jpeg,image/png,image/webp" />{profile?.avatar_url && <SignedImage className="profile-photo-preview" src={profile.avatar_url} alt="Current profile photo" />}</label>
-                  <label className="field-label">Cover photo<input name="cover" type="file" accept="image/jpeg,image/png,image/webp,image/gif" />{profile?.cover_url && <SignedImage className="cover-photo-preview" src={profile.cover_url} alt="Current cover photo" />}</label>
+                  <label className="field-label">Profile photo<FormInput name="avatar" type="file" accept="image/jpeg,image/png,image/webp" />{profile?.avatar_url && <SignedImage className="profile-photo-preview" src={profile.avatar_url} alt="Current profile photo" />}</label>
+                  <label className="field-label">Cover photo<FormInput name="cover" type="file" accept="image/jpeg,image/png,image/webp,image/gif" />{profile?.cover_url && <SignedImage className="cover-photo-preview" src={profile.cover_url} alt="Current cover photo" />}</label>
                 </div>
-                <label className="field-label">Username<input name="username" defaultValue={profile?.username ?? ''} required minLength={3} maxLength={30} pattern="[a-zA-Z0-9_]+" autoCapitalize="none" /></label>
-                <label className="field-label">Name<input name="name" defaultValue={profile?.name ?? ''} required maxLength={60} /></label>
-                <label className="field-label">Headline<input name="headline" defaultValue={profile?.headline ?? ''} maxLength={120} placeholder="Founder, designer, developer…" /></label>
-                <label className="field-label">Location<input name="location" defaultValue={profile?.location ?? ''} maxLength={100} placeholder="City, country or remote" /></label>
-                <label className="field-label">City (for local discovery)<input name="city" defaultValue={profile?.city ?? userCity} maxLength={80} placeholder="Lahore, Karachi, Islamabad…" /></label>
-                <label className="field-label">Bio<textarea name="bio" defaultValue={profile?.bio ?? ''} rows={4} maxLength={1000} /></label>
-                <label className="field-label">Skills<input name="skills" defaultValue={profile?.skills ?? ''} maxLength={300} placeholder="Design, sales, strategy…" /></label>
+                <label className="field-label">Username<FormInput name="username" defaultValue={profile?.username ?? ''} required minLength={3} maxLength={30} pattern="[a-zA-Z0-9_]+" autoCapitalize="none" /></label>
+                <label className="field-label">Name<FormInput name="name" defaultValue={profile?.name ?? ''} required maxLength={60} /></label>
+                <label className="field-label">Headline<FormInput name="headline" defaultValue={profile?.headline ?? ''} maxLength={120} placeholder="Founder, designer, developer…" /></label>
+                <label className="field-label">Location<FormInput name="location" defaultValue={profile?.location ?? ''} maxLength={100} placeholder="City, country or remote" /></label>
+                <label className="field-label">City (for local discovery)<FormInput name="city" defaultValue={profile?.city ?? userCity} maxLength={80} placeholder="Lahore, Karachi, Islamabad…" /></label>
+                <label className="field-label">Bio<FormTextarea name="bio" defaultValue={profile?.bio ?? ''} rows={4} maxLength={1000} /></label>
+                <label className="field-label">Skills<FormInput name="skills" defaultValue={profile?.skills ?? ''} maxLength={300} placeholder="Design, sales, strategy…" /></label>
                 <div className="profile-edit-links">
-                  <label className="field-label">Website<input name="website" type="text" inputMode="url" defaultValue={profile?.website ?? ''} placeholder="https://your-site.com" /></label>
-                  <label className="field-label">Instagram profile<input name="instagram_url" type="text" inputMode="url" defaultValue={profile?.instagram_url ?? ''} placeholder="https://instagram.com/username" /></label>
-                  <label className="field-label">LinkedIn profile<input name="linkedin_url" type="text" inputMode="url" defaultValue={profile?.linkedin_url ?? ''} placeholder="https://linkedin.com/in/username" /></label>
-                  <label className="field-label">YouTube channel<input name="youtube_url" type="text" inputMode="url" defaultValue={profile?.youtube_url ?? ''} placeholder="https://youtube.com/@channel" /></label>
+                  <label className="field-label">Website<FormInput name="website" type="text" inputMode="url" defaultValue={profile?.website ?? ''} placeholder="https://your-site.com" /></label>
+                  <label className="field-label">Instagram profile<FormInput name="instagram_url" type="text" inputMode="url" defaultValue={profile?.instagram_url ?? ''} placeholder="https://instagram.com/username" /></label>
+                  <label className="field-label">LinkedIn profile<FormInput name="linkedin_url" type="text" inputMode="url" defaultValue={profile?.linkedin_url ?? ''} placeholder="https://linkedin.com/in/username" /></label>
+                  <label className="field-label">YouTube channel<FormInput name="youtube_url" type="text" inputMode="url" defaultValue={profile?.youtube_url ?? ''} placeholder="https://youtube.com/@channel" /></label>
                 </div>
-                <label className="field-label">Other links, one URL per line<textarea name="links" defaultValue={profile?.links.join('\n') ?? ''} rows={3} placeholder={'https://portfolio.example\nhttps://shop.example'} /></label>
+                <label className="field-label">Other links, one URL per line<FormTextarea name="links" defaultValue={profile?.links.join('\n') ?? ''} rows={3} placeholder={'https://portfolio.example\nhttps://shop.example'} /></label>
                 <button className="button self-start" disabled={profileSaving}>{profileSaving ? 'Saving profile…' : 'Save changes'}</button>
-              </form>
+              </AppForm>
               <div id="settings-language" className="message-privacy-setting settings-anchor" hidden={settingsActiveCategory !== 'settings-language'}>
                 <div><h3>Language & region</h3><p className="muted small">Save your preferred interface language and apply right-to-left layout for Arabic, Persian, Hebrew and Urdu.</p></div>
                 <label className="field-label">Interface language
-                  <select value={appLanguage} onChange={event => void saveAppLanguage(event.target.value)}>
+                  <FormSelect value={appLanguage} onChange={event => void saveAppLanguage(event.target.value)}>
                     <option value="en">English</option><option value="ur">اردو (Urdu)</option><option value="ar">العربية (Arabic)</option><option value="fa">فارسی (Persian)</option><option value="he">עברית (Hebrew)</option><option value="fr">Français</option><option value="es">Español</option><option value="ja">日本語</option><option value="zh">简体中文</option>
-                  </select>
+                  </FormSelect>
                 </label>
                 <button type="button" className="text-button" onClick={() => void navigate('/support')}>Help & Support · Report a problem</button>
               </div>
@@ -8624,9 +8904,9 @@ useEffect(() => {
                   {darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
                 </button>
                 <label className="field-label">Text size
-                  <select value={String(profile?.font_scale ?? 1)} disabled={busy} onChange={event => void saveAccessibilityPreference({ font_scale: Number(event.target.value) })}>
+                  <FormSelect value={String(profile?.font_scale ?? 1)} disabled={busy} onChange={event => void saveAccessibilityPreference({ font_scale: Number(event.target.value) })}>
                     <option value="0.9">Compact</option><option value="1">Default</option><option value="1.1">Large</option><option value="1.2">Extra large</option>
-                  </select>
+                  </FormSelect>
                 </label>
                 <button type="button" role="switch" aria-checked={Boolean(profile?.reduced_motion)} className={`privacy-switch ${profile?.reduced_motion ? 'active' : ''}`} disabled={busy} onClick={() => void saveAccessibilityPreference({ reduced_motion: !profile?.reduced_motion })}>
                   <span>Reduce motion</span><span className="privacy-switch-track"><span className="privacy-switch-thumb" /></span><span>{busy ? 'Saving…' : profile?.reduced_motion ? 'On' : 'Off'}</span>
@@ -8635,12 +8915,12 @@ useEffect(() => {
               <div id="settings-messages" className="message-privacy-setting settings-anchor" hidden={settingsActiveCategory !== 'settings-messages'}>
                 <div><h3>Message privacy</h3><p className="muted small">Choose who may start a chat. New unestablished conversations go to Message Requests.</p></div>
                 <label className="field-label">Who can message you?
-                  <select value={messagePrivacy} onChange={event => setMessagePrivacy(event.target.value as typeof messagePrivacy)}>
+                  <FormSelect value={messagePrivacy} onChange={event => setMessagePrivacy(event.target.value as typeof messagePrivacy)}>
                     <option value="everyone">Everyone (requests allowed)</option>
                       <option value="followers">People who follow you</option>
                       <option value="following">People you follow</option>
                     <option value="nobody">Nobody new</option>
-                  </select>
+                  </FormSelect>
                 </label>
                 <button className="button button-outline button-small self-start" onClick={() => void saveMessagePrivacy()}>Save message privacy</button>
               </div>
@@ -8658,13 +8938,47 @@ useEffect(() => {
           ) : currentPath === '/messages' ? (
             <section className={`messages-layout inbox-layout ${mobileChatOpen && activeConversation && inboxTab !== 'activity' ? 'mobile-chat-open' : ''}`}>
               <div className="card conversation-list">
-                <div className="inbox-heading">
-                  <div><h2>Inbox</h2><span className="muted small">{unreadConversationCount} unread messages</span></div>
+                <div className="messages-inbox-heading">
+                  <button type="button" className="messages-account-trigger" aria-label={`Switch account, ${profile?.username ? `@${profile.username}` : profile?.name ?? 'current account'}`} aria-expanded={messagesAccountSwitcherOpen} onClick={() => void toggleMessagesAccountSwitcher()}>
+                    <span>{profile?.username ? `@${profile.username}` : profile?.name ?? 'Messages'}</span><Icon name="arrow-down" size={15} />
+                  </button>
                   <div className="row">
                     <button className="icon-button" aria-label="New message" title="New message" onClick={() => { setNewMessageOpen(true); setNewGroupOpen(false); }}>＋</button>
                     <button className="icon-button" aria-label="Create group chat" title="Create group chat" onClick={() => { setNewGroupOpen(true); setGroupInviteMode(false); setNewMessageOpen(false); }}>♧</button>
                   </div>
                 </div>
+                {messagesAccountSwitcherOpen && <>
+                  <button type="button" className="messages-switcher-scrim" aria-label="Close account switcher" onClick={() => setMessagesAccountSwitcherOpen(false)} />
+                  <section className="messages-account-switcher" role="dialog" aria-label="Switch account">
+                    <header><strong>Accounts</strong><button type="button" className="icon-button" aria-label="Close account switcher" onClick={() => setMessagesAccountSwitcherOpen(false)}><Icon name="close" size={17} /></button></header>
+                    <div className="messages-account-list">
+                      {deviceAccounts.map(account => {
+                        const active = account.id === session.user.id;
+                        return <div className={`messages-account-row ${active ? 'active' : ''}`} key={account.id}>
+                          <button type="button" className="messages-account-select" disabled={accountBusy} onClick={() => {
+                            setMessagesAccountSwitcherOpen(false);
+                            if (!active) void switchAccount(account.id, false, '/messages');
+                          }}>
+                            <Avatar name={account.name} src={account.avatar_url} />
+                            <span className="messages-account-copy"><strong>{account.name}</strong>{account.username && <small>@{account.username}</small>}</span>
+                            {messagesAccountUnreadCounts[account.id] !== undefined && <span className="messages-account-unread" aria-label={`${messagesAccountUnreadCounts[account.id]} unread messages`}>{messagesAccountUnreadCounts[account.id]}</span>}
+                            {active && <Icon name="check" size={19} className="messages-account-check" />}
+                          </button>
+                          <button type="button" className="messages-account-remove" disabled={accountBusy} aria-label={`Remove ${account.username ? `@${account.username}` : account.name} from this device`} title="Remove account from this device" onClick={() => {
+                            setMessagesAccountSwitcherOpen(false);
+                            void removeDeviceAccount(account.id);
+                          }}><Icon name="close" size={16} /></button>
+                        </div>;
+                      })}
+                      {!deviceAccounts.length && <p className="muted small">No saved accounts found on this device.</p>}
+                      {messagesAccountCountsLoading && <p className="muted tiny">Updating unread counts…</p>}
+                    </div>
+                    <button type="button" className="button button-outline messages-add-account" disabled={accountBusy} onClick={() => {
+                      setMessagesAccountSwitcherOpen(false);
+                      openAccountManager('login');
+                    }}><Icon name="plus" size={16} /> Add account</button>
+                  </section>
+                </>}
                 <div className="inbox-story-rail" aria-label="Stories">
                   <button type="button" className="inbox-story" onClick={() => setCreateKind('story')} aria-label="Add a story">
                     <span className="inbox-story-avatar"><Avatar name={profile?.name ?? 'You'} src={profile?.avatar_url}/><i aria-hidden="true">+</i></span>
@@ -8679,7 +8993,7 @@ useEffect(() => {
                     </button>;
                   })}
                 </div>
-                <label className="conversation-search"><span aria-hidden="true">⌕</span><input value={conversationSearch} onChange={event => setConversationSearch(event.target.value)} placeholder="Search conversations" aria-label="Search conversations" /></label>
+                <label className="conversation-search"><span aria-hidden="true">⌕</span><FormInput value={conversationSearch} onChange={event => setConversationSearch(event.target.value)} placeholder="Search conversations" aria-label="Search conversations" /></label>
                 {conversationSearch.trim() && <p className={conversationSearchError ? 'status-message' : 'muted small'} role={conversationSearchError ? 'alert' : 'status'}>
                   {conversationSearchError
                     ? `Conversation search failed: ${conversationSearchError}`
@@ -8687,11 +9001,9 @@ useEffect(() => {
                       ? 'Searching conversations and message history…'
                       : 'Search includes names, usernames, recent previews, and accepted message history.'}
                 </p>}
-                <div className="inbox-tabs" role="tablist" aria-label="Inbox">
+                <div className="inbox-tabs messages-inbox-tabs" role="tablist" aria-label="Messages">
                   <button role="tab" aria-selected={inboxTab === 'messages'} className={inboxTab === 'messages' ? 'inbox-tab-active' : ''} onClick={() => setInboxTab('messages')}>Messages</button>
-                  <button role="tab" aria-selected={inboxTab === 'activity'} className={inboxTab === 'activity' ? 'inbox-tab-active' : ''} onClick={() => setInboxTab('activity')}>Activity {unreadNotificationCount > 0 && <span className="unread-badge">{unreadNotificationCount}</span>}</button>
                   <button role="tab" aria-selected={inboxTab === 'requests'} className={inboxTab === 'requests' ? 'inbox-tab-active' : ''} onClick={() => setInboxTab('requests')}>Requests {messageRequestCount > 0 && <span className="unread-badge">{messageRequestCount}</span>}</button>
-                  <button role="tab" aria-selected={inboxTab === 'groups'} className={inboxTab === 'groups' ? 'inbox-tab-active' : ''} onClick={() => setInboxTab('groups')}>Groups</button>
                 </div>
                 {!visibleConversations.length && inboxTab !== 'activity' && <p className="muted small inbox-empty">{inboxTab === 'requests' ? 'No message requests.' : inboxTab === 'groups' ? 'Your group conversations will appear here.' : conversations.length ? 'No conversations here yet.' : 'Start a conversation with a registered TRELQO member.'}</p>}
                 {visibleConversations.map(conversation => (
@@ -8707,9 +9019,9 @@ useEffect(() => {
                     setMessageSearch(conversationMessageMatchIds.has(conversation.id) ? conversationSearch : '');
                     setMobileChatOpen(true);
                   }}>
-                    <span className="conversation-avatar-wrap"><Avatar name={conversation.other_name} src={conversation.other_avatar_url} />{onlineUserIds.has(conversation.other_id) && <span className="online-dot" aria-label="Online" />}</span>
-                    <span className="conversation-copy"><strong>{conversation.is_group ? conversation.title || conversation.other_name : conversation.other_name}</strong><small className="muted">{conversation.last_message || (conversation.status === 'pending' ? 'New message request' : conversation.is_group ? 'Group conversation' : 'Start chatting')}</small></span>
-                    <span className="conversation-meta">{conversation.last_message_at && <small className="muted">{formatDate(conversation.last_message_at)}</small>}{conversation.unread_count > 0 && <span className="unread-badge">{conversation.unread_count}</span>}</span>
+                    <span className={`conversation-avatar-wrap ${!conversation.is_group && storyOwnerIds.includes(conversation.other_id) ? 'conversation-has-story' : ''}`}><Avatar name={conversation.other_name} src={conversation.other_avatar_url} />{onlineUserIds.has(conversation.other_id) && <span className="online-dot" aria-label="Online" />}</span>
+                    <span className="conversation-copy"><strong>{conversation.is_group ? conversation.title || conversation.other_name : conversation.other_name}</strong><small className="muted">{conversation.last_message || (!conversation.is_group && onlineUserIds.has(conversation.other_id) ? 'Active now' : conversation.status === 'pending' ? 'New message request' : conversation.is_group ? 'Group conversation' : 'No messages yet')}</small></span>
+                    <span className="conversation-meta">{conversation.last_message_at && <small className="muted">{formatDate(conversation.last_message_at)}</small>}{conversation.unread_count > 0 && <span className="conversation-unread-dot" aria-label={`${conversation.unread_count} unread messages`} title={`${conversation.unread_count} unread messages`} />}</span>
                   </button>
                 ))}
               </div>
@@ -8717,9 +9029,12 @@ useEffect(() => {
                 {inboxTab === 'activity' ? (
                   <NotificationsSection
                     db={db}
+                    userId={session.user.id}
                     notifications={notifications}
                     profilesById={profilesById}
                     followRequests={followRequests}
+                    followingIds={[...following]}
+                    onFollowBack={id => void toggleFollow(id)}
                     onMarkRead={id => void markNotificationRead(id)}
                     onMarkAllRead={() => void markAllNotificationsRead()}
                     onRespondFollowRequest={(reqId, accept) => void respondFollowRequest(reqId, accept)}
@@ -8763,7 +9078,7 @@ useEffect(() => {
                         {!selectedConversation.is_group && <small>@{selectedConversation.other_username} Â· {onlineUserIds.has(selectedConversation.other_id) ? 'Online' : 'Offline'}</small>}
                         {!selectedConversation.is_group && <button type="button" className="button button-outline button-small" onClick={() => openProfile(selectedConversation.other_id)}>View profile</button>}
                       </div>
-                      <section className="chat-detail-section"><h3>Notifications</h3><label className="chat-setting-row"><span>Mute messages</span><input type="checkbox" checked={activeChatSettings.muted_messages} onChange={event => void saveConversationSetting({ muted_messages: event.target.checked })}/></label><label className="chat-setting-row"><span>Mute calls</span><input type="checkbox" checked={activeChatSettings.muted_calls} onChange={event => void saveConversationSetting({ muted_calls: event.target.checked })}/></label></section>
+                      <section className="chat-detail-section"><h3>Notifications</h3><label className="chat-setting-row"><span>Mute messages</span><FormInput type="checkbox" checked={activeChatSettings.muted_messages} onChange={event => void saveConversationSetting({ muted_messages: event.target.checked })}/></label><label className="chat-setting-row"><span>Mute calls</span><FormInput type="checkbox" checked={activeChatSettings.muted_calls} onChange={event => void saveConversationSetting({ muted_calls: event.target.checked })}/></label></section>
                       <section className="chat-detail-section"><h3>Members · {conversationMembers.filter(member => member.status === 'accepted').length}</h3>{conversationMembers.filter(member => member.status === 'accepted').map(member => { const person = profilesById[member.user_id]; const personName = getChatName(member.user_id, person?.name ?? 'Member'); const ownNickname = conversationNicknames.find(item => item.setter_user_id === session.user.id && item.target_user_id === member.user_id)?.nickname ?? ''; return <div className="chat-details-member" key={member.user_id}><button type="button" className="identity-button" onClick={() => member.user_id !== session.user.id && openProfile(member.user_id)}><Avatar name={personName} src={person?.avatar_url}/><span><strong>{member.user_id === session.user.id ? `${personName} (you)` : personName}</strong><small>@{person?.username ?? 'member'}{member.role === 'admin' ? ' · Admin' : ''}</small></span></button><button type="button" className="text-button" onClick={() => { setNicknameTargetId(member.user_id); setNicknameDraft(ownNickname); setNicknameEditorOpen(true); }}>Nickname</button></div>; })}</section>
                       <section className="chat-detail-section"><h3>Chat theme</h3><div className="chat-theme-options">{(['default', 'dark', 'light', 'ocean', 'forest', 'rose', 'violet'] as const).map(theme => <button type="button" key={theme} className={activeChatSettings.theme === theme ? 'active' : ''} aria-pressed={activeChatSettings.theme === theme} onClick={() => void saveConversationSetting({ theme })}>{theme[0].toUpperCase() + theme.slice(1)}</button>)}</div></section>
                       <section className="chat-detail-section"><h3>Privacy &amp; management</h3>{!selectedConversation.is_group && <><button type="button" className="chat-detail-action danger" onClick={() => void blockConversationUser(selectedConversation)}>Block user</button><button type="button" className="chat-detail-action" onClick={() => setReportTarget({ userId: selectedConversation.other_id })}>Report user</button></>}<button type="button" className="chat-detail-action" onClick={() => void clearConversationForMe()}>Clear chat for me</button><button type="button" className="chat-detail-action danger" onClick={() => void deleteConversationForMe()}>Delete chat from inbox</button></section>
@@ -8771,7 +9086,7 @@ useEffect(() => {
                     </aside>}
                     {groupMembersOpen && selectedConversation?.is_group && <section className="group-members-panel">
                       {conversationMembers.some(member => member.user_id === session.user.id && member.role === 'admin') && (
-                        <div className="group-title-edit"><input aria-label="Group name" value={newGroupTitle} onChange={event => setNewGroupTitle(event.target.value)} maxLength={80} placeholder="Group name" /><button className="button button-small" disabled={!newGroupTitle.trim()} onClick={() => void updateGroupTitle()}>Save name</button></div>
+                        <div className="group-title-edit"><FormInput aria-label="Group name" value={newGroupTitle} onChange={event => setNewGroupTitle(event.target.value)} maxLength={80} placeholder="Group name" /><button className="button button-small" disabled={!newGroupTitle.trim()} onClick={() => void updateGroupTitle()}>Save name</button></div>
                       )}
                       {conversationMembers.filter(member => member.status !== 'declined').map(member => {
                         const person = profilesById[member.user_id];
@@ -8785,7 +9100,7 @@ useEffect(() => {
                       })}
                       {conversationMembers.some(member => member.user_id === session.user.id && member.role === 'admin') && <button className="button button-outline button-small" onClick={() => { setGroupInviteMode(true); setNewGroupOpen(true); }}>＋ Add member</button>}
                     </section>}
-                    <div className="chat-search-row"><label className="conversation-search"><span aria-hidden="true">⌕</span><input aria-label="Search messages" value={messageSearch} onChange={event => setMessageSearch(event.target.value)} placeholder="Search in conversation" /></label></div>
+                    <div className="chat-search-row"><label className="conversation-search"><span aria-hidden="true">⌕</span><FormInput aria-label="Search messages" value={messageSearch} onChange={event => setMessageSearch(event.target.value)} placeholder="Search in conversation" /></label></div>
                     {messageSearch.trim() && <p className={messageSearchError ? 'status-message' : 'muted small'} role={messageSearchError ? 'alert' : 'status'}>
                       {messageSearchError
                         ? `Message search failed: ${messageSearchError}`
@@ -8826,14 +9141,14 @@ useEffect(() => {
                             {item.forwarded_from && <small className="message-forwarded-label">Forwarded from {item.forwarded_from_name || profilesById[item.sender]?.name || 'a TRELQO member'}</small>}
                             {!mine && selectedConversation?.is_group && <strong className="message-sender-name">{getChatName(item.sender, profilesById[item.sender]?.name ?? 'Member')}</strong>}
                             {item.reply_to && <div className="reply-preview">{parentMessage?.content ?? 'Replied to a message'}</div>}
-                            {editingMessageId === item.id ? <form className="message-edit-form" onSubmit={event => { event.preventDefault(); void editMessage(item.id); }}>
-                              <input autoFocus value={editMessageDraft} onChange={event => setEditMessageDraft(event.target.value)} maxLength={4000} />
+                            {editingMessageId === item.id ? <AppForm className="message-edit-form" onSubmit={event => { event.preventDefault(); void editMessage(item.id); }}>
+                              <FormInput autoFocus value={editMessageDraft} onChange={event => setEditMessageDraft(event.target.value)} maxLength={4000} />
                               <button className="button button-small">Save</button><button type="button" className="text-button" onClick={() => setEditingMessageId('')}>Cancel</button>
-                            </form> : <>
+                            </AppForm> : <>
                               {item.message_type === 'image' && (item.attachment_url ? <img className="chat-attachment-image" src={item.attachment_url} alt="Shared image" loading="lazy" decoding="async" /> : <span>Image unavailable</span>)}
                               {item.message_type === 'video' && (item.attachment_url ? <video className="chat-attachment-video" src={item.attachment_url} controls playsInline preload="none" /> : <span>Video unavailable</span>)}
                               {item.message_type === 'file' && (item.attachment_url ? <a className="chat-file-attachment" href={item.attachment_url} target="_blank" rel="noopener noreferrer" download={item.content}><Icon name="link" size={18}/><span><strong>{item.content || 'Download file'}</strong><small>{item.attachment_mime ?? 'Document attachment'}</small></span></a> : <span>File unavailable</span>)}
-                              {item.message_type === 'voice' && (item.attachment_url ? <div className="voice-message-player"><audio controls preload="metadata" src={item.attachment_url} onPlay={event => { setActiveVoiceId(item.id); event.currentTarget.playbackRate = voicePlaybackRate; }} onRateChange={event => { if (activeVoiceId === item.id) setVoicePlaybackRate(event.currentTarget.playbackRate); }} /><select aria-label="Voice note playback speed" value={activeVoiceId === item.id ? voicePlaybackRate : 1} onChange={event => { const rate = Number(event.target.value); setVoicePlaybackRate(rate); const audio = event.currentTarget.parentElement?.querySelector('audio'); if (audio) audio.playbackRate = rate; }}><option value="1">1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select><small>{item.duration_seconds ?? 0}s</small></div> : <span>Voice note unavailable</span>)}
+                              {item.message_type === 'voice' && (item.attachment_url ? <div className="voice-message-player"><audio controls preload="metadata" src={item.attachment_url} onPlay={event => { setActiveVoiceId(item.id); event.currentTarget.playbackRate = voicePlaybackRate; }} onRateChange={event => { if (activeVoiceId === item.id) setVoicePlaybackRate(event.currentTarget.playbackRate); }} /><FormSelect aria-label="Voice note playback speed" value={activeVoiceId === item.id ? voicePlaybackRate : 1} onChange={event => { const rate = Number(event.target.value); setVoicePlaybackRate(rate); const audio = event.currentTarget.parentElement?.querySelector('audio'); if (audio) audio.playbackRate = rate; }}><option value="1">1×</option><option value="1.5">1.5×</option><option value="2">2×</option></FormSelect><small>{item.duration_seconds ?? 0}s</small></div> : <span>Voice note unavailable</span>)}
                               {(item.message_type === 'text' || item.message_type === 'link' || item.message_type === 'post' || item.message_type === 'reel') && <p className="chat-message-text">{item.content}</p>}
                               {item.shared_post_id && <button type="button" className="shared-post-link shared-post-preview" onClick={() => void openSharedPost(item)}>
                                 {sharedPostDetails[item.shared_post_id]?.thumbnail_url && <SignedImage src={sharedPostDetails[item.shared_post_id].thumbnail_url!} alt=""/>}
@@ -8864,16 +9179,16 @@ useEffect(() => {
                     </div>
                     {replyToMessage && <div className="replying-to"><span>Replying to: {replyToMessage.content}</span><button className="text-button" onClick={() => setReplyToMessage(null)}>Cancel</button></div>}
                     {selectedConversation?.status === 'accepted' ? <>
-                      <input ref={fileInputRef} className="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" onChange={handleMessageFile} />
-                      <input ref={cameraFileInputRef} className="visually-hidden" type="file" accept="image/*" capture="environment" onChange={handleMessageFile} aria-label="Take and send a photo" />
-                      <form className="message-composer" onSubmit={sendMessage}>
+                      <FormInput ref={fileInputRef} className="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" onChange={handleMessageFile} />
+                      <FormInput ref={cameraFileInputRef} className="visually-hidden" type="file" accept="image/*" capture="environment" onChange={handleMessageFile} aria-label="Take and send a photo" />
+                      <AppForm className="message-composer" onSubmit={sendMessage}>
                         <button type="button" className="icon-button" aria-label="Take a photo" title="Take a photo" disabled={attachmentUploading} onClick={() => cameraFileInputRef.current?.click()}><Icon name="camera"/></button>
                         {!voiceRecording && !voiceBlob && <button type="button" className="icon-button" aria-label="Record voice note" title="Record voice note" onClick={() => void startVoiceRecording()}><span aria-hidden="true">🎙</span></button>}
                         <button type="button" className="icon-button" aria-label="Add emoji" title="Add emoji" onClick={() => setMessageDraft(value => `${value}🙂`)}>☺</button>
                         <button type="button" className="icon-button" aria-label="Attach image or video" title="Attach image or video" disabled={attachmentUploading} onClick={() => fileInputRef.current?.click()}>＋</button>
-                        <input value={messageDraft} onChange={event => { setMessageDraft(event.target.value); sendTyping(Boolean(event.target.value)); }} placeholder="Write a message" maxLength={4000} aria-label="Write a message" />
+                        <FormInput value={messageDraft} onChange={event => { setMessageDraft(event.target.value); sendTyping(Boolean(event.target.value)); }} placeholder="Write a message" maxLength={4000} aria-label="Write a message" />
                         <button className="button button-small" disabled={attachmentUploading || !messageDraft.trim()}>Send</button>
-                      </form>
+                      </AppForm>
                       <div className="voice-composer">
                         {!voiceRecording && !voiceBlob && <button className="button button-outline button-small" onClick={() => void startVoiceRecording()}>🎙 Record voice</button>}
                         {voiceRecording && <><strong className="recording-indicator">● Recording {formatMediaTime(voiceSeconds)}</strong><button className="button button-outline button-small" onClick={pauseVoiceRecording}>{voicePaused ? 'Resume' : 'Pause'}</button><button className="button button-small" onClick={stopVoiceRecording}>Stop</button><button className="text-button danger" onClick={discardVoiceRecording}>Discard</button></>}
@@ -8970,9 +9285,12 @@ useEffect(() => {
           ) : currentPath === '/notifications' ? (
             <NotificationsSection
               db={db}
+              userId={session.user.id}
               notifications={notifications}
               profilesById={profilesById}
               followRequests={followRequests}
+              followingIds={[...following]}
+              onFollowBack={id => void toggleFollow(id)}
               onMarkRead={id => void markNotificationRead(id)}
               onMarkAllRead={() => void markAllNotificationsRead()}
               onRespondFollowRequest={(reqId, accept) => void respondFollowRequest(reqId, accept)}
@@ -9042,12 +9360,12 @@ useEffect(() => {
                   }}>{mode[0].toUpperCase() + mode.slice(1)}</button>)}
                   <span className="home-feed-tab-indicator" style={{ transform: `translateX(${(['newest', 'trending', 'following'] as const).indexOf(homeFeedMode) * 100}%)` }} aria-hidden="true" />
                 </nav>}
-                {currentPath === '/' && <form className="card home-post-composer" onSubmit={event => { event.preventDefault(); setPostUploadIntent(null); setCreateKind('post'); }}>
+                {currentPath === '/' && <AppForm className="card home-post-composer" onSubmit={event => { event.preventDefault(); setPostUploadIntent(null); setCreateKind('post'); }}>
                   <Avatar name={profile?.name ?? 'Member'} src={profile?.avatar_url} size="large" />
-                  <div className="home-composer-main"><textarea value={homeComposerText} onChange={event => setHomeComposerText(event.target.value)} maxLength={3000} rows={2} placeholder="What are you working on today?" aria-label="Post caption" />
+                  <div className="home-composer-main"><FormTextarea value={homeComposerText} onChange={event => setHomeComposerText(event.target.value)} maxLength={3000} rows={2} placeholder="What are you working on today?" aria-label="Post caption" />
                     <div className="home-composer-actions"><div className="home-composer-tools"><button type="button" className="home-composer-tool" onClick={() => { setPostUploadIntent('image'); setCreateKind('post'); }}><Icon name="camera" size={18} />Image</button><button type="button" className="home-composer-tool" onClick={() => { setPostUploadIntent('video'); setCreateKind('post'); }}><Icon name="clapperboard" size={18} />Video</button><div className="home-emoji-wrap"><button type="button" className="home-composer-tool" aria-expanded={homeEmojiOpen} onClick={() => setHomeEmojiOpen(open => !open)}>☺ Emoji</button>{homeEmojiOpen && <div className="home-emoji-menu" role="group" aria-label="Choose an emoji">{['🙂', '❤️', '🎉', '🔥', '💡', '🙌'].map(emoji => <button type="button" key={emoji} onClick={() => { setHomeComposerText(current => `${current}${current && !current.endsWith(' ') ? ' ' : ''}${emoji}`); setHomeEmojiOpen(false); }}>{emoji}</button>)}</div>}</div></div><button type="submit" className="button home-post-button">Post</button></div>
                   </div>
-                </form>}
+                </AppForm>}
                 {currentPath === '/' && db && <RecentJoineesRail db={db} userId={session.user.id} following={following} pending={pendingFollowTargets} busyIds={followBusyIds} onProfile={openProfile} onFollow={person => {
                   setProfilesById(current => ({ ...current, [person.id]: { ...(current[person.id] ?? emptyProfile(person.id)), id: person.id, username: person.username, name: person.name, avatar_url: person.avatar_url, is_private: person.is_private } }));
                   setProfileStats(current => ({ ...current, [person.id]: current[person.id] ?? { followers: person.follower_count, following: 0, posts: 0, reels: 0 } }));
@@ -9082,10 +9400,10 @@ useEffect(() => {
                   {hasMoreFeed && !feedPageError && <div ref={feedSentinelRef} className="feed-sentinel" aria-hidden="true"/>}
                 </section>}
                 {currentPath === '/explore' && exploreSearchOpen && <section className="explore-search-screen" role="dialog" aria-modal="true" aria-label="Search Explore">
-                  <form className="explore-search-top" onSubmit={event => { event.preventDefault(); setExploreSearchOpen(false); }}>
-                    <label className="explore-search"><Icon name="search"/><input ref={exploreSearchInputRef} value={search} onChange={event => { setSearch(event.target.value); setExploreFeedMode('forYou'); }} onKeyDown={event => { if (event.key === 'Escape') setExploreSearchOpen(false); }} placeholder="Search" aria-label="Search accounts, reels and hashtags"/><button type="button" aria-label="Clear search" onClick={() => { setSearch(''); exploreSearchInputRef.current?.focus(); }} hidden={!search}>×</button></label>
+                  <AppForm className="explore-search-top" onSubmit={event => { event.preventDefault(); setExploreSearchOpen(false); }}>
+                    <label className="explore-search"><Icon name="search"/><FormInput ref={exploreSearchInputRef} value={search} onChange={event => { setSearch(event.target.value); setExploreFeedMode('forYou'); }} onKeyDown={event => { if (event.key === 'Escape') setExploreSearchOpen(false); }} placeholder="Search" aria-label="Search accounts, reels and hashtags"/><button type="button" aria-label="Clear search" onClick={() => { setSearch(''); exploreSearchInputRef.current?.focus(); }} hidden={!search}>×</button></label>
                     <button type="button" className="explore-search-cancel" onClick={() => setExploreSearchOpen(false)}>Cancel</button>
-                  </form>
+                  </AppForm>
                   <div className="explore-search-results" role="listbox" aria-label="Search results">
                     {search.trim().length < 2 ? <>
                       <h2>Discover</h2><p className="muted small">Search people, reel captions and hashtags.</p>
@@ -9173,10 +9491,10 @@ useEffect(() => {
                 <time>{formatMessageTime(item.created_at)}</time>
               </article>)}
             </div>
-            {selectedConversation.status === 'accepted' && <form className="floating-chat-composer" onSubmit={sendMessage}><button type="button" aria-label="Add emoji" onClick={() => setMessageDraft(value => `${value}🙂`)}>☺</button><input aria-label="Write a message" value={messageDraft} onChange={event => setMessageDraft(event.target.value)} placeholder="Write a message…" maxLength={4000}/><button type="submit" aria-label="Send message" disabled={!messageDraft.trim()}><Icon name="send" size={17}/></button></form>}
+            {selectedConversation.status === 'accepted' && <AppForm className="floating-chat-composer" onSubmit={sendMessage}><button type="button" aria-label="Add emoji" onClick={() => setMessageDraft(value => `${value}🙂`)}>☺</button><FormInput aria-label="Write a message" value={messageDraft} onChange={event => setMessageDraft(event.target.value)} placeholder="Write a message…" maxLength={4000}/><button type="submit" aria-label="Send message" disabled={!messageDraft.trim()}><Icon name="send" size={17}/></button></AppForm>}
           </> : <>
             <header><div><strong>Messages</strong><small>{unreadConversationCount ? `${unreadConversationCount} unread` : 'Your recent conversations'}</small></div><div className="floating-message-tools"><button type="button" aria-label="Open full Inbox" title="Open full Inbox" onClick={() => { setFloatingMessagesOpen(false); setNewMessageOpen(false); navigate('/messages'); }}><Icon name="arrow-up-right" size={16}/></button><button type="button" aria-label="Close messages" onClick={() => setFloatingMessagesOpen(false)}><Icon name="close" size={16}/></button></div></header>
-            <label className="floating-message-search"><Icon name="search" size={16}/><input value={floatingMessagesSearch} onChange={event => setFloatingMessagesSearch(event.target.value)} placeholder="Search conversations" aria-label="Search conversations"/></label>
+            <label className="floating-message-search"><Icon name="search" size={16}/><FormInput value={floatingMessagesSearch} onChange={event => setFloatingMessagesSearch(event.target.value)} placeholder="Search conversations" aria-label="Search conversations"/></label>
             <div className="floating-message-list">
               {floatingConversationRows.map(conversation => <button type="button" className="floating-message-row" key={conversation.id} onClick={() => { setFloatingChatConversationId(conversation.id); setActiveConversation(conversation.id); setMessages([]); setMessagesReady(false); setFloatingMessagesOpen(true); }}>
                 <Avatar name={conversation.other_name} src={conversation.other_avatar_url}/><span className="floating-message-copy"><strong>{conversation.other_name}</strong><small>{conversation.last_message || (conversation.is_group ? 'Group conversation' : `@${conversation.other_username}`)}</small></span><time>{conversation.last_message_at ? formatMessageTime(conversation.last_message_at) : ''}</time>{conversation.unread_count > 0 && <i aria-label={`${conversation.unread_count} unread messages`}>{conversation.unread_count > 9 ? '9+' : conversation.unread_count}</i>}
@@ -9224,7 +9542,7 @@ useEffect(() => {
       {newMessageOpen && <div className="modal-backdrop new-message-backdrop" role="presentation" onClick={() => setNewMessageOpen(false)}>
         <section className="modal card dm-picker" role="dialog" aria-modal="true" aria-label="New message" onClick={event => event.stopPropagation()}>
           <div className="profile-section-heading"><h2>New message</h2><button className="text-button" onClick={() => setNewMessageOpen(false)}>Close</button></div>
-          <label className="field-label">Search by name or username<input autoFocus value={newMemberQuery} onChange={event => setNewMemberQuery(event.target.value)} placeholder="Type at least 2 characters" /></label>
+          <label className="field-label">Search by name or username<FormInput autoFocus value={newMemberQuery} onChange={event => setNewMemberQuery(event.target.value)} placeholder="Type at least 2 characters" /></label>
           <div className="dm-picker-results">
             {messagePeople.map(person => <button className="dm-person-option" key={person.id} disabled={messageBusy} onClick={() => void startConversation(person.id)}>
               <Avatar name={person.name} src={person.avatar_url} /><span><strong>{person.name}</strong><small>@{person.username}</small></span><span className="muted">Message</span>
@@ -9236,12 +9554,12 @@ useEffect(() => {
       {newGroupOpen && <div className="modal-backdrop" role="presentation" onClick={() => { setNewGroupOpen(false); setGroupInviteMode(false); setSelectedGroupMembers([]); setNewGroupTitle(''); setNewMemberQuery(''); }}>
         <section className="modal card dm-picker" role="dialog" aria-modal="true" aria-label={groupInviteMode ? 'Add group member' : 'Create group chat'} onClick={event => event.stopPropagation()}>
           <div className="profile-section-heading"><h2>{groupInviteMode ? 'Add group member' : 'Create group chat'}</h2><button className="text-button" onClick={() => { setNewGroupOpen(false); setGroupInviteMode(false); setSelectedGroupMembers([]); setNewGroupTitle(''); setNewMemberQuery(''); }}>Close</button></div>
-          {!groupInviteMode && <label className="field-label">Group name<input value={newGroupTitle} onChange={event => setNewGroupTitle(event.target.value)} maxLength={80} placeholder="Name your group" /></label>}
-          <label className="field-label">Find members<input autoFocus value={newMemberQuery} onChange={event => setNewMemberQuery(event.target.value)} placeholder="Name or username" /></label>
+          {!groupInviteMode && <label className="field-label">Group name<FormInput value={newGroupTitle} onChange={event => setNewGroupTitle(event.target.value)} maxLength={80} placeholder="Name your group" /></label>}
+          <label className="field-label">Find members<FormInput autoFocus value={newMemberQuery} onChange={event => setNewMemberQuery(event.target.value)} placeholder="Name or username" /></label>
           <div className="dm-picker-results">
             {messagePeople.map(person => groupInviteMode
               ? <button className="dm-person-option" key={person.id} onClick={() => void manageGroupMember(person.id, 'add')}><Avatar name={person.name} src={person.avatar_url} /><span><strong>{person.name}</strong><small>@{person.username}</small></span><span className="muted">Add</span></button>
-              : <label className="dm-person-option" key={person.id}><Avatar name={person.name} src={person.avatar_url} /><span><strong>{person.name}</strong><small>@{person.username}</small></span><input type="checkbox" checked={selectedGroupMembers.includes(person.id)} onChange={event => setSelectedGroupMembers(current => event.target.checked ? [...new Set([...current, person.id])] : current.filter(id => id !== person.id))} /></label>)}
+              : <label className="dm-person-option" key={person.id}><Avatar name={person.name} src={person.avatar_url} /><span><strong>{person.name}</strong><small>@{person.username}</small></span><FormInput type="checkbox" checked={selectedGroupMembers.includes(person.id)} onChange={event => setSelectedGroupMembers(current => event.target.checked ? [...new Set([...current, person.id])] : current.filter(id => id !== person.id))} /></label>)}
             {newMemberQuery.trim().length >= 2 && !messagePeople.length && <p className="muted small">No matching members.</p>}
           </div>
           {!groupInviteMode && <button className="button self-start" disabled={messageBusy || !newGroupTitle.trim() || !selectedGroupMembers.length} onClick={() => void createGroupConversation()}>{messageBusy ? 'Creating…' : `Create group (${selectedGroupMembers.length})`}</button>}
@@ -9251,15 +9569,15 @@ useEffect(() => {
         <section className="modal card dm-picker forward-dialog" role="dialog" aria-modal="true" aria-label={forwardContactUserId ? 'Share contact' : 'Forward messages'} onClick={event => event.stopPropagation()}>
           <div className="profile-section-heading"><div><h2>{forwardContactUserId ? 'Share contact' : 'Forward messages'}</h2><p className="muted small">{forwardContactUserId ? 'Only public profile details are shared.' : `${selectedMessageIds.size || (forwardMessageId !== '__contact__' ? 1 : 0)} selected · attachments stay in the private chat storage`}</p></div><button type="button" className="text-button" onClick={() => { setForwardMessageId(''); setForwardRecipientIds(new Set()); }}>Close</button></div>
           {!forwardContactUserId && <div className="forward-message-preview">{(selectedMessageIds.size ? visibleMessages.filter(item => selectedMessageIds.has(item.id)) : messages.filter(item => item.id === forwardMessageId)).slice(0, 10).map(item => <div key={item.id}><strong>{profilesById[item.sender]?.name ?? 'Member'}</strong><small>{item.content || (item.message_type === 'voice' ? 'Voice message' : `Shared ${item.message_type}`)}</small></div>)}</div>}
-          <label className="field-label">Add a note (optional)<input value={forwardNote} maxLength={500} onChange={event => setForwardNote(event.target.value)} placeholder="Add a message" /></label>
-          <label className="field-label">Search people by name or username<input value={forwardSearch} onChange={event => setForwardSearch(event.target.value)} placeholder="Search members" /></label>
-          {forwardSearch.trim().length >= 2 && <div className="forward-recipient-list">{forwardPeople.map(person => <label className="dm-person-option" key={`user:${person.id}`}><Avatar name={person.name} src={person.avatar_url}/><span><strong>{person.name}</strong><small>@{person.username}</small></span><input type="checkbox" checked={forwardRecipientIds.has(`user:${person.id}`)} onChange={event => setForwardRecipientIds(current => { const next = new Set(current); const key = `user:${person.id}`; if (event.target.checked) next.add(key); else next.delete(key); return next; })}/></label>)}{!forwardPeople.length && <p className="muted small">No matching members.</p>}</div>}
+          <label className="field-label">Add a note (optional)<FormInput value={forwardNote} maxLength={500} onChange={event => setForwardNote(event.target.value)} placeholder="Add a message" /></label>
+          <label className="field-label">Search people by name or username<FormInput value={forwardSearch} onChange={event => setForwardSearch(event.target.value)} placeholder="Search members" /></label>
+          {forwardSearch.trim().length >= 2 && <div className="forward-recipient-list">{forwardPeople.map(person => <label className="dm-person-option" key={`user:${person.id}`}><Avatar name={person.name} src={person.avatar_url}/><span><strong>{person.name}</strong><small>@{person.username}</small></span><FormInput type="checkbox" checked={forwardRecipientIds.has(`user:${person.id}`)} onChange={event => setForwardRecipientIds(current => { const next = new Set(current); const key = `user:${person.id}`; if (event.target.checked) next.add(key); else next.delete(key); return next; })}/></label>)}{!forwardPeople.length && <p className="muted small">No matching members.</p>}</div>}
           <h3 className="forward-section-label">Recent conversations</h3>
-          <div className="forward-recipient-list">{conversations.filter(item => item.status === 'accepted').slice(0, 20).map(conversation => { const key = `conversation:${conversation.id}`; return <label className="dm-person-option" key={key}><Avatar name={conversation.other_name} src={conversation.other_avatar_url}/><span><strong>{conversation.is_group ? conversation.title || conversation.other_name : conversation.other_name}</strong><small>{conversation.is_group ? 'Group chat' : `@${conversation.other_username}`}</small></span><input type="checkbox" checked={forwardRecipientIds.has(key)} onChange={event => setForwardRecipientIds(current => { const next = new Set(current); if (event.target.checked) next.add(key); else next.delete(key); return next; })}/></label>; })}{!conversations.some(item => item.status === 'accepted') && <p className="muted small">No accepted conversations yet.</p>}</div>
+          <div className="forward-recipient-list">{conversations.filter(item => item.status === 'accepted').slice(0, 20).map(conversation => { const key = `conversation:${conversation.id}`; return <label className="dm-person-option" key={key}><Avatar name={conversation.other_name} src={conversation.other_avatar_url}/><span><strong>{conversation.is_group ? conversation.title || conversation.other_name : conversation.other_name}</strong><small>{conversation.is_group ? 'Group chat' : `@${conversation.other_username}`}</small></span><FormInput type="checkbox" checked={forwardRecipientIds.has(key)} onChange={event => setForwardRecipientIds(current => { const next = new Set(current); if (event.target.checked) next.add(key); else next.delete(key); return next; })}/></label>; })}{!conversations.some(item => item.status === 'accepted') && <p className="muted small">No accepted conversations yet.</p>}</div>
           <div className="row end"><button type="button" className="button button-outline" onClick={() => { setForwardMessageId(''); setForwardRecipientIds(new Set()); }}>Cancel</button><button type="button" className="button" disabled={!forwardRecipientIds.size || forwardingBusy} onClick={() => void sendForwardSelection()}>{forwardingBusy ? 'Forwarding…' : `Forward${forwardRecipientIds.size ? ` (${forwardRecipientIds.size})` : ''}`}</button></div>
         </section>
       </div>}
-      {nicknameEditorOpen && <div className="modal-backdrop" role="presentation" onClick={() => setNicknameEditorOpen(false)}><section className="modal card nickname-dialog" role="dialog" aria-modal="true" aria-labelledby="nickname-title" onClick={event => event.stopPropagation()}><div className="profile-section-heading"><h2 id="nickname-title">Set chat nickname</h2><button type="button" className="text-button" onClick={() => setNicknameEditorOpen(false)}>Close</button></div><p className="muted small">Only you see this nickname. Their profile name and username remain unchanged.</p><label className="field-label">Nickname<input autoFocus value={nicknameDraft} maxLength={40} onChange={event => setNicknameDraft(event.target.value)} placeholder="Enter a nickname"/></label><div className="row end"><button type="button" className="button button-outline" onClick={() => void saveConversationNickname(nicknameTargetId, '')}>Remove</button><button type="button" className="button" disabled={!nicknameDraft.trim()} onClick={() => void saveConversationNickname(nicknameTargetId, nicknameDraft)}>Save nickname</button></div></section></div>}
+      {nicknameEditorOpen && <div className="modal-backdrop" role="presentation" onClick={() => setNicknameEditorOpen(false)}><section className="modal card nickname-dialog" role="dialog" aria-modal="true" aria-labelledby="nickname-title" onClick={event => event.stopPropagation()}><div className="profile-section-heading"><h2 id="nickname-title">Set chat nickname</h2><button type="button" className="text-button" onClick={() => setNicknameEditorOpen(false)}>Close</button></div><p className="muted small">Only you see this nickname. Their profile name and username remain unchanged.</p><label className="field-label">Nickname<FormInput autoFocus value={nicknameDraft} maxLength={40} onChange={event => setNicknameDraft(event.target.value)} placeholder="Enter a nickname"/></label><div className="row end"><button type="button" className="button button-outline" onClick={() => void saveConversationNickname(nicknameTargetId, '')}>Remove</button><button type="button" className="button" disabled={!nicknameDraft.trim()} onClick={() => void saveConversationNickname(nicknameTargetId, nicknameDraft)}>Save nickname</button></div></section></div>}
       {reportTarget && <ReportDialog targetType={reportTarget.messageId ? 'message' : 'account'} onClose={() => setReportTarget(null)} onSubmit={async (category, subcategory, explanation) => { if (!db || !session) throw new Error('Sign in to submit this report.'); const reason = `${category}: ${subcategory}${explanation ? ` — ${explanation}` : ''}`.slice(0, 500); const { error } = await db.from('message_reports').insert({ reporter_id: session.user.id, reported_user_id: reportTarget.userId, message_id: reportTarget.messageId ?? null, reason }); if (error) throw error; setReportTarget(null); setMessage('Report submitted to TRELQO moderation.'); }}/ >}
       {profileShareTarget && <div className="modal-backdrop dm-modal-backdrop" role="presentation" onClick={() => setProfileShareTarget(null)}>
         <section className="modal card profile-share-dialog" role="dialog" aria-modal="true" aria-label={`Share ${profileShareTarget.name}'s profile`} onClick={event => event.stopPropagation()}>
@@ -9280,13 +9598,13 @@ useEffect(() => {
             <button type="button" className="button button-outline button-small" onClick={() => shareReelOnWhatsApp(messageToShare)}>WhatsApp</button>
             <button type="button" className="button button-outline button-small" onClick={() => copyReelLink(messageToShare)}>Copy link</button>
           </div>
-          <label className="field-label">Search people you follow<input value={shareRecipientQuery} onChange={event => setShareRecipientQuery(event.target.value)} placeholder="Name or username" /></label>
+          <label className="field-label">Search people you follow<FormInput value={shareRecipientQuery} onChange={event => setShareRecipientQuery(event.target.value)} placeholder="Name or username" /></label>
           <div className="dm-picker-results">
             {shareRecipientsLoading && <p className="muted small">Loading followed accounts…</p>}
             {shareRecipients.map(person => <label className="dm-person-option" key={person.id}>
               <Avatar name={person.name} src={person.avatar_url} />
               <span><strong>{person.name}</strong><small>@{person.username}</small></span>
-              <input type="checkbox" checked={shareRecipientIds.has(person.id)} onChange={event => setShareRecipientIds(current => {
+              <FormInput type="checkbox" checked={shareRecipientIds.has(person.id)} onChange={event => setShareRecipientIds(current => {
                 const next = new Set(current);
                 if (event.target.checked) next.add(person.id);
                 else next.delete(person.id);
@@ -9334,18 +9652,18 @@ useEffect(() => {
             <button type="button" role="tab" aria-selected={accountMode === 'login'} className={accountMode === 'login' ? 'account-auth-tab-active' : ''} onClick={() => { setAccountMode('login'); setAccountPassword(''); setMessage(''); }}>Log in to existing</button>
             <button type="button" role="tab" aria-selected={accountMode === 'create'} className={accountMode === 'create' ? 'account-auth-tab-active' : ''} onClick={() => { setAccountMode('create'); setAccountPassword(''); setMessage(''); }}>Create new account</button>
           </div>
-          <form className="stack" onSubmit={event => void submitDeviceAccount(event)}>
+          <AppForm className="stack" onSubmit={event => void submitDeviceAccount(event)}>
             {accountMode === 'create' && <>
-              <label className="field-label">Name<input value={accountName} onChange={event => setAccountName(event.target.value)} required maxLength={60} autoComplete="name" /></label>
-              <label className="field-label">Username<input value={accountUsername} onChange={event => setAccountUsername(event.target.value.toLowerCase())} required minLength={3} maxLength={30} pattern="[a-zA-Z0-9_]+" autoCapitalize="none" autoComplete="username" /></label>
-              <label className="field-label">Bio<textarea value={accountBio} onChange={event => setAccountBio(event.target.value)} maxLength={1000} rows={3} /></label>
-              <label className="field-label">Profile picture<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={event => setAccountAvatarFile(event.target.files?.[0] ?? null)} /><span className="muted tiny">JPG, PNG, WebP or GIF, up to 10 MB.</span></label>
+              <label className="field-label">Name<FormInput value={accountName} onChange={event => setAccountName(event.target.value)} required maxLength={60} autoComplete="name" /></label>
+              <label className="field-label">Username<FormInput value={accountUsername} onChange={event => setAccountUsername(event.target.value.toLowerCase())} required minLength={3} maxLength={30} pattern="[a-zA-Z0-9_]+" autoCapitalize="none" autoComplete="username" /></label>
+              <label className="field-label">Bio<FormTextarea value={accountBio} onChange={event => setAccountBio(event.target.value)} maxLength={1000} rows={3} /></label>
+              <label className="field-label">Profile picture<FormInput type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={event => setAccountAvatarFile(event.target.files?.[0] ?? null)} /><span className="muted tiny">JPG, PNG, WebP or GIF, up to 10 MB.</span></label>
             </>}
-            <label className="field-label">Email<input type="email" value={accountEmail} onChange={event => setAccountEmail(event.target.value)} required autoComplete="email" /></label>
-            <label className="field-label">Password<input type="password" value={accountPassword} onChange={event => setAccountPassword(event.target.value)} required minLength={8} autoComplete={accountMode === 'create' ? 'new-password' : 'current-password'} /></label>
+            <label className="field-label">Email<FormInput type="email" value={accountEmail} onChange={event => setAccountEmail(event.target.value)} required autoComplete="email" /></label>
+            <label className="field-label">Password<FormInput type="password" value={accountPassword} onChange={event => setAccountPassword(event.target.value)} required minLength={8} autoComplete={accountMode === 'create' ? 'new-password' : 'current-password'} /></label>
             {message && <p role="status" className="status-message">{message}</p>}
             <button className="button" disabled={accountBusy}>{accountBusy ? 'Please wait…' : accountMode === 'create' ? 'Create and add account' : 'Log in and add account'}</button>
-          </form>
+          </AppForm>
           {accountMode === 'login' && <button type="button" className="button button-outline" disabled={accountBusy} onClick={() => void addGoogleAccount()}>Continue with Google</button>}
           <button type="button" className="text-button danger self-start" disabled={accountBusy} onClick={() => void removeDeviceAccount(session.user.id, true)}>Log out of all accounts</button>
         </section>
@@ -9390,11 +9708,11 @@ useEffect(() => {
       {connectionsKind && <div className="modal-backdrop" role="presentation" onClick={() => setConnectionsKind(null)}>
         <section className="connections-dialog" role="dialog" aria-modal="true" aria-label={connectionsKind} onClick={event => event.stopPropagation()}>
           <div className="profile-section-heading"><h2>{connectionsKind === 'followers' ? 'Followers' : 'Following'}</h2><button className="text-button" onClick={() => setConnectionsKind(null)}>Close</button></div>
-          <label className="connection-search"><Icon name="search"/><input type="search" value={connectionsSearch} placeholder="Search by name or username" aria-label={`Search ${connectionsKind}`} onChange={event => { const value = event.target.value; setConnectionsSearch(value); if (connectionsSearchTimer.current) clearTimeout(connectionsSearchTimer.current); connectionsSearchTimer.current = setTimeout(() => void showConnections(connectionsKind, viewedProfileId, value), 220); }} /></label>
+          <label className="connection-search"><Icon name="search"/><FormInput type="search" value={connectionsSearch} placeholder="Search by name or username" aria-label={`Search ${connectionsKind}`} onChange={event => { const value = event.target.value; setConnectionsSearch(value); if (connectionsSearchTimer.current) clearTimeout(connectionsSearchTimer.current); connectionsSearchTimer.current = setTimeout(() => void showConnections(connectionsKind, viewedProfileId, value), 220); }} /></label>
           {connectionsLoading ? <p className="muted">Loading accounts…</p> : connectionsError ? <div className="connections-error"><p role="alert">{connectionsError}</p><button className="button button-outline button-small" onClick={() => void showConnections(connectionsKind, viewedProfileId, connectionsSearch)}>Retry</button></div> : connectionProfiles.length ? <div className="connections-list">
             {connectionProfiles.map(person => <div className="connection-row" key={person.id}>
               <button className="connection-person" onClick={() => { setConnectionsKind(null); openProfile(person.id); }}>
-                <Avatar name={person.name} src={person.avatar_url} /><span><strong>{person.name} <VerifiedMark badge={person.verification_badge} /></strong><small>@{person.username}</small></span>
+                <Avatar name={person.name} src={person.avatar_url} /><span><strong>{person.name} <VerifiedMark badge={person.verification_badge} rewardBadge={person.reward_badge} /></strong><small>@{person.username}</small></span>
               </button>
               {viewingOwnProfile && connectionsKind === 'followers' && <button className="button button-outline button-small" onClick={() => void removeFollower(person.id)}>Remove</button>}
               {person.id !== session.user.id && <button className="button button-small" onClick={() => void toggleFollow(person.id)}>{following.has(person.id) ? 'Following' : 'Follow'}</button>}
@@ -9408,6 +9726,7 @@ useEffect(() => {
         <button type="button" className={currentPath === '/explore' ? 'mobile-nav-active' : ''} onClick={() => navigate('/explore')}><span className="mobile-nav-icon-wrap"><Icon name="search" /></span>Explore</button>
         <button type="button" className="mobile-nav-create" onClick={() => setCreateKind('post')}><span className="mobile-nav-icon-wrap"><Icon name="plus" /></span>Create</button>
         <button type="button" className={currentPath === '/reels' ? 'mobile-nav-active' : ''} onClick={() => navigate('/reels')}><span className="mobile-nav-icon-wrap"><Icon name="clapperboard" /></span>Reels</button>
+        <button type="button" className={currentPath === '/rewards' ? 'mobile-nav-active' : ''} onClick={() => navigate('/rewards')}><span className="mobile-nav-icon-wrap"><Icon name="gift" /></span>Rewards</button>
         <button type="button" className={currentPath === '/profile' ? 'mobile-nav-active' : ''} onClick={() => navigate('/profile')}><span className="mobile-nav-icon-wrap"><Icon name="user" /></span>Profile</button>
       </nav>
     </div>
@@ -9534,7 +9853,7 @@ function SearchResultsSection({
     async function runSearch() {
       try {
         if (tab === 'people') {
-          let request = db!.from('profiles').select('id,username,name,avatar_url,bio,is_private,verification_badge,created_at')
+          let request = db!.from('profiles').select('id,username,name,avatar_url,bio,is_private,verification_badge,reward_badge,created_at')
             .or(`username.ilike.%${safeQuery}%,name.ilike.%${safeQuery}%,bio.ilike.%${safeQuery}%`)
             .order('created_at', { ascending: false }).range(from, to);
           if (verifiedOnly) request = request.not('verification_badge', 'is', null);
@@ -9640,7 +9959,7 @@ function SearchResultsSection({
           setHasMore((data ?? []).length === pageSize);
         } else {
           const [peopleResult, postsResult, reelsResult, productsResult, servicesResult, jobsResult, communitiesResult] = await Promise.all([
-            db!.from('profiles').select('id,username,name,avatar_url,bio,is_private,verification_badge,created_at').or(`username.ilike.%${safeQuery}%,name.ilike.%${safeQuery}%,bio.ilike.%${safeQuery}%`).limit(5),
+            db!.from('profiles').select('id,username,name,avatar_url,bio,is_private,verification_badge,reward_badge,created_at').or(`username.ilike.%${safeQuery}%,name.ilike.%${safeQuery}%,bio.ilike.%${safeQuery}%`).limit(5),
             db!.from('posts').select('*').ilike('content', `%${safeQuery}%`).order('created_at', { ascending: false }).limit(5),
             db!.from('posts').select('*').ilike('content', `%${safeQuery}%`).eq('media_type', 'video').not('media_url', 'is', null).order('created_at', { ascending: false }).limit(3),
             db!.from('products').select('*').or(`name.ilike.%${safeQuery}%,brand.ilike.%${safeQuery}%,description.ilike.%${safeQuery}%`).order('created_at', { ascending: false }).limit(4),
@@ -9689,14 +10008,14 @@ function SearchResultsSection({
   function renderFilters() {
     if (!showFilters) return null;
     if (tab === 'people') return <div className="search-filter-row">
-      <select value={peopleFollowerRange} onChange={event => { setPeopleFollowerRange(event.target.value); setPage(0); }} aria-label="Filter by follower count"><option value="any">Any followers</option><option value="under-100">Under 100</option><option value="100+">100+ followers</option><option value="1000+">1,000+ followers</option></select>
-      <label className="search-filter-check"><input type="checkbox" checked={verifiedOnly} onChange={event => { setVerifiedOnly(event.target.checked); setPage(0); }} /> Verified</label>
-      <label className="search-filter-check"><input type="checkbox" checked={recentlyJoined} onChange={event => { setRecentlyJoined(event.target.checked); setPage(0); }} /> Joined in last 90 days</label>
+      <FormSelect value={peopleFollowerRange} onChange={event => { setPeopleFollowerRange(event.target.value); setPage(0); }} aria-label="Filter by follower count"><option value="any">Any followers</option><option value="under-100">Under 100</option><option value="100+">100+ followers</option><option value="1000+">1,000+ followers</option></FormSelect>
+      <label className="search-filter-check"><FormInput type="checkbox" checked={verifiedOnly} onChange={event => { setVerifiedOnly(event.target.checked); setPage(0); }} /> Verified</label>
+      <label className="search-filter-check"><FormInput type="checkbox" checked={recentlyJoined} onChange={event => { setRecentlyJoined(event.target.checked); setPage(0); }} /> Joined in last 90 days</label>
     </div>;
-    if (tab === 'posts') return <div className="search-filter-row"><select value={postSort} onChange={event => { setPostSort(event.target.value); setPage(0); }} aria-label="Sort posts"><option value="recent">Most recent</option><option value="likes">Most liked</option><option value="comments">Most commented</option></select><select value={postDateRange} onChange={event => { setPostDateRange(event.target.value); setPage(0); }} aria-label="Post date range"><option value="any">Any date</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="365">Last year</option></select><select value={postMediaType} onChange={event => { setPostMediaType(event.target.value); setPage(0); }} aria-label="Post media type"><option value="any">All media</option><option value="image">Photos</option><option value="video">Videos</option></select></div>;
-    if (tab === 'reels') return <div className="search-filter-row"><select value={reelSort} onChange={event => { setReelSort(event.target.value); setPage(0); }} aria-label="Sort reels"><option value="recent">Most recent</option><option value="views">Most viewed</option><option value="likes">Most liked</option></select><select value={reelCategory} onChange={event => { setReelCategory(event.target.value); setPage(0); }} aria-label="Filter reels by hashtag"><option value="">Any video topic</option>{visibleReelCategories.map(tag => <option key={tag} value={tag}>{tag}</option>)}</select></div>;
-    if (tab === 'hashtags') return <div className="search-filter-row"><select value={hashtagSort} onChange={event => { setHashtagSort(event.target.value); setPage(0); }} aria-label="Sort hashtags"><option value="popular">Popular</option><option value="trending">Trending</option><option value="recent">Recent</option></select></div>;
-    return <div className="search-filter-row search-catalog-filters"><select value={country} onChange={event => { setCountry(event.target.value); setPage(0); }} aria-label="Filter country"><option value="">All countries</option>{COUNTRIES.map(item => <option key={item.code} value={item.name}>{item.name}</option>)}</select><input value={city} onChange={event => { setCity(event.target.value); setPage(0); }} placeholder="City" aria-label="Filter city"/><select value={category} onChange={event => { setCategory(event.target.value); setPage(0); }} aria-label="Filter category"><option value="">All categories</option>{filterCategories.map(item => <option key={item} value={item}>{item}</option>)}</select><input type="number" min="0" value={minimumPrice} onChange={event => { setMinimumPrice(event.target.value); setPage(0); }} placeholder="Min price" aria-label="Minimum price"/><input type="number" min="0" value={maximumPrice} onChange={event => { setMaximumPrice(event.target.value); setPage(0); }} placeholder="Max price" aria-label="Maximum price"/></div>;
+    if (tab === 'posts') return <div className="search-filter-row"><FormSelect value={postSort} onChange={event => { setPostSort(event.target.value); setPage(0); }} aria-label="Sort posts"><option value="recent">Most recent</option><option value="likes">Most liked</option><option value="comments">Most commented</option></FormSelect><FormSelect value={postDateRange} onChange={event => { setPostDateRange(event.target.value); setPage(0); }} aria-label="Post date range"><option value="any">Any date</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="365">Last year</option></FormSelect><FormSelect value={postMediaType} onChange={event => { setPostMediaType(event.target.value); setPage(0); }} aria-label="Post media type"><option value="any">All media</option><option value="image">Photos</option><option value="video">Videos</option></FormSelect></div>;
+    if (tab === 'reels') return <div className="search-filter-row"><FormSelect value={reelSort} onChange={event => { setReelSort(event.target.value); setPage(0); }} aria-label="Sort reels"><option value="recent">Most recent</option><option value="views">Most viewed</option><option value="likes">Most liked</option></FormSelect><FormSelect value={reelCategory} onChange={event => { setReelCategory(event.target.value); setPage(0); }} aria-label="Filter reels by hashtag"><option value="">Any video topic</option>{visibleReelCategories.map(tag => <option key={tag} value={tag}>{tag}</option>)}</FormSelect></div>;
+    if (tab === 'hashtags') return <div className="search-filter-row"><FormSelect value={hashtagSort} onChange={event => { setHashtagSort(event.target.value); setPage(0); }} aria-label="Sort hashtags"><option value="popular">Popular</option><option value="trending">Trending</option><option value="recent">Recent</option></FormSelect></div>;
+    return <div className="search-filter-row search-catalog-filters"><FormSelect value={country} onChange={event => { setCountry(event.target.value); setPage(0); }} aria-label="Filter country"><option value="">All countries</option>{COUNTRIES.map(item => <option key={item.code} value={item.name}>{item.name}</option>)}</FormSelect><FormInput value={city} onChange={event => { setCity(event.target.value); setPage(0); }} placeholder="City" aria-label="Filter city"/><FormSelect value={category} onChange={event => { setCategory(event.target.value); setPage(0); }} aria-label="Filter category"><option value="">All categories</option>{filterCategories.map(item => <option key={item} value={item}>{item}</option>)}</FormSelect><FormInput type="number" min="0" value={minimumPrice} onChange={event => { setMinimumPrice(event.target.value); setPage(0); }} placeholder="Min price" aria-label="Minimum price"/><FormInput type="number" min="0" value={maximumPrice} onChange={event => { setMaximumPrice(event.target.value); setPage(0); }} placeholder="Max price" aria-label="Maximum price"/></div>;
   }
 
   const activeResultsCount = tab === 'people' ? people.length : tab === 'posts' ? postResults.length : tab === 'reels' ? reelResults.length : tab === 'hashtags' ? hashtags.length : tab === 'communities' ? communityResults.length : tab === 'marketplace' ? productResults.length : tab === 'services' ? serviceResults.length : people.length + postResults.length + reelResults.length + hashtags.length + productResults.length + serviceResults.length + jobResults.length + communityResults.length;
@@ -9708,8 +10027,8 @@ function SearchResultsSection({
     {error && <div className="card search-error"><p role="alert">Search failed: {error}</p><button type="button" className="button button-outline button-small" onClick={() => setRetryToken(value => value + 1)}>Retry</button></div>}
     {!loading && !error && normalizedQuery.length < 1 && <div className="card search-history-panel"><div className="row"><h3>Recent searches</h3>{recentSearches.length > 0 && <button className="text-button" onClick={onClearHistory}>Clear history</button>}</div>{recentSearches.length ? <div className="search-history-list">{recentSearches.map(item => <button type="button" key={item} onClick={() => onSearch(item)}><Icon name="search" size={17}/>{item}</button>)}</div> : <p className="muted">Your searches will appear here.</p>}{trendingTags.length > 0 && <><h3 className="search-trending-heading">Popular searches</h3><div className="search-history-list">{trendingTags.map(tag => <button type="button" key={tag.tag} onClick={() => onSearch(`#${tag.tag}`)}><Icon name="megaphone" size={17}/>#{tag.tag}</button>)}</div></>}</div>}
     {!loading && !error && activeResultsCount === 0 && normalizedQuery && <div className="card search-empty"><span className="empty-icon"><Icon name="search"/></span><h3>No results found</h3><p className="muted">Try another name, caption, hashtag, product, service or community.</p>{recentSearches.length > 0 && <div className="search-history-list">{recentSearches.slice(0, 5).map(item => <button key={item} onClick={() => onSearch(item)}>{item}</button>)}</div>}</div>}
-    {!loading && !error && tab === 'top' && people.length > 0 && <section className="search-result-section"><div className="search-result-section-heading"><h3>People</h3><button className="text-button" onClick={() => chooseTab('people')}>See all people</button></div><div className="search-people-list">{people.slice(0, 3).map(person => <article className="card search-person-card" key={person.id}><button className="search-person-identity" onClick={() => onOpenProfile(person.id)}><Avatar name={person.name} src={person.avatar_url} size="large"/><span><strong>{person.name} <VerifiedMark badge={person.verification_badge}/></strong><small>@{person.username}</small><small className="search-person-bio">{person.bio || 'TRELQO member'}</small><small>{person.followers.toLocaleString()} followers</small></span></button><div className="search-person-actions"><button className={`button button-small ${following.has(person.id) ? 'button-outline' : ''}`} onClick={() => onFollow(person.id)}>{following.has(person.id) ? 'Following' : pendingFollowTargets.has(person.id) ? 'Requested' : 'Follow'}</button><button className="button button-outline button-small" onClick={() => onOpenProfile(person.id)}>View profile</button></div></article>)}</div></section>}
-    {!loading && !error && tab === 'people' && people.length > 0 && <div className="search-people-list">{people.map(person => <article className="card search-person-card" key={person.id}><button className="search-person-identity" onClick={() => onOpenProfile(person.id)}><Avatar name={person.name} src={person.avatar_url} size="large"/><span><strong>{person.name} <VerifiedMark badge={person.verification_badge}/></strong><small>@{person.username}</small><small className="search-person-bio">{person.bio || 'TRELQO member'}</small><small>{person.followers.toLocaleString()} followers</small></span></button><div className="search-person-actions"><button className={`button button-small ${following.has(person.id) ? 'button-outline' : ''}`} onClick={() => onFollow(person.id)}>{following.has(person.id) ? 'Following' : pendingFollowTargets.has(person.id) ? 'Requested' : 'Follow'}</button><button className="button button-outline button-small" onClick={() => onOpenProfile(person.id)}>View profile</button></div></article>)}</div>}
+    {!loading && !error && tab === 'top' && people.length > 0 && <section className="search-result-section"><div className="search-result-section-heading"><h3>People</h3><button className="text-button" onClick={() => chooseTab('people')}>See all people</button></div><div className="search-people-list">{people.slice(0, 3).map(person => <article className="card search-person-card" key={person.id}><button className="search-person-identity" onClick={() => onOpenProfile(person.id)}><Avatar name={person.name} src={person.avatar_url} size="large"/><span><strong>{person.name} <VerifiedMark badge={person.verification_badge} rewardBadge={person.reward_badge}/></strong><small>@{person.username}</small><small className="search-person-bio">{person.bio || 'TRELQO member'}</small><small>{person.followers.toLocaleString()} followers</small></span></button><div className="search-person-actions"><button className={`button button-small ${following.has(person.id) ? 'button-outline' : ''}`} onClick={() => onFollow(person.id)}>{following.has(person.id) ? 'Following' : pendingFollowTargets.has(person.id) ? 'Requested' : 'Follow'}</button><button className="button button-outline button-small" onClick={() => onOpenProfile(person.id)}>View profile</button></div></article>)}</div></section>}
+    {!loading && !error && tab === 'people' && people.length > 0 && <div className="search-people-list">{people.map(person => <article className="card search-person-card" key={person.id}><button className="search-person-identity" onClick={() => onOpenProfile(person.id)}><Avatar name={person.name} src={person.avatar_url} size="large"/><span><strong>{person.name} <VerifiedMark badge={person.verification_badge} rewardBadge={person.reward_badge}/></strong><small>@{person.username}</small><small className="search-person-bio">{person.bio || 'TRELQO member'}</small><small>{person.followers.toLocaleString()} followers</small></span></button><div className="search-person-actions"><button className={`button button-small ${following.has(person.id) ? 'button-outline' : ''}`} onClick={() => onFollow(person.id)}>{following.has(person.id) ? 'Following' : pendingFollowTargets.has(person.id) ? 'Requested' : 'Follow'}</button><button className="button button-outline button-small" onClick={() => onOpenProfile(person.id)}>View profile</button></div></article>)}</div>}
     {!loading && !error && (tab === 'posts' || (tab === 'top' && postResults.length > 0)) && <div className="search-post-results">{postResults.map(post => <div className="search-post-result" key={post.id}><PostCard post={post} comments={comments[post.id] ?? []} commentCount={commentCounts[post.id] ?? null} commentsLoaded={commentsLoaded.has(post.id)} commentsLoading={commentsLoading.has(post.id)} hasMoreComments={commentsHaveMore[post.id] ?? false} onLoadComments={() => onLoadComments(post.id)} liked={likedPosts.has(post.id)} saved={savedItems.has(`post:${post.id}`)} following={following.has(post.owner)} canFollow={post.owner !== currentUserId} isOwner={post.owner === currentUserId} currentUserId={currentUserId} onLike={() => void onLike(post)} onSave={() => onSave(post.id)} onFollow={() => onFollow(post.owner)} onComment={(content, parentId) => onComment(post.id, content, parentId)} onDeletePost={() => onDeletePost(post)} onDeleteComment={commentId => onDeleteComment(post.id, commentId)} onEditComment={(commentId, content) => onEditComment(post.id, commentId, content)} onProfile={onOpenProfile} onOpenReel={() => onOpenReel(post)} onShare={() => onShare(post)} onReport={() => onReport(post)} onHashtag={onHashtag}/><button type="button" className="button button-outline button-small search-post-open" onClick={() => onOpenPost(post)}>Open post details</button></div>)}</div>}
     {!loading && !error && tab === 'reels' && reelResults.length > 0 && <div className="search-reels-grid">{reelResults.map(post => <button type="button" className="search-reel-tile" key={post.id} onClick={() => onOpenReel(post)} aria-label={`Play reel by ${post.owner_name}`}><video src={post.media_url ?? undefined} poster={post.thumbnail_url ?? undefined} muted playsInline preload="none" onMouseEnter={event => { void event.currentTarget.play().catch(() => undefined); }} onMouseLeave={event => { event.currentTarget.pause(); event.currentTarget.currentTime = 0; }}/><span className="search-reel-overlay"><span className="search-reel-play"><Icon name="play" size={22}/></span><span><strong>@{post.owner_username || post.owner_name}</strong><small>{post.content}</small></span><b>{post.view_count.toLocaleString()} views</b></span></button>)}</div>}
     {!loading && !error && tab === 'hashtags' && hashtags.length > 0 && <div className="search-hashtag-list">{hashtags.map(tag => <button className="card search-hashtag-row" key={tag.tag} onClick={() => onHashtag(tag.tag)}><span className="search-hashtag-mark">#</span><span><strong>#{tag.tag}</strong><small>{tag.posts.toLocaleString()} matching posts</small></span><Icon name="arrow-right"/></button>)}</div>}

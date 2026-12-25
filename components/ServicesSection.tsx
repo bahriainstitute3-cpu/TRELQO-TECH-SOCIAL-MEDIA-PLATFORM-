@@ -1,5 +1,7 @@
 'use client';
 
+import { AppForm, FormInput, FormSelect, FormTextarea } from './FormControls';
+
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
@@ -10,7 +12,7 @@ import {
 } from '../lib/types';
 import { COUNTRIES, DEFAULT_COUNTRY } from '../lib/countries';
 import { matchesExactCatalogLocation } from '../lib/catalog-location';
-import { removeCatalogMedia, uploadCatalogMedia } from '../lib/catalog-media';
+import { catalogSaveErrorMessage, removeCatalogMedia, uploadCatalogMedia } from '../lib/catalog-media';
 import { responsiveImageSizes, responsiveImageSrcSet } from '../lib/media-variants';
 import { LocationGate } from './LocationGate';
 import { WhatsAppEnquiry } from './WhatsAppEnquiry';
@@ -244,7 +246,7 @@ export function ServicesSection({
       await loadAll();
     } catch (error) {
       await removeCatalogMedia(db, uploadedPaths);
-      onNotify(error instanceof Error ? error.message : 'Failed to save service.');
+      onNotify(catalogSaveErrorMessage(error, 'Failed to save service.'));
     } finally {
       setSubmitting(false);
     }
@@ -316,10 +318,10 @@ export function ServicesSection({
     <section className="stack services-section">
       <div className="location-bar">
         <span>📍 <strong>{userCity ? `Showing services for ${userCity}` : 'Set your location to begin'}</strong></span>
-        <select aria-label="Your country" value={userCountry || DEFAULT_COUNTRY} onChange={e => onCountryChange(e.target.value)}>
+        <FormSelect aria-label="Your country" value={userCountry || DEFAULT_COUNTRY} onChange={e => onCountryChange(e.target.value)}>
           {COUNTRIES.map(country => <option key={country.code} value={country.name}>{country.name}</option>)}
-        </select>
-        <input aria-label="Your city" value={userCity} onChange={e => onCityChange(e.target.value)} placeholder="City or locality" maxLength={80} />
+        </FormSelect>
+        <FormInput aria-label="Your city" value={userCity} onChange={e => onCityChange(e.target.value)} placeholder="City or locality" maxLength={80} />
         <button type="button" className="button button-outline button-small" title="Allow location in your browser prompt. If blocked, change this site's Location permission to Allow in browser settings." disabled={cityDetecting} onClick={onDetectCity}>
           {cityDetecting ? 'Detecting…' : 'Use my location'}
         </button>
@@ -362,15 +364,15 @@ export function ServicesSection({
         <>
           {!userCity ? <LocationGate city={userCity} country={userCountry} detecting={cityDetecting} onCityChange={onCityChange} onCountryChange={onCountryChange} onDetect={onDetectCity} kind="services" /> : <>
           <div className="filter-bar">
-            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search services…" />
-            <select value={category} onChange={e => setCategory(e.target.value)}>
+            <FormInput value={search} onChange={e => setSearch(e.target.value)} placeholder="Search services…" />
+            <FormSelect value={category} onChange={e => setCategory(e.target.value)}>
               <option value="">All categories</option>
               {SERVICE_CATEGORIES.map(c => <option key={c}>{c}</option>)}
-            </select>
-            <input type="number" min="0" value={maxPrice} onChange={e => setMaxPrice(e.target.value)} placeholder="Max price (Rs)" aria-label="Maximum service price" />
-            <select value={sortBy} onChange={e => setSortBy(e.target.value as typeof sortBy)} aria-label="Sort services">
+            </FormSelect>
+            <FormInput type="number" min="0" value={maxPrice} onChange={e => setMaxPrice(e.target.value)} placeholder="Max price (Rs)" aria-label="Maximum service price" />
+            <FormSelect value={sortBy} onChange={e => setSortBy(e.target.value as typeof sortBy)} aria-label="Sort services">
               <option value="newest">Newest</option><option value="price_asc">Price: Low to High</option><option value="price_desc">Price: High to Low</option>
-            </select>
+            </FormSelect>
           </div>
           {loading ? <p className="muted">Loading services…</p> : !filteredServices.length ? (
             <div className="card empty-state"><span className="empty-icon">✳</span><h2>No available services in {userCity}, {userCountry}</h2><p className="muted">No active local or remote services match your search in this city right now.</p></div>
@@ -420,11 +422,11 @@ export function ServicesSection({
               {['pending', 'accepted', 'rescheduled'].includes(b.status) && (
                 b.user_id === userId && <button type="button" className="text-button danger self-start" onClick={() => void cancelBooking(b.id)}>Cancel booking</button>
               )}
-              {b.user_id === userId && b.status === 'completed' && !serviceReviews.some(review => review.booking_id === b.id) && <form className="row" onSubmit={event => void submitServiceReview(event, b.id)}>
-                <label className="field-label">Rate service<select name="rating" defaultValue="5">{[5,4,3,2,1].map(rating => <option key={rating} value={rating}>{rating} / 5</option>)}</select></label>
-                <input name="review_text" className="grow" maxLength={1000} placeholder="Share your experience" />
+              {b.user_id === userId && b.status === 'completed' && !serviceReviews.some(review => review.booking_id === b.id) && <AppForm className="row" onSubmit={event => void submitServiceReview(event, b.id)}>
+                <label className="field-label">Rate service<FormSelect name="rating" defaultValue="5">{[5,4,3,2,1].map(rating => <option key={rating} value={rating}>{rating} / 5</option>)}</FormSelect></label>
+                <FormInput name="review_text" className="grow" maxLength={1000} placeholder="Share your experience" />
                 <button className="button button-small">Submit review</button>
-              </form>}
+              </AppForm>}
             </article>
           ))}
           {!!quotes.length && <section className="stack"><h2>Quote requests</h2>{quotes.map(quote => <article className="card stack" key={quote.id}>
@@ -465,33 +467,33 @@ export function ServicesSection({
                 {review.provider_reply && <p className="muted small">Provider reply: {review.provider_reply}</p>}
                 {selectedService.owner === userId && !review.provider_reply && <button type="button" className="text-button self-start" onClick={() => { const reply = window.prompt('Reply to this review'); if (reply?.trim()) void db.rpc('reply_service_review', { target_review: review.id, reply_body: reply.trim() }).then(({ error }) => { if (error) onNotify(error.message); else { onNotify('Reply posted.'); void loadServiceReviews(selectedService.id); } }); }}>Reply</button>}
               </article>)}</section>
-            <form className="stack" onSubmit={e => void submitBooking(e)}>
+            <AppForm className="stack" onSubmit={e => void submitBooking(e)}>
               <h3>Book this service</h3>
               <div className="form-grid-2">
                 <label className="field-label">Preferred date
                   {selectedService.available_dates.length
-                    ? <select name="booking_date" required>{selectedService.available_dates.map(d => <option key={d}>{d}</option>)}</select>
-                    : <input name="booking_date" type="date" required />}
+                    ? <FormSelect name="booking_date" required>{selectedService.available_dates.map(d => <option key={d}>{d}</option>)}</FormSelect>
+                    : <FormInput name="booking_date" type="date" required />}
                 </label>
                 <label className="field-label">Time slot
                   {selectedService.available_times.length
-                    ? <select name="booking_time" required>{selectedService.available_times.map(t => <option key={t}>{t}</option>)}</select>
-                    : <input name="booking_time" type="time" required />}
+                    ? <FormSelect name="booking_time" required>{selectedService.available_times.map(t => <option key={t}>{t}</option>)}</FormSelect>
+                    : <FormInput name="booking_time" type="time" required />}
                 </label>
-                <label className="field-label">Your name<input name="customer_name" required minLength={2} /></label>
-                <label className="field-label">Phone number<input name="customer_phone" required minLength={7} /></label>
+                <label className="field-label">Your name<FormInput name="customer_name" required minLength={2} /></label>
+                <label className="field-label">Phone number<FormInput name="customer_phone" required minLength={7} /></label>
               </div>
-              <label className="field-label">City and country<input name="customer_city" value={`${userCity}, ${userCountry}`} readOnly /></label>
-              <label className="field-label">Additional details<textarea name="notes" rows={2} maxLength={1000} /></label>
+              <label className="field-label">City and country<FormInput name="customer_city" value={`${userCity}, ${userCountry}`} readOnly /></label>
+              <label className="field-label">Additional details<FormTextarea name="notes" rows={2} maxLength={1000} /></label>
               <button className="button self-start" disabled={submitting || selectedService.availability_status !== 'available'}>
                 {selectedService.availability_status !== 'available' ? 'Currently unavailable' : submitting ? 'Submitting…' : 'Submit booking request'}
               </button>
-            </form>
-            {selectedService.owner !== userId && <form className="stack card" onSubmit={e => void requestQuote(e)}>
+            </AppForm>
+            {selectedService.owner !== userId && <AppForm className="stack card" onSubmit={e => void requestQuote(e)}>
               <h3>Request a quote</h3>
-              <label className="field-label">Describe what you need<textarea name="quote_requirements" required minLength={1} maxLength={3000} rows={3} /></label>
+              <label className="field-label">Describe what you need<FormTextarea name="quote_requirements" required minLength={1} maxLength={3000} rows={3} /></label>
               <button className="button self-start">Send quote request</button>
-            </form>}
+            </AppForm>}
             {selectedService.whatsapp_phone && <WhatsAppEnquiry
               phone={selectedService.whatsapp_phone}
               title={selectedService.title}
@@ -505,36 +507,36 @@ export function ServicesSection({
 
       {serviceFormOpen && userId && (
         <div className="modal-backdrop" role="presentation" onClick={() => setServiceFormOpen(false)}>
-          <form className="modal card detail-modal stack" onSubmit={e => void saveService(e)} onClick={e => e.stopPropagation()}>
+          <AppForm className="modal card detail-modal stack" onSubmit={e => void saveService(e)} onClick={e => e.stopPropagation()}>
             <div className="row"><h2>{editingService ? 'Edit service' : 'Publish service'}</h2><button type="button" className="icon-button" onClick={() => setServiceFormOpen(false)}>×</button></div>
             <div className="form-grid-2">
-              <label className="field-label">Service title<input name="title" required defaultValue={editingService?.title ?? ''} /></label>
-              <label className="field-label">Category<select name="category" defaultValue={editingService?.category ?? SERVICE_CATEGORIES[0]}>{SERVICE_CATEGORIES.map(c => <option key={c}>{c}</option>)}</select></label>
-              <label className="field-label">Price (Rs)<input name="price" type="number" min="0" required defaultValue={editingService?.price ?? ''} /></label>
-              <label className="field-label">Pricing type<select name="pricing_type" defaultValue={editingService?.pricing_type ?? 'fixed'}><option value="fixed">Fixed</option><option value="hourly">Hourly</option><option value="daily">Daily</option><option value="custom">Custom</option></select></label>
-              <label className="field-label">Duration (minutes)<input name="duration_minutes" type="number" min="15" defaultValue={editingService?.duration_minutes ?? 60} /></label>
-              <label className="field-label">Delivery method<select name="delivery_method" defaultValue={editingService?.delivery_method ?? 'onsite'}><option value="onsite">Onsite</option><option value="remote">Remote</option><option value="both">Both</option></select></label>
-              <label className="field-label">Country<select name="country" defaultValue={editingService?.country ?? userCountry}>{COUNTRIES.map(country => <option key={country.code} value={country.name}>{country.name}</option>)}</select></label>
-              <label className="field-label">Status<select name="availability_status" defaultValue={editingService?.availability_status ?? 'available'}><option value="available">Available</option><option value="busy">Busy</option><option value="unavailable">Unavailable</option></select></label>
+              <label className="field-label">Service title<FormInput name="title" required defaultValue={editingService?.title ?? ''} /></label>
+              <label className="field-label">Category<FormSelect name="category" defaultValue={editingService?.category ?? SERVICE_CATEGORIES[0]}>{SERVICE_CATEGORIES.map(c => <option key={c}>{c}</option>)}</FormSelect></label>
+              <label className="field-label">Price (Rs)<FormInput name="price" type="number" min="0" required defaultValue={editingService?.price ?? ''} /></label>
+              <label className="field-label">Pricing type<FormSelect name="pricing_type" defaultValue={editingService?.pricing_type ?? 'fixed'}><option value="fixed">Fixed</option><option value="hourly">Hourly</option><option value="daily">Daily</option><option value="custom">Custom</option></FormSelect></label>
+              <label className="field-label">Duration (minutes)<FormInput name="duration_minutes" type="number" min="15" defaultValue={editingService?.duration_minutes ?? 60} /></label>
+              <label className="field-label">Delivery method<FormSelect name="delivery_method" defaultValue={editingService?.delivery_method ?? 'onsite'}><option value="onsite">Onsite</option><option value="remote">Remote</option><option value="both">Both</option></FormSelect></label>
+              <label className="field-label">Country<FormSelect name="country" defaultValue={editingService?.country ?? userCountry}>{COUNTRIES.map(country => <option key={country.code} value={country.name}>{country.name}</option>)}</FormSelect></label>
+              <label className="field-label">Status<FormSelect name="availability_status" defaultValue={editingService?.availability_status ?? 'available'}><option value="available">Available</option><option value="busy">Busy</option><option value="unavailable">Unavailable</option></FormSelect></label>
             </div>
-            <label className="field-label">City or locality<input name="city" required maxLength={80} defaultValue={editingService?.city ?? userCity} placeholder="City or locality" /></label>
-            <label className="field-label">Location<input name="location" defaultValue={editingService?.location ?? ''} /></label>
-            <label className="field-label">Provider WhatsApp number<input name="whatsapp_phone" type="tel" required minLength={10} maxLength={20} defaultValue={editingService?.whatsapp_phone ?? ''} placeholder="+92 300 1234567" /><small className="muted">Customers can open a WhatsApp chat with this number.</small></label>
-            <label className="field-label">Description<textarea name="description" required rows={3} defaultValue={editingService?.description ?? ''} /></label>
+            <label className="field-label">City or locality<FormInput name="city" required maxLength={80} defaultValue={editingService?.city ?? userCity} placeholder="City or locality" /></label>
+            <label className="field-label">Location<FormInput name="location" defaultValue={editingService?.location ?? ''} /></label>
+            <label className="field-label">Provider WhatsApp number<FormInput name="whatsapp_phone" type="tel" required minLength={10} maxLength={20} defaultValue={editingService?.whatsapp_phone ?? ''} placeholder="+92 300 1234567" /><small className="muted">Customers can open a WhatsApp chat with this number.</small></label>
+            <label className="field-label">Description<FormTextarea name="description" required rows={3} defaultValue={editingService?.description ?? ''} /></label>
             <div className="form-grid-2">
-              <label className="field-label">Available dates (comma-separated)<input name="available_dates" defaultValue={editingService?.available_dates.join(', ') ?? ''} placeholder="2026-12-25, 2026-12-26" /></label>
-              <label className="field-label">Available times (comma-separated)<input name="available_times" defaultValue={editingService?.available_times.join(', ') ?? ''} placeholder="10:00 AM, 02:00 PM" /></label>
+              <label className="field-label">Available dates (comma-separated)<FormInput name="available_dates" defaultValue={editingService?.available_dates.join(', ') ?? ''} placeholder="2026-12-25, 2026-12-26" /></label>
+              <label className="field-label">Available times (comma-separated)<FormInput name="available_times" defaultValue={editingService?.available_times.join(', ') ?? ''} placeholder="10:00 AM, 02:00 PM" /></label>
             </div>
-            <label className="field-label">Requirements<textarea name="requirements" rows={2} defaultValue={editingService?.requirements ?? ''} /></label>
-            <label className="field-label">Terms & conditions<textarea name="terms" rows={2} defaultValue={editingService?.terms ?? ''} /></label>
-            <label className="field-label">Upload images<input type="file" name="service_images" accept="image/*" multiple /></label>
-            <label className="field-label">Or image URLs (one per line)<textarea name="images_text" rows={2} defaultValue={editingService?.images.join('\n') ?? ''} /></label>
-            <label className="field-label">Video URL (optional)<input name="video_url" defaultValue={editingService?.video_url ?? ''} /></label>
+            <label className="field-label">Requirements<FormTextarea name="requirements" rows={2} defaultValue={editingService?.requirements ?? ''} /></label>
+            <label className="field-label">Terms & conditions<FormTextarea name="terms" rows={2} defaultValue={editingService?.terms ?? ''} /></label>
+            <label className="field-label">Upload images<FormInput type="file" name="service_images" accept="image/*" multiple /></label>
+            <label className="field-label">Or image URLs (one per line)<FormTextarea name="images_text" rows={2} defaultValue={editingService?.images.join('\n') ?? ''} /></label>
+            <label className="field-label">Video URL (optional)<FormInput name="video_url" defaultValue={editingService?.video_url ?? ''} /></label>
             <div className="row end">
               <button type="button" className="button button-outline" onClick={() => setServiceFormOpen(false)}>Cancel</button>
               <button className="button" disabled={submitting}>{submitting ? 'Saving…' : 'Save service'}</button>
             </div>
-          </form>
+          </AppForm>
         </div>
       )}
     </section>

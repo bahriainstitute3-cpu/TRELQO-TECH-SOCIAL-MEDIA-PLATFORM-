@@ -55,6 +55,10 @@ Production-ready Social Media, Marketplace, Services Booking, Jobs Portal & Admi
    44. `supabase/migrations/040_secure_discoverable_home_feed.sql` (RLS-aware public/following/private post visibility, cursor-paged Home RPC and Realtime posts publication)
    45. `supabase/migrations/041_personalized_reel_discovery.sql` (privacy-aware For You, Following, Trending and Newest reel feeds with interest, viewing and engagement ranking)
    46. `supabase/migrations/042_account_security_controls.sql` (session-scoped database authorization, live session listing/revocation, MFA event notices, and private export storage)
+   47. `supabase/migrations/043_restore_super_admin_authorized_account.sql` (restores the Super Admin email allow-list without changing credentials)
+   48. `supabase/migrations/044_activity_push_notifications.sql` (database-authored post and message activity notifications)
+   49. `supabase/migrations/045_allow_message_notifications.sql` (extends the existing notification kind constraint for message activity)
+   50. `supabase/migrations/046_restore_super_admin_authorized_email.sql` (aligns admin database authorization with the verified founder email)
 
 ### Web push configuration
 

@@ -2,8 +2,8 @@
 
 import {
   ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, Bell, Bookmark, Briefcase, Building2,
-  CalendarDays, Camera, Check, Clapperboard, Heart, Home, LifeBuoy, Link2, Megaphone,
-  Menu, MessageCircle, Moon, MoreHorizontal, Play, Plus, Search, Send, Settings, Share,
+  CalendarDays, Camera, Check, Clapperboard, Gift, Heart, Home, LifeBuoy, Link2, Megaphone,
+  Menu, MessageCircle, Moon, MoreHorizontal, Play, Plus, Repeat2, Search, Send, Settings, Share,
   ShieldCheck, ShoppingBag, Sun, Trophy, UserRound, UsersRound, Volume1, Volume2,
   VolumeX, X, type LucideIcon,
 } from 'lucide-react';
@@ -11,10 +11,10 @@ import {
 export type IconName =
   | 'home' | 'search' | 'clapperboard' | 'shopping-bag' | 'briefcase' | 'bell'
   | 'message' | 'bookmark' | 'user' | 'users' | 'calendar' | 'building'
-  | 'megaphone' | 'settings' | 'shield' | 'life-buoy' | 'trophy' | 'plus'
+  | 'megaphone' | 'settings' | 'shield' | 'life-buoy' | 'trophy' | 'gift' | 'plus'
   | 'menu' | 'close' | 'heart' | 'send' | 'more' | 'play' | 'camera'
   | 'check' | 'arrow-up-right' | 'arrow-up' | 'arrow-left' | 'arrow-right' | 'arrow-down'
-  | 'link' | 'share' | 'sun' | 'moon' | 'volume' | 'volume-low' | 'volume-x';
+  | 'link' | 'share' | 'repeat' | 'sun' | 'moon' | 'volume' | 'volume-low' | 'volume-x';
 
 const icons: Record<IconName, LucideIcon> = {
   home: Home,
@@ -34,6 +34,7 @@ const icons: Record<IconName, LucideIcon> = {
   shield: ShieldCheck,
   'life-buoy': LifeBuoy,
   trophy: Trophy,
+  gift: Gift,
   plus: Plus,
   menu: Menu,
   close: X,
@@ -50,6 +51,7 @@ const icons: Record<IconName, LucideIcon> = {
   'arrow-down': ArrowDown,
   link: Link2,
   share: Share,
+  repeat: Repeat2,
   sun: Sun,
   moon: Moon,
   volume: Volume2,

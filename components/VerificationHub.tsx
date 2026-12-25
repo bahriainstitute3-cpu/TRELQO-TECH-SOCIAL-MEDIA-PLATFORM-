@@ -1,5 +1,7 @@
 'use client';
 
+import { AppForm, FormInput, FormSelect, FormTextarea } from './FormControls';
+
 import { useEffect, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
@@ -70,20 +72,20 @@ export function VerificationHub({ db, userId, name, username }: {
     <div className="card stack"><p className="eyebrow">TRELQO VERIFIED</p><h2>Help people recognize the authentic account</h2><p className="muted">TRELQO Verified confirms that a public person, creator, business, or organization is represented by its authentic account. Our team reviews authenticity, public presence, profile completeness, and the details you submit. A complete profile and reliable public links can help reviewers assess your application.</p><div className="form-grid two-col"><div><strong>What we review</strong><p className="muted small">Authenticity, account identity, profile credibility, and whether verification is useful to the community.</p></div><div><strong>Why applications can be declined</strong><p className="muted small">We may not be able to confirm the identity, public information may be incomplete, or the account may not meet current review criteria. You can apply again after addressing the feedback.</p></div></div><p className="muted tiny">Review timing can vary. TRELQO never asks for passwords or payment to review an application. Supporting information is visible only to you and authorized reviewers.</p></div>
     <div className="card stack">
       <div><h2>Request verification</h2><p className="muted">Tell us who you are and why people should be able to identify this account as authentic. Share public links or evidence details; do not submit passwords or sensitive identity numbers.</p></div>
-      {pending ? <p className="status-message">Your application is awaiting review.</p> : <form className="stack" onSubmit={event => void submit(event)}>
+      {pending ? <p className="status-message">Your application is awaiting review.</p> : <AppForm className="stack" onSubmit={event => void submit(event)}>
         {!formOpen ? <button type="button" className="button self-start" onClick={() => setFormOpen(true)}>Apply for verification</button> : <>
         <div className="form-grid two-col">
-          <label className="field-label">Full name<input name="full_name" required maxLength={120} defaultValue={name} /></label>
-          <label className="field-label">Username<input name="username" required maxLength={40} defaultValue={username} /></label>
+          <label className="field-label">Full name<FormInput name="full_name" required maxLength={120} defaultValue={name} /></label>
+          <label className="field-label">Username<FormInput name="username" required maxLength={40} defaultValue={username} /></label>
         </div>
-        <label className="field-label">Application category<select name="category" required defaultValue=""><option value="" disabled>Select a category</option><option>Creator</option><option>Business</option><option>Public figure</option><option>Organization</option><option>Journalist</option><option>Other</option></select></label>
-        <label className="field-label">Why should this account be verified?<textarea name="reason" required minLength={30} maxLength={2000} rows={5} placeholder="Describe your public presence and why account authenticity matters." /></label>
-        <label className="field-label">Public links or supporting details<textarea name="supporting_info" maxLength={3000} rows={3} placeholder="Add links to an official website or public profiles." /></label>
-        <label className="checkbox-row"><input type="checkbox" name="accurate_information" required />I confirm these details are accurate and I am authorized to represent this account.</label>
+        <label className="field-label">Application category<FormSelect name="category" required defaultValue=""><option value="" disabled>Select a category</option><option>Creator</option><option>Business</option><option>Public figure</option><option>Organization</option><option>Journalist</option><option>Other</option></FormSelect></label>
+        <label className="field-label">Why should this account be verified?<FormTextarea name="reason" required minLength={30} maxLength={2000} rows={5} placeholder="Describe your public presence and why account authenticity matters." /></label>
+        <label className="field-label">Public links or supporting details<FormTextarea name="supporting_info" maxLength={3000} rows={3} placeholder="Add links to an official website or public profiles." /></label>
+        <label className="checkbox-row"><FormInput type="checkbox" name="accurate_information" required />I confirm these details are accurate and I am authorized to represent this account.</label>
         {message && <p className="status-message" role="status">{message}</p>}
         <div className="row"><button className="button self-start" disabled={busy}>{busy ? 'Submitting…' : 'Submit application'}</button><button type="button" className="button button-outline" disabled={busy} onClick={() => setFormOpen(false)}>Cancel</button></div>
         </>}
-      </form>}
+      </AppForm>}
       {!pending && message && !applications.length && <p className="muted small">Only the account owner and authorized administrators can access these details.</p>}
     </div>
     <div className="card stack"><h2>Application history</h2>

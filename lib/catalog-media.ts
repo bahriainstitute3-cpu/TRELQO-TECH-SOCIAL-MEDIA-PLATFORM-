@@ -9,6 +9,18 @@ const MIME_BY_EXTENSION: Record<string, string> = {
 const CATALOG_MIMES = new Set(Object.values(MIME_BY_EXTENSION));
 const MAX_FILE_SIZE = 50 * 1024 * 1024;
 
+export function catalogSaveErrorMessage(error: unknown, fallback: string): string {
+  if (!error || typeof error !== 'object') return fallback;
+  const details = error as { message?: unknown; details?: unknown; hint?: unknown; code?: unknown };
+  const message = typeof details.message === 'string' ? details.message : '';
+  const extra = [
+    typeof details.details === 'string' && details.details !== message ? `Details: ${details.details}` : '',
+    typeof details.hint === 'string' ? `Hint: ${details.hint}` : '',
+    typeof details.code === 'string' ? `Code: ${details.code}` : '',
+  ].filter(Boolean);
+  return [message || fallback, ...extra].join(' · ');
+}
+
 export async function uploadCatalogMedia(
   db: SupabaseClient,
   files: FileList | readonly File[],

@@ -5,6 +5,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { VerifiedActivityAdmin } from './VerifiedActivityAdmin';
 import { AdminScreenTime } from './AdminScreenTime';
 import { VerificationApplicationsAdmin } from './VerificationApplicationsAdmin';
+import { RewardsAdminPanel } from './RewardsAdminPanel';
+import { NewYearCountdownAdmin } from './NewYearCountdown';
 import {
   ADMIN_EMAIL,
   AdminLogRecord,
@@ -54,7 +56,7 @@ type AdminAdCampaign = {
   rejection_reason: string | null;
 };
 
-type AdminTab = 'overview' | 'users' | 'verified' | 'verification-applications' | 'screen-time' | 'orders' | 'bookings' | 'applications' | 'ads' | 'reports' | 'logs';
+type AdminTab = 'overview' | 'users' | 'verified' | 'verification-applications' | 'screen-time' | 'orders' | 'bookings' | 'applications' | 'ads' | 'reports' | 'logs' | 'rewards' | 'new-year-countdown';
 
 type Props = {
   db: SupabaseClient;
@@ -93,6 +95,7 @@ export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
   const [reviewingMessageId, setReviewingMessageId] = useState('');
   const [logs, setLogs] = useState<AdminLogRecord[]>([]);
   const [loading, setLoading] = useState(false);
+  const [userLoadError, setUserLoadError] = useState('');
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   async function loadAllUsers() {
@@ -129,7 +132,13 @@ export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
     ]);
 
     if (ovRes.data) setOverview(ovRes.data as AdminOverview);
-    if (uRes.data) setUsers(uRes.data as AdminUserRow[]);
+    if (uRes.error) {
+      setUserLoadError(`Users could not be loaded: ${uRes.error.message}`);
+      onNotify(`Users could not be loaded: ${uRes.error.message}`);
+    } else {
+      setUserLoadError('');
+      setUsers(uRes.data ?? []);
+    }
     if (oRes.data) setOrders((oRes.data as (OrderRecord & { order_items?: OrderRecord['items'] })[]).map(o => ({ ...o, items: o.order_items ?? [] })));
     if (bRes.data) setBookings((bRes.data as (ServiceBookingRecord & { services_catalog?: { title?: string } | null })[]).map(b => ({ ...b, service_title: b.services_catalog?.title ?? 'Service' })));
     if (aRes.data) setApplications((aRes.data as (JobApplicationRecord & { jobs?: { title?: string } | null })[]).map(a => ({ ...a, job_title: a.jobs?.title ?? 'Job' })));
@@ -167,10 +176,18 @@ export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
   }, []);
 
   useEffect(() => {
+  }, [verified, tab]);
+
+  useEffect(() => {
     if (!verified || tab !== 'users') return;
     const timer = window.setTimeout(() => { void loadAllUsers().then(result => {
-      if (result.error) onNotify(`User search failed: ${result.error.message}`);
-      else setUsers(result.data ?? []);
+      if (result.error) {
+        setUserLoadError(`User search failed: ${result.error.message}`);
+        onNotify(`User search failed: ${result.error.message}`);
+      } else {
+        setUserLoadError('');
+        setUsers(result.data ?? []);
+      }
     }); }, 250);
     return () => window.clearTimeout(timer);
   }, [userSearch, userStatusFilter, userVerifiedFilter, userPrivacyFilter, userSort, userDescending, userPage, userMinFollowers, userMaxFollowers, verified, tab]);
@@ -339,6 +356,8 @@ export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
           ['ads', `Ads (${adCampaigns.filter(campaign => campaign.review_status === 'submitted').length} pending)`],
           ['reports', `Reports (${reports.filter(r => r.status === 'open').length})`],
           ['logs', 'Audit Logs'],
+          ['rewards', 'Rewards Management'],
+          ['new-year-countdown', 'New Year Countdown'],
         ] as [AdminTab, string][]).map(([key, label]) => (
           <button key={key} role="tab" aria-selected={tab === key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>
             {label}
@@ -371,8 +390,9 @@ export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
 
       {tab === 'users' && (
         <div className="card stack">
+          {userLoadError && <p className="status-message" role="alert">{userLoadError}</p>}
           <div className="kpi-grid admin-screen-time-kpis">
-            <article className="kpi-card"><span>Profiles</span><strong>{users.length}</strong></article>
+            <article className="kpi-card"><span>Accounts on this page</span><strong>{users.length}</strong></article>
             <article className="kpi-card"><span>Active</span><strong>{users.filter(user => user.account_status === 'active').length}</strong></article>
             <article className="kpi-card"><span>Deactivated</span><strong>{users.filter(user => user.account_status === 'deactivated').length}</strong></article>
             <article className="kpi-card"><span>Pending deletion</span><strong>{users.filter(user => user.account_status === 'pending_deletion').length}</strong></article>
@@ -574,6 +594,8 @@ export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
           </table>
         </div>
       )}
+      {tab === 'rewards' && <RewardsAdminPanel db={db} />}
+      {tab === 'new-year-countdown' && <NewYearCountdownAdmin db={db} />}
       {detailUser && <div className="modal-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setDetailUser(null); }}><section className="modal-card admin-user-detail" role="dialog" aria-modal="true" aria-labelledby="admin-user-detail-title"><div className="row"><div className="grow"><p className="eyebrow">ACCOUNT DETAILS</p><h2 id="admin-user-detail-title">{detailUser.name} (@{detailUser.username})</h2></div><button className="icon-button" aria-label="Close account details" onClick={() => setDetailUser(null)}>×</button></div><div className="detail-grid"><div><strong>Email</strong><span>{detailUser.email}</span></div><div><strong>User ID</strong><span>{detailUser.id}</span></div><div><strong>Status</strong><span>{detailUser.account_status}</span></div><div><strong>Profile</strong><span>{detailUser.is_private ? 'Private' : 'Public'}</span></div><div><strong>Verification</strong><span>{detailUser.verification_badge ?? 'Unverified'}</span></div><div><strong>Registered</strong><span>{new Date(detailUser.created_at).toLocaleString()}</span></div><div><strong>Followers / following</strong><span>{Number(detailUser.follower_count).toLocaleString()} / {Number(detailUser.following_count).toLocaleString()}</span></div><div><strong>Posts / views / likes</strong><span>{Number(detailUser.post_count).toLocaleString()} / {Number(detailUser.content_views).toLocaleString()} / {Number(detailUser.like_count).toLocaleString()}</span></div><div><strong>Last sign-in</strong><span>{detailUser.last_active_at ? new Date(detailUser.last_active_at).toLocaleString() : 'Not available'}</span></div></div><div className="row"><button className="button button-outline" onClick={() => onOpenProfile(detailUser.id)}>View profile</button><button className="button button-outline" onClick={() => { setReportStatus('all'); setReportSearch(detailUser.id); setTab('reports'); setDetailUser(null); }}>Review related reports</button></div>{detailLoading ? <p className="muted">Loading moderation history…</p> : <><div><h3>Moderation history</h3>{detailLogs.length ? detailLogs.map(log => <p className="muted small" key={log.id}>{log.action} · {JSON.stringify(log.details)} · {new Date(log.created_at).toLocaleString()}</p>) : <p className="muted small">No moderation actions recorded.</p>}</div><div><h3>Reports about this account</h3>{detailReports.length ? detailReports.map(report => <p className="muted small" key={report.id}>{report.category || report.target_type} · {report.status} · {report.reason} · {new Date(report.created_at).toLocaleString()}</p>) : <p className="muted small">No reports found.</p>}</div></>}</section></div>}
     </section>
   );

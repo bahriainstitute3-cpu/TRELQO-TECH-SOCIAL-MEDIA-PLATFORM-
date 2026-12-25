@@ -1,53 +1,125 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { StoredAvatar } from './StoredAvatar';
-
+import { WebPushSettings } from './WebPushSettings';
+import { getCachedSignedStorageUrl } from '../lib/signed-media';
 import type { FollowRequestRecord, NotificationRecord } from '../lib/types';
 
 type Props = {
   db: SupabaseClient | null;
+  userId?: string;
   notifications: NotificationRecord[];
   profilesById?: Record<string, { name: string; username: string; avatar_url: string | null }>;
   followRequests: FollowRequestRecord[];
+  followingIds?: string[];
+  onFollowBack?: (id: string) => void;
   onMarkRead: (id: string) => void;
   onMarkAllRead: () => void;
   onRespondFollowRequest: (requesterId: string, accept: boolean) => void;
   onOpenTarget: (notif: NotificationRecord) => void;
 };
 
+type DisplayItem = { notification: NotificationRecord; grouped: NotificationRecord[]; actorIds: string[] };
+
+function shortTime(value: string) {
+  const elapsed = Math.max(0, Date.now() - new Date(value).getTime());
+  const minutes = Math.floor(elapsed / 60_000);
+  if (minutes < 1) return 'now';
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d`;
+  return `${Math.floor(days / 7)}w`;
+}
+
+function dateGroup(value: string) {
+  const now = new Date();
+  const date = new Date(value);
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  if (date.getTime() >= today) return 'Today';
+  if (date.getTime() >= today - 6 * 86_400_000) return 'This week';
+  return 'Earlier';
+}
+
 export function NotificationsSection({
-  db,
-  notifications,
-  profilesById = {},
-  followRequests,
-  onMarkRead,
-  onMarkAllRead,
-  onRespondFollowRequest,
-  onOpenTarget,
+  db, userId, notifications, profilesById = {}, followRequests, followingIds = [], onFollowBack,
+  onMarkRead, onMarkAllRead, onRespondFollowRequest, onOpenTarget,
 }: Props) {
   const [filter, setFilter] = useState<'all' | 'follows' | 'engagement'>('all');
-  const unreadCount = notifications.filter(n => !n.is_read).length;
-  const visibleNotifications = notifications.filter(notification => {
+  const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
+  const unreadCount = notifications.filter(item => !item.is_read).length;
+
+  const visibleNotifications = useMemo(() => notifications.filter(notification => {
     if (filter === 'follows') return ['new_follower', 'follow_request', 'follow_accepted'].includes(notification.kind);
     if (filter === 'engagement') return ['post_like', 'post_comment', 'comment_reply'].includes(notification.kind);
     return true;
-  });
+  }), [filter, notifications]);
+
+  const displayItems = useMemo(() => {
+    const result: DisplayItem[] = [];
+    const likeGroups = new Map<string, DisplayItem>();
+    for (const notification of visibleNotifications) {
+      if (notification.kind === 'post_like' && notification.target_id) {
+        const key = notification.target_id;
+        const existing = likeGroups.get(key);
+        if (existing) {
+          existing.grouped.push(notification);
+          if (notification.actor_id && !existing.actorIds.includes(notification.actor_id)) existing.actorIds.push(notification.actor_id);
+        } else {
+          const item = { notification, grouped: [notification], actorIds: notification.actor_id ? [notification.actor_id] : [] };
+          likeGroups.set(key, item);
+          result.push(item);
+        }
+      } else result.push({ notification, grouped: [notification], actorIds: notification.actor_id ? [notification.actor_id] : [] });
+    }
+    return result;
+  }, [visibleNotifications]);
+
+  useEffect(() => {
+    if (!db) return;
+    const ids = [...new Set(displayItems.filter(item => ['post_like', 'post_comment', 'comment_reply'].includes(item.notification.kind))
+      .map(item => item.notification.target_id).filter(Boolean))];
+    if (!ids.length) { setThumbnails({}); return; }
+    let active = true;
+    void (async () => {
+      const { data } = await db.from('posts').select('id,thumbnail_url,media_url').in('id', ids);
+      if (!active) return;
+      const next: Record<string, string> = {};
+      for (const post of (data ?? []) as { id: string; thumbnail_url: string | null; media_url: string | null }[]) {
+        const source = post.thumbnail_url || post.media_url;
+        if (!source) continue;
+        const match = source.match(/\/storage\/v1\/object\/(?:public|sign)\/(posts|videos)\/(.+?)(?:\?.*)?$/);
+        if (match) {
+          const signed = await getCachedSignedStorageUrl(db, match[1], decodeURIComponent(match[2]));
+          if (signed) next[post.id] = signed;
+        } else next[post.id] = source;
+      }
+      if (active) setThumbnails(next);
+    })();
+    return () => { active = false; };
+  }, [db, displayItems]);
+
+  function activate(item: DisplayItem) {
+    for (const notification of item.grouped) if (!notification.is_read) onMarkRead(notification.id);
+    onOpenTarget(item.notification);
+  }
+
+  const groups = ['Today', 'This week', 'Earlier'].map(label => ({
+    label,
+    items: displayItems.filter(item => dateGroup(item.notification.created_at) === label),
+  })).filter(group => group.items.length);
 
   return (
-    <section className="stack">
-      <div className="row">
-        <div className="grow">
-          <h2>Activity & Alerts</h2>
-          <p className="muted small">{unreadCount} unread notifications</p>
-        </div>
-        {unreadCount > 0 && (
-          <button type="button" className="button button-outline button-small" onClick={onMarkAllRead}>
-            Mark all as read
-          </button>
-        )}
+    <section className="notifications-page stack">
+      <div className="notifications-heading row">
+        <div className="grow"><h2>Notifications</h2><p className="muted small">{unreadCount} unread notifications</p></div>
+        {unreadCount > 0 && <button type="button" className="button button-outline button-small" onClick={onMarkAllRead}>Mark all as read</button>}
       </div>
+
+      {db && userId && <WebPushSettings db={db} userId={userId} />}
 
       <div className="activity-filters" role="tablist" aria-label="Activity filters">
         {([['all', 'All activity'], ['follows', 'Follows'], ['engagement', 'Likes & comments']] as const).map(([key, label]) => (
@@ -55,49 +127,44 @@ export function NotificationsSection({
         ))}
       </div>
 
-      {followRequests.length > 0 && (
-        <div className="card stack">
-          <h3>Follow Requests ({followRequests.length})</h3>
-          {followRequests.map(req => (
-            <div className="row" key={req.requester} style={{ paddingTop: 8, borderTop: '1px solid var(--line)' }}>
-              <div className="grow">
-                <strong>{req.requester_name ?? 'Member'}</strong>
-                {req.requester_username && <span className="muted small"> @{req.requester_username}</span>}
-              </div>
-              <button type="button" className="button button-small" onClick={() => onRespondFollowRequest(req.requester, true)}>Accept</button>
-              <button type="button" className="button button-outline button-small" onClick={() => onRespondFollowRequest(req.requester, false)}>Reject</button>
-            </div>
-          ))}
+      {followRequests.length > 0 && <div className="card notifications-requests">
+        <h3>Follow Requests ({followRequests.length})</h3>
+        {followRequests.map(req => <div className="notifications-request-row" key={req.requester}>
+          <div className="grow"><strong>{req.requester_name ?? 'Member'}</strong>{req.requester_username && <span className="muted small"> @{req.requester_username}</span>}</div>
+          <button type="button" className="button button-small" onClick={() => onRespondFollowRequest(req.requester, true)}>Accept</button>
+          <button type="button" className="button button-outline button-small" onClick={() => onRespondFollowRequest(req.requester, false)}>Reject</button>
+        </div>)}
+      </div>}
+
+      {!displayItems.length ? <div className="card empty-state"><h2>{notifications.length ? 'No activity in this filter' : 'You’re all caught up'}</h2><p className="muted">{notifications.length ? 'Try another activity filter.' : 'New follows, likes, comments, and messages will appear here.'}</p></div> : (
+        <div className="notifications-feed">
+          {groups.map(group => <section className="notifications-group" key={group.label}>
+            <h3>{group.label}</h3>
+            {group.items.map(item => {
+              const n = item.notification;
+              const actor = n.actor_id ? profilesById[n.actor_id] : undefined;
+              const firstName = actor?.name?.trim() || n.title || 'Member';
+              const title = n.kind === 'post_like' && item.actorIds.length > 1
+                ? `${firstName} and ${item.actorIds.length - 1} ${item.actorIds.length === 2 ? 'other' : 'others'} liked your post`
+                : n.kind === 'new_follower' ? `${firstName} started following you`
+                : n.kind === 'post_comment' ? `${firstName} commented on your post`
+                : n.kind === 'comment_reply' ? `${firstName} replied to your comment`
+                : n.title;
+              const canFollowBack = n.kind === 'new_follower' && n.actor_id && !followingIds.includes(n.actor_id);
+              const preview = n.target_type === 'post' ? thumbnails[n.target_id] : undefined;
+              return <div className={`notification-item ${n.is_read ? '' : 'notification-item-unread'}`} key={n.id}>
+                <button type="button" className="notification-main" onClick={() => activate(item)} aria-label={`${title}, ${shortTime(n.created_at)}`}>
+                  {n.actor_id && db ? <StoredAvatar db={db} src={actor?.avatar_url ?? null} name={firstName} className="notification-avatar" /> : <span className="notification-avatar">{firstName.slice(0, 1).toUpperCase()}</span>}
+                  <span className="notification-copy"><span className="notification-line"><strong>{title}</strong>{n.body && !['new_follower', 'post_like', 'post_comment', 'comment_reply'].includes(n.kind) ? ` ${n.body}` : ''}</span><span className="notification-time">{shortTime(n.created_at)}</span></span>
+                </button>
+                {canFollowBack && onFollowBack ? <button type="button" className="button button-small notification-follow-back" onClick={() => onFollowBack(n.actor_id!)}>Follow back</button>
+                  : preview ? <button type="button" className="notification-thumbnail" onClick={() => activate(item)} aria-label="Open related post"><img src={preview} alt="" loading="lazy" decoding="async" /></button> : null}
+                {!n.is_read && <span className="notification-unread-dot" aria-label="Unread" />}
+              </div>;
+            })}
+          </section>)}
         </div>
       )}
-
-      <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
-        {!visibleNotifications.length ? (
-          <div className="empty-state">
-            <span className="empty-icon">◈</span>
-            <h2>{notifications.length ? 'No activity in this filter' : 'You&apos;re all caught up'}</h2>
-            <p className="muted">{notifications.length ? 'Try another activity filter.' : 'Followers, likes, comments, messages, orders, bookings, and applications will appear here in real time.'}</p>
-          </div>
-        ) : (
-          visibleNotifications.map(n => (
-            <div className={`notif-row ${n.is_read ? '' : 'unread'}`} key={n.id}>
-              {!n.is_read && <span className="notif-dot" aria-hidden="true" />}
-              {n.actor_id && <span className="notif-actor-avatar">{profilesById[n.actor_id]?.avatar_url && db
-                ? <StoredAvatar db={db} src={profilesById[n.actor_id].avatar_url} name={profilesById[n.actor_id]?.name ?? n.title} />
-                : (profilesById[n.actor_id]?.name ?? n.title).slice(0, 1).toUpperCase()}</span>}
-              <div className="grow" style={{ cursor: n.target_type ? 'pointer' : 'default' }} onClick={() => { if (!n.is_read) onMarkRead(n.id); onOpenTarget(n); }}>
-                <strong>{n.title}</strong>
-                {n.actor_id && profilesById[n.actor_id]?.username && <p className="muted tiny" style={{ margin: '2px 0 0' }}>@{profilesById[n.actor_id].username}</p>}
-                {n.body && <p className="muted small" style={{ margin: '3px 0 0' }}>{n.body}</p>}
-                <span className="muted tiny">{new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(n.created_at))}</span>
-              </div>
-              {!n.is_read && (
-                <button type="button" className="text-button" onClick={() => onMarkRead(n.id)}>Mark read</button>
-              )}
-            </div>
-          ))
-        )}
-      </div>
     </section>
   );
 }

@@ -48,7 +48,7 @@ set search_path = public, auth, pg_temp
 set row_security = off
 as $$
   select auth.uid() is not null
-    and lower(coalesce(auth.jwt() ->> 'email', '')) = 'trelqotechcontact@gmail.com'
+    and lower(coalesce(auth.jwt() ->> 'email', '')) = 'trelqtechcontact@gmail.com'
     and coalesce((auth.jwt() ->> 'session_id')::uuid, null) is not null
     and exists (
       select 1
@@ -57,7 +57,7 @@ as $$
       join public.super_admin_sessions s on s.user_id = c.user_id
       where c.singleton_key
         and c.user_id = auth.uid()
-        and lower(u.email) = 'trelqotechcontact@gmail.com'
+        and lower(u.email) = 'trelqtechcontact@gmail.com'
         and u.email_confirmed_at is not null
         and s.auth_session_id = (auth.jwt() ->> 'session_id')::uuid
         and s.expires_at > now()
@@ -81,7 +81,7 @@ begin
   if auth.uid() is null then
     return jsonb_build_object('authorized', false, 'is_setup', false, 'username', null);
   end if;
-  select lower(u.email) = 'trelqotechcontact@gmail.com' and u.email_confirmed_at is not null
+  select lower(u.email) = 'trelqtechcontact@gmail.com' and u.email_confirmed_at is not null
     into v_authorized from auth.users u where u.id = auth.uid();
   if coalesce(v_authorized, false) then
     select c.admin_username into v_username from public.super_admin_credentials c
@@ -107,7 +107,7 @@ declare
 begin
   if auth.uid() is null then return jsonb_build_object('ok', false, 'message', 'Sign in to your authorized TRELQO account first.'); end if;
   select u.email, u.email_confirmed_at into v_email, v_confirmed_at from auth.users u where u.id = auth.uid();
-  if lower(coalesce(v_email, '')) <> 'trelqotechcontact@gmail.com' or v_confirmed_at is null then
+  if lower(coalesce(v_email, '')) <> 'trelqtechcontact@gmail.com' or v_confirmed_at is null then
     return jsonb_build_object('ok', false, 'message', 'This account is not eligible for Super Admin setup.');
   end if;
   if v_username !~ '^[a-zA-Z][a-zA-Z0-9_.-]{2,31}$' then
@@ -153,7 +153,7 @@ declare
 begin
   if auth.uid() is null then return jsonb_build_object('ok', false, 'message', 'Sign in to your authorized TRELQO account first.'); end if;
   select u.email, u.email_confirmed_at into v_email, v_confirmed_at from auth.users u where u.id = auth.uid();
-  if lower(coalesce(v_email, '')) <> 'trelqotechcontact@gmail.com' or v_confirmed_at is null then
+  if lower(coalesce(v_email, '')) <> 'trelqtechcontact@gmail.com' or v_confirmed_at is null then
     return jsonb_build_object('ok', false, 'message', 'These credentials could not be verified.');
   end if;
   v_session_id := nullif(auth.jwt() ->> 'session_id', '')::uuid;
@@ -196,7 +196,7 @@ declare
 begin
   if auth.uid() is null then return jsonb_build_object('ok', false, 'message', 'Sign in to your authorized TRELQO account first.'); end if;
   select * into v_user from auth.users u where u.id = auth.uid();
-  if lower(coalesce(v_user.email, '')) <> 'trelqotechcontact@gmail.com' or v_user.email_confirmed_at is null
+  if lower(coalesce(v_user.email, '')) <> 'trelqtechcontact@gmail.com' or v_user.email_confirmed_at is null
      or v_user.last_sign_in_at is null or v_user.last_sign_in_at < now() - interval '10 minutes' then
     return jsonb_build_object('ok', false, 'message', 'Re-enter your TRELQO account password, then retry recovery.');
   end if;

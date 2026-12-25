@@ -1,9 +1,9 @@
 /** @type {import('next').NextConfig} */
-export default {
+export default phase => ({
   output: 'export',
-  // Keep production builds separate from the .next directory used by next dev.
-  // This avoids chunk corruption when a local dev server is running during a build.
-  distDir: process.env.NODE_ENV === 'production' ? '.next-build' : '.next',
+  // Keep the development cache separate from build and export output so a
+  // running dev server cannot serve stale chunk manifests after a build.
+  distDir: phase === 'phase-production-build' ? '.next-build' : '.next-dev',
   trailingSlash: true,
   devIndicators: false,
-};
+});

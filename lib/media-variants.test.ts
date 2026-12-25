@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { responsiveImageSrcSet, responsiveImageVariantUrls } from './media-variants.ts';
+import { responsiveImageSrcSet, responsiveImageVariantPaths, responsiveImageVariantUrls } from './media-variants.ts';
 
 test('responsive srcset uses generated 320, 720 and 1080 widths', () => {
   assert.equal(
@@ -26,6 +26,18 @@ test('variant URL expansion is limited to generated variant names', () => {
     'https://cdn.example/item.w720.webp?token=fixture',
   ]);
   assert.deepEqual(responsiveImageVariantUrls('https://cdn.example/item.jpg'), []);
+});
+
+test('avatar paths expand only to their compact responsive variants', () => {
+  assert.deepEqual(responsiveImageVariantPaths('user/profile/avatar-new.w256.webp', true), [
+    'user/profile/avatar-new.w64.webp',
+    'user/profile/avatar-new.w128.webp',
+    'user/profile/avatar-new.w256.webp',
+  ]);
+});
+
+test('narrow post variants do not invent unuploaded siblings', () => {
+  assert.deepEqual(responsiveImageVariantPaths('user/image/photo.w200.webp'), ['user/image/photo.w200.webp']);
 });
 
 test('legacy media URLs remain unchanged and do not get a srcset', () => {
