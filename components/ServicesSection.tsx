@@ -11,6 +11,7 @@ import {
 import { COUNTRIES, DEFAULT_COUNTRY } from '../lib/countries';
 import { matchesExactCatalogLocation } from '../lib/catalog-location';
 import { removeCatalogMedia, uploadCatalogMedia } from '../lib/catalog-media';
+import { responsiveImageSizes, responsiveImageSrcSet } from '../lib/media-variants';
 import { LocationGate } from './LocationGate';
 import { WhatsAppEnquiry } from './WhatsAppEnquiry';
 import { whatsappChatUrl } from '../lib/whatsapp';
@@ -30,6 +31,7 @@ type Props = {
   onOpenConversation: (conversationId: string, status: 'accepted' | 'pending') => void;
   onNotify: (msg: string) => void;
   initialSearch?: string;
+  initialServiceId?: string;
 };
 
 export function ServicesSection({
@@ -47,10 +49,13 @@ export function ServicesSection({
   onOpenConversation,
   onNotify,
   initialSearch = '',
+  initialServiceId = '',
 }: Props) {
   const [tab, setTab] = useState<'browse' | 'bookings'>('browse');
   const [services, setServices] = useState<ServiceCatalogRecord[]>([]);
   const [bookings, setBookings] = useState<ServiceBookingRecord[]>([]);
+  const [quotes, setQuotes] = useState<Record<string, any>[]>([]);
+  const [serviceReviews, setServiceReviews] = useState<Record<string, any>[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('');
@@ -69,24 +74,46 @@ export function ServicesSection({
 
   async function loadAll() {
     setLoading(true);
-    const [sRes, bRes] = await Promise.all([
+    const [sRes, bRes, qRes] = await Promise.all([
       db.from('services_catalog').select('*').order('created_at', { ascending: false }),
-      db.from('service_bookings').select('*').eq('user_id', userId).order('created_at', { ascending: false }),
+      db.from('service_bookings').select('*').order('created_at', { ascending: false }),
+      db.from('service_quotes').select('*').order('created_at', { ascending: false }),
     ]);
     if (sRes.error) onNotify(`Services load failed: ${sRes.error.message}`);
     const svcList = (sRes.data ?? []) as ServiceCatalogRecord[];
     setServices(svcList);
+    if (initialServiceId) {
+      const target = svcList.find(item => item.id === initialServiceId);
+      if (target) { setSelectedService(target); void loadServiceReviews(target.id); }
+    }
     if (bRes.error) onNotify(`Bookings load failed: ${bRes.error.message}`);
     else {
-      const map = new Map(svcList.map(s => [s.id, s.title]));
-      setBookings(((bRes.data ?? []) as ServiceBookingRecord[]).map(b => ({ ...b, service_title: map.get(b.service_id) ?? 'Service' })));
+      const map = new Map(svcList.map(s => [s.id, s]));
+      setBookings(((bRes.data ?? []) as ServiceBookingRecord[]).filter(b => b.user_id === userId || map.get(b.service_id)?.owner === userId || isAdmin)
+        .map(b => ({ ...b, service_title: map.get(b.service_id)?.title ?? 'Service' })));
     }
+    if (qRes.error) onNotify(`Quote requests load failed: ${qRes.error.message}`);
+    setQuotes((qRes.data ?? []) as Record<string, any>[]);
     setLoading(false);
   }
 
   useEffect(() => {
     void loadAll();
-  }, [userId]);
+  }, [userId, initialServiceId]);
+
+  async function loadServiceReviews(serviceId: string) {
+    const { data, error } = await db.from('service_reviews').select('*').eq('service_id', serviceId).order('created_at', { ascending: false });
+    if (error) { onNotify(`Reviews load failed: ${error.message}`); setServiceReviews([]); }
+    else setServiceReviews((data ?? []) as Record<string, any>[]);
+  }
+
+  async function submitServiceReview(event: FormEvent<HTMLFormElement>, bookingId: string) {
+    event.preventDefault();
+    const fd = new FormData(event.currentTarget);
+    const { error } = await db.rpc('submit_service_review', { target_booking: bookingId, stars: Number(fd.get('rating')), review_body: String(fd.get('review_text') ?? '').trim() });
+    if (error) onNotify(error.message);
+    else { onNotify('Review submitted.'); if (selectedService) await loadServiceReviews(selectedService.id); await loadAll(); }
+  }
 
   async function submitBooking(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -95,17 +122,18 @@ export function ServicesSection({
     const service = selectedService;
     const fd = new FormData(event.currentTarget);
     const booking = {
-      service_id: service.id,
-      user_id: userId,
       booking_date: String(fd.get('booking_date') ?? '').trim(),
       booking_time: String(fd.get('booking_time') ?? '').trim(),
       customer_name: String(fd.get('customer_name') ?? '').trim(),
       customer_phone: String(fd.get('customer_phone') ?? '').trim(),
       customer_city: String(fd.get('customer_city') ?? '').trim(),
       notes: String(fd.get('notes') ?? '').trim(),
-      status: 'pending',
     };
-    const { error } = await db.from('service_bookings').insert(booking);
+    const { error } = await db.rpc('request_service_booking', {
+      target_service: service.id, requested_date: booking.booking_date, requested_time: booking.booking_time,
+      customer_name: booking.customer_name, customer_phone: booking.customer_phone,
+      customer_city: booking.customer_city, notes: booking.notes,
+    });
     setSubmitting(false);
     if (error) onNotify(`Booking failed: ${error.message}`);
     else {
@@ -173,14 +201,14 @@ export function ServicesSection({
 
   async function saveService(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!isAdmin) return;
+    if (!userId) return;
     setSubmitting(true);
     const uploadedPaths: string[] = [];
     try {
       const formEl = event.currentTarget;
       const fd = new FormData(formEl);
       const imageInput = formEl.querySelector<HTMLInputElement>('input[name="service_images"]');
-      const imageUpload = await uploadCatalogMedia(db, imageInput?.files ?? [], 'services');
+      const imageUpload = await uploadCatalogMedia(db, imageInput?.files ?? [], 'services', userId);
       uploadedPaths.push(...imageUpload.paths);
       const uploadedImages = imageUpload.urls;
       const manualImages = String(fd.get('images_text') ?? '').split(/\r?\n/).map(s => safeHttpUrl(s)).filter((u): u is string => Boolean(u));
@@ -223,14 +251,50 @@ export function ServicesSection({
   }
 
   async function deleteService(service: ServiceCatalogRecord) {
-    if (!isAdmin || !window.confirm(`Delete service "${service.title}"?`)) return;
-    const { error } = await db.rpc('admin_delete_content', { target_type: 'service', target_id: service.id, reason: 'Deleted from Services' });
+    if ((service.owner !== userId && !isAdmin) || !window.confirm(`Delete service "${service.title}"?`)) return;
+    const { error } = isAdmin && service.owner !== userId
+      ? await db.rpc('admin_delete_content', { target_type: 'service', target_id: service.id, reason: 'Deleted from Services' })
+      : await db.from('services_catalog').delete().eq('id', service.id).eq('owner', userId);
     if (error) onNotify(error.message);
     else {
       onNotify('Service deleted.');
       setSelectedService(null);
       await loadAll();
     }
+  }
+
+  async function updateBooking(id: string, status: string, date?: string, time?: string) {
+    const { error } = await db.rpc('provider_update_service_booking', {
+      target_booking: id, next_status: status, suggested_date: date ?? null, suggested_time: time ?? null, provider_note: '',
+    });
+    if (error) onNotify(error.message);
+    else { onNotify(`Booking ${status}.`); await loadAll(); }
+  }
+
+  async function requestQuote(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedService) return;
+    const form = event.currentTarget;
+    const requirements = String(new FormData(form).get('quote_requirements') ?? '').trim();
+    const { error } = await db.rpc('request_service_quote', { target_service: selectedService.id, quote_requirements: requirements });
+    if (error) onNotify(`Quote request failed: ${error.message}`);
+    else { onNotify('Quote request sent to the provider.'); form.reset(); }
+  }
+
+  async function messageProvider(service: ServiceCatalogRecord) {
+    const { data: conversationId, error } = await db.rpc('start_conversation', { other_user: service.owner, about_listing: null });
+    if (error || typeof conversationId !== 'string') { onNotify(error?.message ?? 'Could not open the provider conversation.'); return; }
+    const { error: sendError } = await db.from('messages').insert({ conversation_id: conversationId, sender: userId, content: `Hello, I am interested in your service “${service.title}”.`, message_type: 'text' });
+    if (sendError) { onNotify(sendError.message); return; }
+    const { data: member } = await db.from('conversation_members').select('status').eq('conversation_id', conversationId).eq('user_id', userId).maybeSingle();
+    onOpenConversation(conversationId, member?.status === 'pending' ? 'pending' : 'accepted');
+  }
+
+  async function reportService(service: ServiceCatalogRecord) {
+    const reason = window.prompt('Why are you reporting this service?');
+    if (!reason?.trim()) return;
+    const { error } = await db.from('reports').insert({ reporter_id: userId, target_type: 'service', target_id: service.id, reported_user_id: service.owner, reason: reason.trim().slice(0, 500) });
+    onNotify(error ? `Report failed: ${error.message}` : 'Service report sent to TRELQO moderation.');
   }
 
   const filteredServices = useMemo(() => {
@@ -263,7 +327,7 @@ export function ServicesSection({
         <div className="row">
           <button type="button" className={`button button-small ${tab === 'browse' ? '' : 'button-outline'}`} onClick={() => setTab('browse')}>Services</button>
           <button type="button" className={`button button-small ${tab === 'bookings' ? '' : 'button-outline'}`} onClick={() => setTab('bookings')}>My Bookings ({bookings.length})</button>
-          {isAdmin && (
+          {userId && (
             <button type="button" className="button button-small" onClick={() => { setEditingService(null); setServiceFormOpen(true); }}>＋ Add service</button>
           )}
         </div>
@@ -316,8 +380,8 @@ export function ServicesSection({
                 const saved = savedServiceIds.has(svc.id);
                 return (
                   <article className="card service-card" key={svc.id}>
-                    <div className="catalog-media" role="button" tabIndex={0} onClick={() => setSelectedService(svc)}>
-                      {svc.images[0] ? <img src={svc.images[0]} alt={svc.title} loading="lazy" /> : <span>{svc.category}</span>}
+                    <div className="catalog-media" role="button" tabIndex={0} onClick={() => { setSelectedService(svc); void loadServiceReviews(svc.id); }}>
+                      {svc.images[0] ? <img src={svc.images[0]} srcSet={responsiveImageSrcSet(svc.images[0])} sizes={responsiveImageSizes()} alt={svc.title} loading="lazy" decoding="async" /> : <span>{svc.category}</span>}
                       <span className="catalog-badge city-badge">{svc.delivery_method}</span>
                     </div>
                     <div className="catalog-body">
@@ -329,7 +393,7 @@ export function ServicesSection({
                       </div>
                       <span className="muted small">{svc.city} · <span className={`status-badge ${svc.availability_status === 'available' ? 'active' : 'closed'}`}>{svc.availability_status}</span></span>
                       <div className="catalog-actions">
-                        <button type="button" className="button button-small grow" onClick={() => setSelectedService(svc)}>Book service</button>
+                        <button type="button" className="button button-small grow" onClick={() => { setSelectedService(svc); void loadServiceReviews(svc.id); }}>Book service</button>
                         <button type="button" className={`icon-button ${saved ? 'active' : ''}`} onClick={() => void onToggleSaveService(svc.id)}>{saved ? '♥' : '♡'}</button>
                       </div>
                     </div>
@@ -342,18 +406,33 @@ export function ServicesSection({
         </>
       ) : (
         <div className="stack">
-          {!bookings.length ? <div className="card empty-state"><span className="empty-icon">▤</span><h2>No bookings yet</h2><p className="muted">Book a service to track its status here.</p></div> : bookings.map(b => (
+          {!bookings.length ? <div className="card empty-state"><span className="empty-icon">▤</span><h2>No bookings yet</h2><p className="muted">Book a service or wait for a request to track it here.</p></div> : bookings.map(b => (
             <article className="card stack" key={b.id}>
               <div className="row">
                 <div className="grow"><span className="eyebrow">{b.booking_date} · {b.booking_time}</span><h3>{b.service_title}</h3></div>
                 <span className={`status-badge ${b.status}`}>{b.status}</span>
               </div>
               {b.admin_note && <p className="muted small">Admin note: {b.admin_note}</p>}
+              {services.find(service => service.id === b.service_id)?.owner === userId && <div className="row">
+                {b.status === 'pending' && <><button type="button" className="button button-small" onClick={() => void updateBooking(b.id, 'accepted')}>Accept</button><button type="button" className="button button-outline button-small" onClick={() => void updateBooking(b.id, 'rejected')}>Reject</button><button type="button" className="button button-outline button-small" onClick={() => { const date = window.prompt('Suggest a date (YYYY-MM-DD)', b.booking_date); const time = window.prompt('Suggest a time', b.booking_time); if (date && time) void updateBooking(b.id, 'rescheduled', date, time); }}>Suggest another time</button></>}
+                {['accepted','rescheduled'].includes(b.status) && <button type="button" className="button button-small" onClick={() => void updateBooking(b.id, 'completed')}>Mark completed</button>}
+              </div>}
               {['pending', 'accepted', 'rescheduled'].includes(b.status) && (
-                <button type="button" className="text-button danger self-start" onClick={() => void cancelBooking(b.id)}>Cancel booking</button>
+                b.user_id === userId && <button type="button" className="text-button danger self-start" onClick={() => void cancelBooking(b.id)}>Cancel booking</button>
               )}
+              {b.user_id === userId && b.status === 'completed' && !serviceReviews.some(review => review.booking_id === b.id) && <form className="row" onSubmit={event => void submitServiceReview(event, b.id)}>
+                <label className="field-label">Rate service<select name="rating" defaultValue="5">{[5,4,3,2,1].map(rating => <option key={rating} value={rating}>{rating} / 5</option>)}</select></label>
+                <input name="review_text" className="grow" maxLength={1000} placeholder="Share your experience" />
+                <button className="button button-small">Submit review</button>
+              </form>}
             </article>
           ))}
+          {!!quotes.length && <section className="stack"><h2>Quote requests</h2>{quotes.map(quote => <article className="card stack" key={quote.id}>
+            <div className="row"><strong className="grow">{services.find(service => service.id === quote.service_id)?.title ?? 'Service'}</strong><span className={`status-badge ${quote.status}`}>{quote.status}</span></div>
+            <p>{quote.requirements}</p>
+            {quote.provider_id === userId && quote.status === 'pending' && <button type="button" className="button button-small self-start" onClick={() => { const amount = window.prompt('Quote amount in Rs'); if (amount !== null && Number(amount) >= 0) void db.rpc('respond_service_quote', { target_quote: quote.id, next_status: 'quoted', quoted_price: Number(amount), response: '' }).then(({ error }) => { if (error) onNotify(error.message); else { onNotify('Quote sent.'); void loadAll(); } }); }}>Send quote</button>}
+            {quote.customer_id === userId && quote.status === 'quoted' && <div className="row"><strong>Rs {Number(quote.proposed_price).toLocaleString()}</strong><button type="button" className="button button-small" onClick={() => void db.rpc('respond_service_quote', { target_quote: quote.id, next_status: 'accepted', quoted_price: null, response: '' }).then(({ error }) => { if (error) onNotify(error.message); else { onNotify('Quote accepted.'); void loadAll(); } })}>Accept</button><button type="button" className="button button-outline button-small" onClick={() => void db.rpc('respond_service_quote', { target_quote: quote.id, next_status: 'rejected', quoted_price: null, response: '' }).then(({ error }) => { if (error) onNotify(error.message); else { onNotify('Quote rejected.'); void loadAll(); } })}>Decline</button></div>}
+          </article>)}</section>}
         </div>
       )}
 
@@ -362,7 +441,7 @@ export function ServicesSection({
           <section className="modal card detail-modal stack" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()}>
             <div className="row">
               <div className="grow"><span className="eyebrow">{selectedService.category}</span><h2>{selectedService.title}</h2></div>
-              {isAdmin && (
+              {(selectedService.owner === userId || isAdmin) && (
                 <>
                   <button type="button" className="button button-outline button-small" onClick={() => { setEditingService(selectedService); setSelectedService(null); setServiceFormOpen(true); }}>Edit</button>
                   <button type="button" className="text-button danger" onClick={() => void deleteService(selectedService)}>Delete</button>
@@ -379,6 +458,13 @@ export function ServicesSection({
               {selectedService.requirements && <div className="spec-row"><span>Requirements</span><strong>{selectedService.requirements}</strong></div>}
               {selectedService.terms && <div className="spec-row"><span>Terms</span><strong>{selectedService.terms}</strong></div>}
             </div>
+            <div className="row"><button type="button" className="button button-outline" disabled={selectedService.owner === userId} onClick={() => void messageProvider(selectedService)}>Message provider</button><button type="button" className="text-button danger" disabled={selectedService.owner === userId} onClick={() => void reportService(selectedService)}>Report service</button></div>
+            <section className="stack"><h3>Customer reviews ({serviceReviews.length})</h3>
+              {!serviceReviews.length ? <p className="muted small">No completed booking reviews yet.</p> : serviceReviews.map(review => <article className="comment" key={review.id}>
+                <strong>{'★'.repeat(Number(review.rating))}</strong><p>{review.review_text || 'Rated this service.'}</p>
+                {review.provider_reply && <p className="muted small">Provider reply: {review.provider_reply}</p>}
+                {selectedService.owner === userId && !review.provider_reply && <button type="button" className="text-button self-start" onClick={() => { const reply = window.prompt('Reply to this review'); if (reply?.trim()) void db.rpc('reply_service_review', { target_review: review.id, reply_body: reply.trim() }).then(({ error }) => { if (error) onNotify(error.message); else { onNotify('Reply posted.'); void loadServiceReviews(selectedService.id); } }); }}>Reply</button>}
+              </article>)}</section>
             <form className="stack" onSubmit={e => void submitBooking(e)}>
               <h3>Book this service</h3>
               <div className="form-grid-2">
@@ -401,6 +487,11 @@ export function ServicesSection({
                 {selectedService.availability_status !== 'available' ? 'Currently unavailable' : submitting ? 'Submitting…' : 'Submit booking request'}
               </button>
             </form>
+            {selectedService.owner !== userId && <form className="stack card" onSubmit={e => void requestQuote(e)}>
+              <h3>Request a quote</h3>
+              <label className="field-label">Describe what you need<textarea name="quote_requirements" required minLength={1} maxLength={3000} rows={3} /></label>
+              <button className="button self-start">Send quote request</button>
+            </form>}
             {selectedService.whatsapp_phone && <WhatsAppEnquiry
               phone={selectedService.whatsapp_phone}
               title={selectedService.title}
@@ -412,7 +503,7 @@ export function ServicesSection({
         </div>
       )}
 
-      {serviceFormOpen && isAdmin && (
+      {serviceFormOpen && userId && (
         <div className="modal-backdrop" role="presentation" onClick={() => setServiceFormOpen(false)}>
           <form className="modal card detail-modal stack" onSubmit={e => void saveService(e)} onClick={e => e.stopPropagation()}>
             <div className="row"><h2>{editingService ? 'Edit service' : 'Publish service'}</h2><button type="button" className="icon-button" onClick={() => setServiceFormOpen(false)}>×</button></div>

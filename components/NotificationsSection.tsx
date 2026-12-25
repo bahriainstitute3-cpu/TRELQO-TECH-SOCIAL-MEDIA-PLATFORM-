@@ -1,11 +1,15 @@
 'use client';
 
 import { useState } from 'react';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { StoredAvatar } from './StoredAvatar';
 
 import type { FollowRequestRecord, NotificationRecord } from '../lib/types';
 
 type Props = {
+  db: SupabaseClient | null;
   notifications: NotificationRecord[];
+  profilesById?: Record<string, { name: string; username: string; avatar_url: string | null }>;
   followRequests: FollowRequestRecord[];
   onMarkRead: (id: string) => void;
   onMarkAllRead: () => void;
@@ -14,7 +18,9 @@ type Props = {
 };
 
 export function NotificationsSection({
+  db,
   notifications,
+  profilesById = {},
   followRequests,
   onMarkRead,
   onMarkAllRead,
@@ -76,8 +82,12 @@ export function NotificationsSection({
           visibleNotifications.map(n => (
             <div className={`notif-row ${n.is_read ? '' : 'unread'}`} key={n.id}>
               {!n.is_read && <span className="notif-dot" aria-hidden="true" />}
+              {n.actor_id && <span className="notif-actor-avatar">{profilesById[n.actor_id]?.avatar_url && db
+                ? <StoredAvatar db={db} src={profilesById[n.actor_id].avatar_url} name={profilesById[n.actor_id]?.name ?? n.title} />
+                : (profilesById[n.actor_id]?.name ?? n.title).slice(0, 1).toUpperCase()}</span>}
               <div className="grow" style={{ cursor: n.target_type ? 'pointer' : 'default' }} onClick={() => { if (!n.is_read) onMarkRead(n.id); onOpenTarget(n); }}>
                 <strong>{n.title}</strong>
+                {n.actor_id && profilesById[n.actor_id]?.username && <p className="muted tiny" style={{ margin: '2px 0 0' }}>@{profilesById[n.actor_id].username}</p>}
                 {n.body && <p className="muted small" style={{ margin: '3px 0 0' }}>{n.body}</p>}
                 <span className="muted tiny">{new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(n.created_at))}</span>
               </div>

@@ -13,6 +13,7 @@ import {
 import { COUNTRIES, DEFAULT_COUNTRY } from '../lib/countries';
 import { matchesExactCatalogLocation } from '../lib/catalog-location';
 import { removeCatalogMedia, uploadCatalogMedia } from '../lib/catalog-media';
+import { responsiveImageSizes, responsiveImageSrcSet } from '../lib/media-variants';
 import { WhatsAppEnquiry } from './WhatsAppEnquiry';
 import { whatsappChatUrl } from '../lib/whatsapp';
 
@@ -47,6 +48,7 @@ type Props = {
   onToggleSaveProduct: (productId: string) => Promise<void>;
   onNotify: (msg: string) => void;
   initialSearch?: string;
+  initialProductId?: string;
 };
 
 export function MarketplaceSection({
@@ -64,6 +66,7 @@ export function MarketplaceSection({
   onToggleSaveProduct,
   onNotify,
   initialSearch = '',
+  initialProductId = '',
 }: Props) {
   const [tab, setTab] = useState<'browse' | 'cart' | 'orders'>('browse');
   const [products, setProducts] = useState<ProductRecord[]>([]);
@@ -87,6 +90,9 @@ export function MarketplaceSection({
   const [reviews, setReviews] = useState<ProductReview[]>([]);
   const [reviewRating, setReviewRating] = useState(5);
   const [reviewText, setReviewText] = useState('');
+  const [offers, setOffers] = useState<Record<string, any>[]>([]);
+  const [offerAmount, setOfferAmount] = useState('');
+  const [offerMessage, setOfferMessage] = useState('');
 
   const [productFormOpen, setProductFormOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<ProductRecord | null>(null);
@@ -105,6 +111,10 @@ export function MarketplaceSection({
     if (pRes.error) onNotify(`Marketplace load failed: ${pRes.error.message}`);
     const prodList = (pRes.data ?? []) as ProductRecord[];
     setProducts(prodList);
+    if (initialProductId) {
+      const target = prodList.find(item => item.id === initialProductId);
+      if (target) void openProduct(target);
+    }
 
     if (cRes.error) onNotify(`Cart load failed: ${cRes.error.message}`);
     else {
@@ -122,7 +132,7 @@ export function MarketplaceSection({
 
   useEffect(() => {
     void loadAll();
-  }, [userId]);
+  }, [userId, initialProductId]);
 
   async function openProduct(product: ProductRecord) {
     setSelectedProduct(product);
@@ -132,6 +142,10 @@ export function MarketplaceSection({
     setQty(1);
     setReviewText('');
     setReviewRating(5);
+    setOfferAmount('');
+    setOfferMessage('');
+    const { data: offerRows } = await db.from('marketplace_offers').select('*').eq('product_id', product.id).order('created_at', { ascending: false });
+    setOffers((offerRows ?? []) as Record<string, any>[]);
     const { data, error } = await db
       .from('product_reviews')
       .select('*')
@@ -320,7 +334,7 @@ export function MarketplaceSection({
 
   async function saveProduct(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!isAdmin) return;
+    if (!userId) return;
     setSubmitting(true);
     const uploadedPaths: string[] = [];
     try {
@@ -328,9 +342,9 @@ export function MarketplaceSection({
       const fd = new FormData(formEl);
       const imageInput = formEl.querySelector<HTMLInputElement>('input[name="product_images"]');
       const videoInput = formEl.querySelector<HTMLInputElement>('input[name="product_video"]');
-      const imageUpload = await uploadCatalogMedia(db, imageInput?.files ?? [], 'products');
+      const imageUpload = await uploadCatalogMedia(db, imageInput?.files ?? [], 'products', userId);
       uploadedPaths.push(...imageUpload.paths);
-      const videoUpload = await uploadCatalogMedia(db, videoInput?.files ?? [], 'products');
+      const videoUpload = await uploadCatalogMedia(db, videoInput?.files ?? [], 'products', userId);
       uploadedPaths.push(...videoUpload.paths);
       const uploadedImages = imageUpload.urls;
       const uploadedVideos = videoUpload.urls;
@@ -406,14 +420,60 @@ export function MarketplaceSection({
   }
 
   async function deleteProduct(product: ProductRecord) {
-    if (!isAdmin || !window.confirm(`Delete product "${product.name}"?`)) return;
-    const { error } = await db.rpc('admin_delete_content', { target_type: 'product', target_id: product.id, reason: 'Deleted from Marketplace' });
+    if ((product.owner !== userId && !isAdmin) || !window.confirm(`Delete product "${product.name}"?`)) return;
+    const { error } = isAdmin && product.owner !== userId
+      ? await db.rpc('admin_delete_content', { target_type: 'product', target_id: product.id, reason: 'Deleted from Marketplace' })
+      : await db.from('products').delete().eq('id', product.id).eq('owner', userId);
     if (error) onNotify(error.message);
     else {
       onNotify('Product deleted.');
       setSelectedProduct(null);
       await loadAll();
     }
+  }
+
+  async function submitOffer(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedProduct) return;
+    const { error } = await db.rpc('create_marketplace_offer', {
+      target_product: selectedProduct.id,
+      offer_amount: Number(offerAmount),
+      offer_message: offerMessage.trim(),
+    });
+    if (error) { onNotify(`Offer failed: ${error.message}`); return; }
+    setOfferAmount(''); setOfferMessage('');
+    onNotify('Offer sent to the seller.');
+    await openProduct(selectedProduct);
+  }
+
+  async function respondOffer(offerId: string, action: string, counterAmount?: number) {
+    const { error } = await db.rpc('respond_marketplace_offer', {
+      target_offer: offerId, action, counter_amount: counterAmount ?? null, response: '',
+    });
+    if (error) { onNotify(error.message); return; }
+    onNotify(`Offer ${action}.`);
+    if (selectedProduct) await openProduct(selectedProduct);
+  }
+
+  async function messageSeller(product: ProductRecord) {
+    const { data: conversationId, error } = await db.rpc('start_conversation', { other_user: product.owner, about_listing: null });
+    if (error || typeof conversationId !== 'string') { onNotify(error?.message ?? 'Could not open the seller conversation.'); return; }
+    const productUrl = `${window.location.origin}/?view=%2Fmarketplace&product=${encodeURIComponent(product.id)}`;
+    const { error: sendError } = await db.from('messages').insert({
+      conversation_id: conversationId, sender: userId,
+      content: `Hello, I’m interested in “${product.name}” (Rs ${Number(product.discount_price ?? product.price).toLocaleString()}). Product: ${productUrl}`,
+      message_type: 'text',
+    });
+    if (sendError) { onNotify(sendError.message); return; }
+    const { data: member } = await db.from('conversation_members').select('status').eq('conversation_id', conversationId).eq('user_id', userId).maybeSingle();
+    onOpenConversation(conversationId, member?.status === 'pending' ? 'pending' : 'accepted');
+  }
+
+  async function reportProduct(product: ProductRecord) {
+    const reason = window.prompt('Why are you reporting this product?');
+    if (!reason?.trim()) return;
+    const { error } = await db.from('reports').insert({ reporter_id: userId, target_type: 'product', target_id: product.id, reported_user_id: product.owner, reason: reason.trim().slice(0, 500) });
+    onNotify(error ? `Report failed: ${error.message}` : 'Product report sent to TRELQO moderation.');
   }
 
   const filteredProducts = useMemo(() => {
@@ -460,7 +520,7 @@ export function MarketplaceSection({
           <button type="button" className={`button button-small ${tab === 'browse' ? '' : 'button-outline'}`} onClick={() => setTab('browse')}>Shop</button>
           <button type="button" className={`button button-small ${tab === 'cart' ? '' : 'button-outline'}`} onClick={() => setTab('cart')}>Cart ({cartCount})</button>
           <button type="button" className={`button button-small ${tab === 'orders' ? '' : 'button-outline'}`} onClick={() => setTab('orders')}>Orders ({orders.length})</button>
-          {isAdmin && (
+          {userId && (
             <button type="button" className="button button-small" onClick={() => { setEditingProduct(null); setProductFormOpen(true); }}>
               ï¼‹ Add product
             </button>
@@ -496,7 +556,7 @@ export function MarketplaceSection({
                 return (
                   <article className="card product-card" key={product.id}>
                     <div className="catalog-media" role="button" tabIndex={0} onClick={() => void openProduct(product)} onKeyDown={e => { if (e.key === 'Enter') void openProduct(product); }}>
-                      {product.images[0] ? <img src={product.images[0]} alt={product.name} loading="lazy" /> : <span>No image</span>}
+                      {product.images[0] ? <img src={product.images[0]} srcSet={responsiveImageSrcSet(product.images[0])} sizes={responsiveImageSizes()} alt={product.name} loading="lazy" decoding="async" /> : <span>No image</span>}
                       {discountPct > 0 && <span className="catalog-badge">-{discountPct}%</span>}
                       {userCity && product.city.toLowerCase() === userCity.toLowerCase() && <span className="catalog-badge city-badge">{product.city}</span>}
                     </div>
@@ -533,7 +593,7 @@ export function MarketplaceSection({
             <>
               {cart.map(item => (
                 <div className="cart-row" key={item.id}>
-                  {item.product?.images[0] && <img src={item.product.images[0]} alt={item.product.name} />}
+                  {item.product?.images[0] && <img src={item.product.images[0]} srcSet={responsiveImageSrcSet(item.product.images[0])} sizes="64px" alt={item.product.name} loading="lazy" decoding="async" />}
                   <div className="grow">
                     <strong>{item.product?.name ?? 'Unavailable product'}</strong>
                     <div className="muted small">
@@ -631,7 +691,7 @@ export function MarketplaceSection({
           <section className="modal card detail-modal" role="dialog" aria-modal="true" aria-label={selectedProduct.name} onClick={e => e.stopPropagation()}>
             <div className="row">
               <div className="grow"><span className="eyebrow">{selectedProduct.category}{selectedProduct.subcategory ? ` Â· ${selectedProduct.subcategory}` : ''}</span><h2>{selectedProduct.name}</h2></div>
-              {isAdmin && (
+              {(selectedProduct.owner === userId || isAdmin) && (
                 <>
                   <button type="button" className="button button-outline button-small" onClick={() => { setEditingProduct(selectedProduct); setSelectedProduct(null); setProductFormOpen(true); }}>Edit</button>
                   <button type="button" className="text-button danger" onClick={() => void deleteProduct(selectedProduct)}>Delete</button>
@@ -642,16 +702,16 @@ export function MarketplaceSection({
             <div className="detail-grid">
               <div className="detail-gallery">
                 {selectedProduct.images[activeImage]
-                  ? <img src={selectedProduct.images[activeImage]} alt={selectedProduct.name} />
+                  ? <img src={selectedProduct.images[activeImage]} srcSet={responsiveImageSrcSet(selectedProduct.images[activeImage])} sizes={responsiveImageSizes()} alt={selectedProduct.name} />
                   : <div className="catalog-media">No image</div>}
                 {selectedProduct.images.length > 1 && (
                   <div className="thumb-strip">
                     {selectedProduct.images.map((img, i) => (
-                      <img key={img + i} src={img} alt="" className={activeImage === i ? 'active' : ''} onClick={() => setActiveImage(i)} />
+                      <img key={img + i} src={img} srcSet={responsiveImageSrcSet(img)} sizes="58px" alt="" className={activeImage === i ? 'active' : ''} onClick={() => setActiveImage(i)} loading="lazy" decoding="async" />
                     ))}
                   </div>
                 )}
-                {selectedProduct.video_url && <video controls playsInline src={selectedProduct.video_url} />}
+                {selectedProduct.video_url && <video controls playsInline preload="none" src={selectedProduct.video_url} />}
               </div>
               <div className="stack">
                 <div className="price-row">
@@ -693,6 +753,25 @@ export function MarketplaceSection({
               </div>
             </div>
 
+            <div className="row"><button type="button" className="button button-outline" disabled={selectedProduct.owner === userId} onClick={() => void messageSeller(selectedProduct)}>Message seller</button><button type="button" className="text-button danger" disabled={selectedProduct.owner === userId} onClick={() => void reportProduct(selectedProduct)}>Report product</button></div>
+
+            {selectedProduct.owner !== userId && <div className="card stack">
+              <h3>Make an offer</h3>
+              <form className="stack" onSubmit={e => void submitOffer(e)}>
+                <div className="form-grid-2">
+                  <label className="field-label">Your offer (Rs)<input type="number" min="1" step="0.01" required value={offerAmount} onChange={e => setOfferAmount(e.target.value)} /></label>
+                  <label className="field-label">Message (optional)<input maxLength={1000} value={offerMessage} onChange={e => setOfferMessage(e.target.value)} /></label>
+                </div>
+                <button className="button self-start">Send offer</button>
+              </form>
+            </div>}
+            {!!offers.length && <div className="stack"><h3>Offers</h3>{offers.map(offer => <article className="card row" key={offer.id}>
+              <div className="grow"><strong>Rs {Number(offer.counter_amount ?? offer.amount).toLocaleString()}</strong><p className="muted small">{offer.message || offer.seller_message || 'No message'} · {offer.status}</p></div>
+              {offer.seller_id === userId && offer.status === 'pending' && <><button type="button" className="button button-small" onClick={() => void respondOffer(offer.id, 'accepted')}>Accept</button><button type="button" className="button button-outline button-small" onClick={() => { const value = window.prompt('Counteroffer amount in Rs'); if (value && Number(value) > 0) void respondOffer(offer.id, 'countered', Number(value)); }}>Counter</button><button type="button" className="text-button danger" onClick={() => void respondOffer(offer.id, 'rejected')}>Reject</button></>}
+              {offer.buyer_id === userId && ['pending','countered'].includes(offer.status) && <button type="button" className="text-button danger" onClick={() => void respondOffer(offer.id, 'cancelled')}>Cancel</button>}
+              {offer.buyer_id === userId && offer.status === 'countered' && <button type="button" className="button button-small" onClick={() => void respondOffer(offer.id, 'accepted')}>Accept counter</button>}
+            </article>)}</div>}
+
             {selectedProduct.whatsapp_phone && <WhatsAppEnquiry
               phone={selectedProduct.whatsapp_phone}
               title={selectedProduct.name}
@@ -726,7 +805,7 @@ export function MarketplaceSection({
         </div>
       )}
 
-      {productFormOpen && isAdmin && (
+      {productFormOpen && userId && (
         <div className="modal-backdrop" role="presentation" onClick={() => setProductFormOpen(false)}>
           <form className="modal card detail-modal stack" onSubmit={e => void saveProduct(e)} onClick={e => e.stopPropagation()}>
             <div className="row"><h2>{editingProduct ? 'Edit product' : 'Publish marketplace product'}</h2><button type="button" className="icon-button" onClick={() => setProductFormOpen(false)}>Ã—</button></div>

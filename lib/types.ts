@@ -225,6 +225,9 @@ export type ReportRecord = {
   target_id: string;
   reported_user_id: string | null;
   reason: string;
+  category?: string;
+  subcategory?: string;
+  explanation?: string;
   status: 'open' | 'reviewed' | 'resolved' | 'dismissed';
   resolution_note: string;
   created_at: string;

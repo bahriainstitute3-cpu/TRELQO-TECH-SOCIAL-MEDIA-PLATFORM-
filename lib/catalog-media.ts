@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { sanitizeFileName } from './supabase';
+import { createImageVariants } from './media-variants';
 
 const MIME_BY_EXTENSION: Record<string, string> = {
   jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',
@@ -12,6 +13,7 @@ export async function uploadCatalogMedia(
   db: SupabaseClient,
   files: FileList | readonly File[],
   folder: string,
+  ownerId?: string,
 ): Promise<{ paths: string[]; urls: string[] }> {
   const paths: string[] = [];
   const urls: string[] = [];
@@ -24,21 +26,45 @@ export async function uploadCatalogMedia(
     if (file.size > MAX_FILE_SIZE) throw new Error(`"${file.name}" exceeds the 50 MB upload limit.`);
     if (!CATALOG_MIMES.has(contentType)) throw new Error(`"${file.name}" has an unsupported file type.`);
 
-    const path = `${folder}/${crypto.randomUUID()}-${sanitizeFileName(file.name)}`;
-    const { error } = await bucket.upload(path, file, {
-      contentType,
-      cacheControl: '3600',
-      upsert: false,
-    });
-    if (error) {
-      const detail = error.message.toLowerCase().includes('row-level security')
-        ? 'Catalog storage denied this upload. Apply the latest catalog storage policies and confirm this signed-in account has admin access.'
-        : `Catalog upload failed for "${file.name}": ${error.message}`;
+    const uploadFile = file.type ? file : new File([file], file.name, { type: contentType, lastModified: file.lastModified });
+    const prefix = `${folder}/${ownerId ? `${ownerId}/` : ''}${crypto.randomUUID()}-${sanitizeFileName(file.name.replace(/\.[^.]+$/, ''))}`;
+    try {
+      if (contentType.startsWith('image/')) {
+        const variants = await createImageVariants(uploadFile);
+        if (!variants.length) {
+          const path = `${prefix}.${extension || 'gif'}`;
+          const { error } = await bucket.upload(path, uploadFile, { contentType, cacheControl: '31536000', upsert: false });
+          if (error) throw error;
+          paths.push(path);
+          urls.push(bucket.getPublicUrl(path).data.publicUrl);
+        } else {
+          const uploadResults = await Promise.all(variants.map(async ({ width, file: variant }) => {
+            const path = `${prefix}.w${width}.webp`;
+            const { error } = await bucket.upload(path, variant, { contentType: 'image/webp', cacheControl: '31536000', upsert: false });
+            if (error) return { error } as const;
+            paths.push(path);
+            return { path, url: bucket.getPublicUrl(path).data.publicUrl, width } as const;
+          }));
+          const failedUpload = uploadResults.find(result => 'error' in result);
+          if (failedUpload && 'error' in failedUpload) throw failedUpload.error;
+          const uploadedVariants = uploadResults.filter((result): result is Exclude<typeof result, { error: unknown }> => !('error' in result));
+          urls.push(uploadedVariants.sort((left, right) => right.width - left.width)[0].url);
+        }
+      } else {
+        const path = `${prefix}.${extension}`;
+        const { error } = await bucket.upload(path, uploadFile, { contentType, cacheControl: '31536000', upsert: false });
+        if (error) throw error;
+        paths.push(path);
+        urls.push(bucket.getPublicUrl(path).data.publicUrl);
+      }
+    } catch (error) {
       if (paths.length) await bucket.remove(paths);
+      const reason = error instanceof Error ? error.message : String(error);
+      const detail = reason.toLowerCase().includes('row-level security')
+        ? 'Catalog storage denied this upload. Apply migration 029 and confirm you are signed in.'
+        : `Catalog upload failed for "${file.name}": ${reason}`;
       throw new Error(detail);
     }
-    paths.push(path);
-    urls.push(bucket.getPublicUrl(path).data.publicUrl);
   }
   return { paths, urls };
 }

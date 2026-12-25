@@ -229,7 +229,7 @@ export function JobsSection({
                 return (
                   <article className="card job-card" key={job.id}>
                     <div className="job-head">
-                      {job.company_logo ? <img className="company-logo" src={job.company_logo} alt={job.company_name} /> : <span className="company-logo">{job.company_name.slice(0, 2).toUpperCase()}</span>}
+                      {job.company_logo ? <img className="company-logo" src={job.company_logo} alt={job.company_name} loading="lazy" decoding="async" /> : <span className="company-logo">{job.company_name.slice(0, 2).toUpperCase()}</span>}
                       <div className="grow">
                         <span className="eyebrow">{job.category} · {job.work_mode}</span>
                         <h3>{job.title}</h3>

@@ -15,6 +15,7 @@ import {
   extractAuthErrorFromUrl,
   getAccountAuthClient,
   getAccountConfirmationUrl,
+  getAppRedirectUrl,
   parseDeviceAccounts,
   safeFileExtension,
   sanitizeFileName,
@@ -22,7 +23,7 @@ import {
   supabaseKey,
   supabaseUrl,
 } from '../lib/supabase';
-import { safeHttpUrl, type FollowRequestRecord, type JobRecord, type NotificationRecord, type ProductRecord } from '../lib/types';
+import { safeHttpUrl, type FollowRequestRecord, type JobRecord, type NotificationRecord, type ProductRecord, type ServiceCatalogRecord } from '../lib/types';
 import { detectUserLocation, readStoredCity, readStoredCountry, writeStoredLocation } from '../lib/location';
 import { MarketplaceSection } from '../components/MarketplaceSection';
 import { ServicesSection } from '../components/ServicesSection';
@@ -30,19 +31,34 @@ import { JobsSection } from '../components/JobsSection';
 import { NotificationsSection } from '../components/NotificationsSection';
 import { SavedSection } from '../components/SavedSection';
 import { AdminDashboard } from '../components/AdminDashboard';
+import { VerificationHub } from '../components/VerificationHub';
+import { CreatorAnalytics } from '../components/CreatorAnalytics';
+import { ReportDialog } from '../components/ReportDialog';
 import { hasNextPage, mergePageById, pageCursor, type PageCursor } from '../lib/pagination';
 import { matchesExactCatalogLocation } from '../lib/catalog-location';
+import { COUNTRIES } from '../lib/countries';
 import { GlobalLeaderboard } from '../components/GlobalLeaderboard';
 import { SupportCenter } from '../components/SupportCenter';
 import { RewardsPanel } from '../components/RewardsPanel';
+import { WebPushSettings } from '../components/WebPushSettings';
+import { AccountSecurityCenter } from '../components/AccountSecurityCenter';
+import { SuperAdminAccess } from '../components/SuperAdminAccess';
 import { Icon, type IconName } from '../components/Icon';
+import { Tooltip } from '../components/Tooltip';
+import { createImageVariants, responsiveImageSizes, responsiveImageSrcSet, responsiveImageVariantUrls } from '../lib/media-variants';
 
 const url = supabaseUrl;
 const key = supabaseKey;
-const db = url && key ? createClient(url, key) : null;
+const ALLOWED_DM_DOCUMENT_TYPES = [
+  'application/pdf', 'text/plain', 'text/csv', 'application/rtf',
+  'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-powerpoint', 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+] as const;
+const db = url && key ? createClient(url, key, { auth: { experimental: { recoveryCodes: true } } }) : null;
 
 type ListingKind = 'product' | 'service' | 'job' | 'business' | 'event' | 'community';
-type CreateKind = ListingKind | 'post' | 'story' | 'ad';
+type CreateKind = Exclude<ListingKind, 'event'> | 'post' | 'story' | 'ad';
 type Profile = {
   id: string;
   username: string;
@@ -132,6 +148,10 @@ type CatalogSearchResult = {
   city: string;
   country: string;
 };
+type SearchTab = 'top' | 'people' | 'posts' | 'reels' | 'hashtags' | 'communities' | 'marketplace' | 'services';
+type SearchPersonResult = ConnectionPerson & { bio: string; is_private: boolean; created_at: string; followers: number };
+type SearchHashtagResult = { tag: string; posts: number; recentAt: string };
+type SearchCommunityResult = { id: string; owner: string; title: string; description: string; category: string; city: string; created_at: string };
 type ProfileStats = { followers: number; following: number; posts: number; reels: number };
 type ProfileTab = 'posts' | 'reels' | 'reposted' | 'saved';
 type Comment = { id: string; owner: string; owner_name: string; owner_verification_badge?: Profile['verification_badge']; content: string; parent_id?: string | null; created_at: string };
@@ -198,14 +218,16 @@ type Message = {
   conversation_id: string;
   sender: string;
   content: string;
-  message_type: 'text' | 'image' | 'video' | 'voice' | 'post' | 'reel' | 'link';
+  message_type: 'text' | 'image' | 'video' | 'voice' | 'file' | 'post' | 'reel' | 'link';
   attachment_path: string | null;
   attachment_mime: string | null;
   attachment_url?: string | null;
   duration_seconds: number | null;
   reply_to: string | null;
   shared_post_id: string | null;
+  shared_profile_id?: string | null;
   forwarded_from: string | null;
+  forwarded_from_name?: string | null;
   edited_at: string | null;
   created_at: string;
 };
@@ -215,8 +237,10 @@ type MessageReceipt = { message_id: string; user_id: string; delivered_at: strin
 type MessageProfile = { id: string; username: string; name: string; avatar_url: string | null };
 type PostRepost = { post_id: string; user_id: string; created_at: string };
 type ConnectionPerson = { id: string; username: string; name: string; avatar_url: string | null; verification_badge?: Profile['verification_badge'] };
+type RecentJoinee = { id: string; username: string; name: string; avatar_url: string | null; is_private: boolean; created_at: string; follower_count: number };
 
 const navigation = [
+  { path: '/search', label: 'Search', icon: '⌕' },
   { path: '/leaderboard', label: 'Leaderboard', icon: '★' },
   { path: '/', label: 'Home', icon: '⌂' },
   { path: '/explore', label: 'Explore', icon: '⌕' },
@@ -229,8 +253,9 @@ const navigation = [
   { path: '/saved', label: 'Saved', icon: '♡' },
   { path: '/drafts', label: 'Drafts', icon: '▤' },
   { path: '/profile', label: 'Profile', icon: '◉' },
+  { path: '/verified', label: 'Verification', icon: '✓' },
+  { path: '/analytics', label: 'Creator analytics', icon: '◫' },
   { path: '/communities', label: 'Communities', icon: '◎' },
-  { path: '/events', label: 'Events', icon: '▤' },
   { path: '/business', label: 'My Business', icon: '▧' },
   { path: '/ads', label: 'Ads Manager', icon: '↗' },
   { path: '/settings', label: 'Settings', icon: '⚙' },
@@ -238,15 +263,7 @@ const navigation = [
   { path: '/admin', label: 'Admin', icon: '⛨' },
 ];
 
-const navigationIcons: Record<string, IconName> = {
-  '/leaderboard': 'trophy', '/': 'home', '/explore': 'search', '/reels': 'clapperboard',
-  '/marketplace': 'shopping-bag', '/services': 'briefcase', '/jobs': 'briefcase',
-  '/notifications': 'bell', '/messages': 'message', '/saved': 'bookmark', '/profile': 'user',
-  '/communities': 'users', '/events': 'calendar', '/business': 'building', '/ads': 'megaphone', '/drafts': 'bookmark',
-  '/settings': 'settings', '/support': 'life-buoy', '/admin': 'shield',
-};
-
-type SidebarAction = 'search' | 'create' | 'upload-post' | 'upload-reel' | 'story';
+type SidebarAction = 'search' | 'create' | 'upload-post' | 'upload-reel' | 'story' | 'more';
 type SidebarEntry = { label: string; icon: IconName; path?: string; action?: SidebarAction };
 const sidebarGroups: { title: string; items: SidebarEntry[] }[] = [
   { title: 'MAIN', items: [
@@ -254,11 +271,11 @@ const sidebarGroups: { title: string; items: SidebarEntry[] }[] = [
     { path: '/reels', label: 'Reels', icon: 'clapperboard' },
     { path: '/messages', label: 'Inbox', icon: 'message' },
     { action: 'create', label: 'Create', icon: 'plus' },
+    { action: 'more', label: 'More', icon: 'more' },
   ] },
   { title: 'COMMUNITY', items: [
     { path: '/communities', label: 'Communities', icon: 'users' },
     { action: 'story', label: 'Create story', icon: 'camera' }, { path: '/saved', label: 'Saved collections', icon: 'bookmark' },
-    { path: '/events', label: 'Events', icon: 'calendar' },
   ] },
   { title: 'DISCOVER', items: [
     { path: '/marketplace', label: 'Marketplace', icon: 'shopping-bag' }, { path: '/services', label: 'Services', icon: 'briefcase' },
@@ -266,7 +283,9 @@ const sidebarGroups: { title: string; items: SidebarEntry[] }[] = [
   ] },
   { title: 'CREATOR TOOLS', items: [
     { path: '/drafts', label: 'Drafts', icon: 'bookmark' },
-    { path: '/ads', label: 'Creator analytics', icon: 'megaphone' }, { path: '/settings', label: 'Content preferences', icon: 'heart' },
+    { path: '/verified', label: 'Verification', icon: 'shield' },
+    { path: '/analytics', label: 'Creator analytics', icon: 'megaphone' },
+    { path: '/ads', label: 'Ads manager', icon: 'megaphone' }, { path: '/settings', label: 'Content preferences', icon: 'heart' },
     { path: '/business', label: 'My business', icon: 'building' },
   ] },
   { title: 'ACCOUNT', items: [
@@ -276,15 +295,18 @@ const sidebarGroups: { title: string; items: SidebarEntry[] }[] = [
 ];
 
 const settingsCategories: { label: string; detail: string; icon: IconName; target: string; searchTerms?: string }[] = [
+  { label: 'Security and account', detail: 'Two-step verification, sessions, exports and account status', icon: 'shield', target: '#settings-security', searchTerms: 'security two factor 2fa authenticator recovery sessions devices export deactivate delete' },
   { label: 'Accounts center', detail: 'Accounts on this device and sign-in', icon: 'users', target: '#settings-accounts', searchTerms: 'switch add sign in logout account' },
   { label: 'Edit profile', detail: 'Photos, name, bio and links', icon: 'user', target: '#settings-profile', searchTerms: 'username cover avatar photo website' },
   { label: 'Privacy', detail: 'Account visibility and blocked users', icon: 'shield', target: '#settings-privacy', searchTerms: 'private public blocked' },
   { label: 'Messages', detail: 'Who can start a conversation', icon: 'message', target: '#settings-messages', searchTerms: 'requests chat inbox' },
   { label: 'Content and reels', detail: 'Recommendations and hidden topics', icon: 'clapperboard', target: '#settings-content', searchTerms: 'reels autoplay topics creators' },
   { label: 'Notifications', detail: 'Activity and follow requests', icon: 'bell', target: '/notifications', searchTerms: 'likes comments follows alerts' },
+  { label: 'Browser push notifications', detail: 'Enable or disable push for this device', icon: 'bell', target: '#settings-push', searchTerms: 'web push browser device permission' },
   { label: 'Saved content', detail: 'Your saved posts and listings', icon: 'bookmark', target: '/saved' },
   { label: 'Language and region', detail: 'Interface language and direction', icon: 'link', target: '#settings-language' },
   { label: 'Appearance', detail: 'Theme and device preferences', icon: 'sun', target: '#settings-appearance', searchTerms: 'dark light theme' },
+  { label: 'Screen time', detail: 'Daily and weekly TRELQO usage', icon: 'trophy', target: '#settings-screen-time', searchTerms: 'activity usage time limit reminder' },
   { label: 'Leaderboard and rewards', detail: 'Rankings, activity and coin balance', icon: 'trophy', target: '#settings-rewards', searchTerms: 'coins badge verification' },
   { label: 'Creator tools', detail: 'Professional analytics', icon: 'megaphone', target: '/ads' },
   { label: 'Marketplace and services', detail: 'Products, services and jobs', icon: 'shopping-bag', target: '/marketplace' },
@@ -298,7 +320,6 @@ const createOptions: { kind: CreateKind; label: string }[] = [
   { kind: 'service', label: 'Offer a service' },
   { kind: 'job', label: 'Create a job' },
   { kind: 'business', label: 'Create a business page' },
-  { kind: 'event', label: 'Create an event' },
   { kind: 'community', label: 'Create a community' },
   { kind: 'ad', label: 'Create an ad campaign' },
 ];
@@ -320,6 +341,16 @@ function formatMessageTime(value: string) {
   return isToday
     ? new Intl.DateTimeFormat(undefined, { timeStyle: 'short' }).format(date)
     : new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+}
+
+function formatMessageDay(value: string) {
+  const date = new Date(value);
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (date.toDateString() === today.toDateString()) return 'Today';
+  if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
+  return new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric', year: date.getFullYear() === today.getFullYear() ? undefined : 'numeric' }).format(date);
 }
 
 const MEDIA_BUCKETS = ['avatars', 'posts', 'videos', 'trelqo-media'] as const;
@@ -347,6 +378,56 @@ function storagePathFromPublicUrl(publicUrl: string | null, bucket = 'trelqo-med
   }
 }
 
+// Reuse short lived signed URLs across repeated avatar instances (feed, comments,
+// notifications, and chat). Key includes the requested size so full media remains separate.
+const signedImageUrlCache = new Map<string, { expiresAt: number; request: Promise<string | null> }>();
+function cachedSignedImageUrl(bucket: MediaBucket, path: string, avatar: boolean) {
+  const key = `${bucket}:${path}:${avatar ? 'avatar' : 'original'}`;
+  const cached = signedImageUrlCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) return cached.request;
+  const request = db
+    ? db.storage.from(bucket).createSignedUrl(path, 86400).then(({ data, error }) => error ? null : data?.signedUrl ?? null)
+    : Promise.resolve(null);
+  // URLs are valid for 24h; refresh with a one-hour safety margin and cap the
+  // browser cache so long sessions cannot retain every media path forever.
+  signedImageUrlCache.set(key, { expiresAt: Date.now() + 23 * 60 * 60 * 1000, request });
+  if (signedImageUrlCache.size > 1500) signedImageUrlCache.delete(signedImageUrlCache.keys().next().value!);
+  void request.then(value => { if (!value && signedImageUrlCache.get(key)?.request === request) signedImageUrlCache.delete(key); });
+  return request;
+}
+
+async function cachedSignedImageUrls(bucket: MediaBucket, paths: Iterable<string>) {
+  const uniquePaths = [...new Set(paths)];
+  const result = new Map<string, string>();
+  const missing: string[] = [];
+  for (const path of uniquePaths) {
+    const cached = signedImageUrlCache.get(`${bucket}:${path}:original`);
+    if (cached && cached.expiresAt > Date.now()) {
+      const url = await cached.request;
+      if (url) result.set(path, url);
+    } else missing.push(path);
+  }
+  if (!db || !missing.length) return result;
+  const batch = db.storage.from(bucket).createSignedUrls(missing, 86400).then(({ data, error }) => {
+    if (error) return new Map<string, string>();
+    return new Map((data ?? []).flatMap(item => item.path && item.signedUrl ? [[item.path, item.signedUrl] as const] : []));
+  });
+  const expiry = Date.now() + 23 * 60 * 60 * 1000;
+  for (const path of missing) {
+    const request = batch.then(urls => urls.get(path) ?? null);
+    const key = `${bucket}:${path}:original`;
+    signedImageUrlCache.set(key, { expiresAt: expiry, request });
+    void request.then(url => { if (!url && signedImageUrlCache.get(key)?.request === request) signedImageUrlCache.delete(key); });
+  }
+  if (signedImageUrlCache.size > 1500) {
+    const excess = signedImageUrlCache.size - 1500;
+    for (let index = 0; index < excess; index += 1) signedImageUrlCache.delete(signedImageUrlCache.keys().next().value!);
+  }
+  const signed = await batch;
+  signed.forEach((url, path) => result.set(path, url));
+  return result;
+}
+
 const reactionOptions = ['❤️', '😂', '👍', '😮', '😢', '🙏'] as const;
 
 function formatMediaTime(value: number) {
@@ -365,12 +446,12 @@ function safeLink(value: string) {
   }
 }
 
-async function optimizePhotoForUpload(file: File): Promise<File> {
+async function optimizePhotoForUpload(file: File, maxDimension = 1600, forceWebp = false): Promise<File> {
   if (!file.type.startsWith('image/') || file.type === 'image/gif') return file;
   try {
     const bitmap = await createImageBitmap(file);
-    const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
-    if (scale === 1 && file.size < 700 * 1024) {
+    const scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height));
+    if (!forceWebp && scale === 1 && file.size < 700 * 1024) {
       bitmap.close();
       return file;
     }
@@ -452,8 +533,14 @@ function searchRelevance(query: string, candidate: string) {
 
 function publishErrorMessage(error: unknown) {
   const details = error instanceof Error ? error.message : String(error);
+  const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+  const name = error instanceof Error ? error.name : '';
+  console.error('Trelqo media publish failed', { name, code, message: details });
+  if (name === 'TypeError' && /fetch|network|failed to fetch/i.test(details)) return 'Network connection failed during upload. Check your connection and try again.';
+  if (code === '42501' || /row-level security|permission denied|not authorized/i.test(details)) return 'Supabase denied this upload or publish. Check that the latest post and story storage migrations are applied and that your account is active.';
+  if (/jwt|token.*expired|session.*expired/i.test(details)) return 'Your sign-in session expired. Sign in again before uploading.';
   if (/\b413\b|maximum size exceeded/i.test(details)) {
-    return 'Supabase rejected this file because it exceeds the project upload limit. Run the latest platform.sql, then raise the global limit in Supabase Storage settings if your plan allows it.';
+    return 'Supabase rejected this file because it exceeds the project upload limit. Reduce the file size or raise the global limit in Supabase Storage settings.';
   }
   return `Publish failed: ${details}`;
 }
@@ -464,10 +551,23 @@ function uploadResumableMedia(
   accessToken: string,
   onProgress: (percent: number) => void,
   bucket = 'trelqo-media',
+  signal?: AbortSignal,
 ) {
   if (!url || !key) return Promise.reject(new Error('Supabase is not configured.'));
   return new Promise<void>((resolve, reject) => {
-    const upload = new Upload(file, {
+    let settled = false;
+    const finish = (callback: () => void) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener('abort', handleAbort);
+      callback();
+    };
+    let upload: Upload | null = null;
+    const handleAbort = () => {
+      void upload?.abort(true);
+      finish(() => reject(new DOMException('Upload cancelled.', 'AbortError')));
+    };
+    upload = new Upload(file, {
       endpoint: `${url}/storage/v1/upload/resumable`,
       retryDelays: [0, 3000, 5000, 10000, 20000],
       headers: { authorization: `Bearer ${accessToken}`, apikey: key },
@@ -481,9 +581,11 @@ function uploadResumableMedia(
       uploadDataDuringCreation: true,
       removeFingerprintOnSuccess: true,
       onProgress: (uploaded, total) => onProgress(Math.floor((uploaded / total) * 100)),
-      onError: reject,
-      onSuccess: () => resolve(),
+      onError: error => finish(() => reject(error)),
+      onSuccess: () => finish(resolve),
     });
+    signal?.addEventListener('abort', handleAbort, { once: true });
+    if (signal?.aborted) { handleAbort(); return; }
     upload.start();
   });
 }
@@ -514,6 +616,37 @@ async function uploadStorageObject(
   throw lastError ?? new Error('Upload failed. Please try again.');
 }
 
+async function uploadResponsiveImage(
+  client: SupabaseClient,
+  bucket: MediaBucket,
+  basePath: string,
+  file: File,
+  accessToken: string,
+  onProgress?: (percent: number) => void,
+): Promise<{ primaryPath: string; paths: string[] }> {
+  const variants = await createImageVariants(file);
+  if (!variants.length) {
+    await uploadStorageObject(client, bucket, basePath, file, accessToken, onProgress);
+    return { primaryPath: basePath, paths: [basePath] };
+  }
+  const prefix = basePath.replace(/\.[^/.]+$/, '');
+  const uploaded: string[] = [];
+  try {
+    for (const [index, variant] of variants.entries()) {
+      const path = `${prefix}.w${variant.width}.webp`;
+      await uploadStorageObject(client, bucket, path, variant.file, accessToken, percent => {
+        onProgress?.(Math.floor(((index + percent / 100) / variants.length) * 100));
+      });
+      uploaded.push(path);
+    }
+    const largest = variants.reduce((best, item) => item.width > best.width ? item : best, variants[0]);
+    return { primaryPath: `${prefix}.w${largest.width}.webp`, paths: uploaded };
+  } catch (error) {
+    if (uploaded.length) await client.storage.from(bucket).remove(uploaded);
+    throw error;
+  }
+}
+
 function extractHashtags(content: string | null | undefined): string[] {
   return Array.from(new Set((content?.match(/#([A-Za-z0-9_]+)/g) ?? []).map(tag => tag.slice(1).toLowerCase())));
 }
@@ -522,10 +655,27 @@ function SignedImage({ src, alt, className, onError }: { src?: string | null; al
   const [signedUrl, setSignedUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
+  const [nearViewport, setNearViewport] = useState(false);
+  const placeholderRef = useRef<HTMLSpanElement>(null);
+  const isAvatar = Boolean(className?.split(/\s+/).includes('avatar-image'));
+  useEffect(() => {
+    if (!placeholderRef.current || typeof IntersectionObserver === 'undefined') {
+      setNearViewport(true);
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        setNearViewport(true);
+        observer.disconnect();
+      }
+    }, { rootMargin: isAvatar ? '160px' : '320px' });
+    observer.observe(placeholderRef.current);
+    return () => observer.disconnect();
+  }, [isAvatar, src]);
   useEffect(() => {
     setFailed(false);
+    setSignedUrl(null);
     if (!src) {
-      setSignedUrl(null);
       return;
     }
     const bucket = storageBucketFromUrl(src);
@@ -535,38 +685,49 @@ function SignedImage({ src, alt, className, onError }: { src?: string | null; al
       setSignedUrl(src);
       return;
     }
+    if (!nearViewport) return;
     let active = true;
-    setSignedUrl(null);
     void (async () => {
       if (!db) {
         setSignedUrl(src);
         return;
       }
-      const { data, error } = await db.storage.from(bucket!).createSignedUrl(path, 86400);
+      const signed = await cachedSignedImageUrl(bucket!, path, isAvatar);
       if (!active) return;
-      if (error || !data?.signedUrl) {
+      if (!signed) {
         setFailed(true);
         setSignedUrl(null);
-      } else setSignedUrl(data.signedUrl);
+      } else setSignedUrl(signed);
     })();
     return () => {
       active = false;
     };
-  }, [src, retryCount]);
+  }, [src, retryCount, isAvatar, nearViewport]);
   if (failed) {
     return <span className={`media-unavailable ${className ?? ''}`} role="button" tabIndex={0} aria-label="Image unavailable. Activate to retry." onClick={() => setRetryCount(value => value + 1)} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') setRetryCount(value => value + 1); }} />;
   }
-  if (!signedUrl) return <span className={`media-loading ${className ?? ''}`} role="status" aria-label={alt} />;
-  return <img src={signedUrl} alt={alt} className={className} loading="lazy" decoding="async" onError={() => { setFailed(true); onError?.(); }} />;
+  if (!signedUrl) return <span ref={placeholderRef} className={`media-loading ${className ?? ''}`} role="status" aria-label={alt} />;
+  return <img src={signedUrl} srcSet={responsiveImageSrcSet(signedUrl)} sizes={responsiveImageSizes()} alt={alt} className={className} loading="lazy" decoding="async" onError={() => { setFailed(true); onError?.(); }} />;
 }
 
 function SignedVideo({ src, className, ...props }: { src?: string | null; className?: string } & Omit<VideoHTMLAttributes<HTMLVideoElement>, 'src'>) {
   const [signedUrl, setSignedUrl] = useState<string | null>(null);
   const [signFailed, setSignFailed] = useState(false);
+  const [nearViewport, setNearViewport] = useState(false);
+  const placeholderRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    setNearViewport(false);
+    if (!placeholderRef.current || typeof IntersectionObserver === 'undefined') { setNearViewport(true); return; }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) { setNearViewport(true); observer.disconnect(); }
+    }, { rootMargin: '300px' });
+    observer.observe(placeholderRef.current);
+    return () => observer.disconnect();
+  }, [src]);
   useEffect(() => {
     setSignFailed(false);
+    setSignedUrl(null);
     if (!src) {
-      setSignedUrl(null);
       return;
     }
     const bucket = storageBucketFromUrl(src);
@@ -576,27 +737,27 @@ function SignedVideo({ src, className, ...props }: { src?: string | null; classN
       setSignedUrl(src);
       return;
     }
+    if (!nearViewport) return;
     let active = true;
-    setSignedUrl(null);
     void (async () => {
       if (!db) {
         setSignedUrl(src);
         return;
       }
-      const { data, error } = await db.storage.from(bucket!).createSignedUrl(path, 86400);
+      const url = await cachedSignedImageUrl(bucket!, path, false);
       if (!active) return;
-      if (error || !data?.signedUrl) {
+      if (!url) {
         setSignFailed(true);
         setSignedUrl(null);
-      } else setSignedUrl(data.signedUrl);
+      } else setSignedUrl(url);
     })();
     return () => {
       active = false;
     };
-  }, [src]);
+  }, [src, nearViewport]);
   if (signFailed) return <span className={`media-unavailable ${className ?? ''}`} role="img" aria-label="Video unavailable" />;
-  if (!signedUrl) return <span className={`media-loading ${className ?? ''}`} role="status" aria-label="Loading video" />;
-  return <video {...props} src={signedUrl} className={className} />;
+  if (!signedUrl) return <span ref={placeholderRef} className={`media-loading ${className ?? ''}`} role="status" aria-label="Loading video" />;
+  return <video {...props} src={signedUrl} preload={props.preload ?? 'none'} className={className} />;
 }
 
 const feedVideoVisibility = new Map<HTMLVideoElement, number>();
@@ -615,6 +776,7 @@ function updateFeedVideoPlayback(video: HTMLVideoElement, ratio: number) {
 
 function FeedAutoVideo({ src, poster, className }: { src: string; poster?: string | null; className?: string }) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const [muted, setMuted] = useState(true);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -631,7 +793,10 @@ function FeedAutoVideo({ src, poster, className }: { src: string; poster?: strin
   }, []);
 
   return <div className="feed-autoplay-video-wrap">
-    <video ref={videoRef} className={className} src={src} poster={poster ?? undefined} muted playsInline loop preload="none" />
+    <video ref={videoRef} className={className} src={src} poster={poster ?? undefined} muted={muted} playsInline loop preload="none" />
+    <button type="button" className="feed-video-volume" aria-label={muted ? 'Turn video sound on' : 'Mute video'} title={muted ? 'Turn sound on' : 'Mute'} onClick={event => { event.stopPropagation(); setMuted(value => !value); }} onKeyDown={event => event.stopPropagation()}>
+      <Icon name={muted ? 'volume-x' : 'volume'} size={18} />
+    </button>
   </div>;
 }
 
@@ -664,6 +829,100 @@ function Avatar({ name, src, size = 'normal' }: { name: string; src?: string | n
   return src && !imageFailed
     ? <SignedImage src={src} alt="" className={`${className} avatar-image`} onError={() => setImageFailed(true)} />
     : <span className={className} aria-hidden="true">{initials(name)}</span>;
+}
+
+function RecentJoineesRail({ db, userId, following, pending, busyIds, onFollow, onProfile }: {
+  db: SupabaseClient;
+  userId: string;
+  following: Set<string>;
+  pending: Set<string>;
+  busyIds: Set<string>;
+  onFollow: (person: RecentJoinee) => void;
+  onProfile: (userId: string) => void;
+}) {
+  const [people, setPeople] = useState<RecentJoinee[]>([]);
+  const [hasMore, setHasMore] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [unfollowOpenId, setUnfollowOpenId] = useState('');
+  const railRef = useRef<HTMLDivElement>(null);
+  const loadingRef = useRef(false);
+  const cursorRef = useRef<{ created_at: string; id: string } | null>(null);
+  const hasMoreRef = useRef(true);
+  const dragRef = useRef<{ x: number; left: number; moved: boolean } | null>(null);
+
+  const loadMore = useCallback(async () => {
+    if (loadingRef.current || !hasMoreRef.current) return;
+    loadingRef.current = true;
+    setLoading(true);
+    setError('');
+    const { data, error: loadError } = await db.rpc('get_recent_joinees_page', {
+      before_created_at: cursorRef.current?.created_at ?? null,
+      before_user_id: cursorRef.current?.id ?? null,
+      page_limit: 12,
+    });
+    if (loadError) setError(loadError.message);
+    else {
+      const result = data as { items?: RecentJoinee[]; hasMore?: boolean; nextCursor?: { created_at: string; id: string } | null };
+      const incoming = (result.items ?? []).filter(person => person.id !== userId);
+      setPeople(current => [...current, ...incoming.filter(person => !current.some(item => item.id === person.id))]);
+      cursorRef.current = result.nextCursor ?? null;
+      hasMoreRef.current = Boolean(result.hasMore);
+      setHasMore(hasMoreRef.current);
+    }
+    loadingRef.current = false;
+    setLoading(false);
+  }, [db, userId]);
+
+  useEffect(() => { void loadMore(); }, [loadMore]);
+  const scroll = (direction: -1 | 1) => railRef.current?.scrollBy({ left: direction * Math.max(280, (railRef.current?.clientWidth ?? 350) * .8), behavior: 'smooth' });
+  const maybeLoadNext = () => {
+    const rail = railRef.current;
+    if (rail && rail.scrollWidth - rail.scrollLeft - rail.clientWidth < 380 && hasMoreRef.current) void loadMore();
+  };
+  const visiblePeople = people;
+
+  return <section className="card recent-joinees-section" aria-labelledby="recent-joinees-heading">
+    <div className="recent-joinees-heading"><div><p className="eyebrow">NEW TO TRELQO</p><h2 id="recent-joinees-heading">Recent Joinees</h2><p className="muted small">Say hello to people you do not follow yet, including members who joined earlier.</p></div><div className="recent-joinees-arrows"><button type="button" aria-label="Scroll recent joinees left" onClick={() => scroll(-1)}>←</button><button type="button" aria-label="Scroll recent joinees right" onClick={() => scroll(1)}>→</button></div></div>
+    {error && <p className="status-message" role="status">Recent members could not load: {error} <button className="text-button" onClick={() => void loadMore()}>Retry</button></p>}
+    {loading && !people.length && <div className="recent-joinees-track" aria-label="Loading recent members">{[0, 1, 2, 3].map(item => <div className="recent-joinee-skeleton" key={item} />)}</div>}
+    {!loading && !error && !visiblePeople.length && <p className="muted small">No new members to suggest right now.</p>}
+    {!!visiblePeople.length && <div className="recent-joinees-track" ref={railRef} onScroll={maybeLoadNext} onMouseDown={event => {
+      if (event.button !== 0 || (event.target as HTMLElement).closest('button')) return;
+      dragRef.current = { x: event.clientX, left: event.currentTarget.scrollLeft, moved: false };
+    }} onMouseMove={event => {
+      if (!dragRef.current) return;
+      const delta = event.clientX - dragRef.current.x;
+      if (Math.abs(delta) > 4) dragRef.current.moved = true;
+      event.currentTarget.scrollLeft = dragRef.current.left - delta;
+    }} onMouseUp={() => { if (!dragRef.current?.moved) dragRef.current = null; }} onMouseLeave={() => { if (!dragRef.current?.moved) dragRef.current = null; }} onClickCapture={event => {
+      if (dragRef.current?.moved) { event.preventDefault(); event.stopPropagation(); dragRef.current = null; }
+    }}>
+      {visiblePeople.map(person => {
+        const isFollowing = following.has(person.id);
+        const isPending = pending.has(person.id);
+        const busy = busyIds.has(person.id);
+        return <article className="recent-joinee-card" key={person.id}>
+          <button type="button" className="recent-joinee-identity" onClick={() => onProfile(person.id)}><Avatar name={person.name} src={person.avatar_url} size="large"/><span className="recent-joinee-welcome">Welcome</span><strong>{person.name}</strong><small>@{person.username}</small><small className="muted">{Number(person.follower_count).toLocaleString()} followers</small></button>
+          {isFollowing ? (
+            <div className="recent-joinee-follow-actions">
+              <button type="button" className="button button-small button-outline" disabled={busy} onClick={() => setUnfollowOpenId(current => current === person.id ? '' : person.id)}>Following⌄</button>
+              {unfollowOpenId === person.id && <button type="button" className="text-button danger" disabled={busy} onClick={() => { if (window.confirm(`Unfollow @${person.username}?`)) onFollow(person); setUnfollowOpenId(''); }}>Unfollow</button>}
+            </div>
+          ) : isPending ? (
+            <div className="recent-joinee-follow-actions">
+              <button type="button" className="button button-small button-outline" disabled={busy} onClick={() => setUnfollowOpenId(current => current === person.id ? '' : person.id)}>Requested⌄</button>
+              {unfollowOpenId === person.id && <button type="button" className="text-button" disabled={busy} onClick={() => { onFollow(person); setUnfollowOpenId(''); }}>Cancel request</button>}
+            </div>
+          ) : (
+            <button type="button" className="button button-small" disabled={busy} onClick={() => onFollow(person)}>{busy ? 'Saving…' : person.is_private ? 'Request to follow' : 'Follow'}</button>
+          )}
+        </article>;
+      })}
+      {loading && people.length > 0 && <div className="recent-joinee-loading">Loading more…</div>}
+    </div>}
+    {hasMore && !error && <button type="button" className="text-button recent-joinees-load-more" disabled={loading} onClick={() => void loadMore()}>{loading ? 'Loading members…' : 'Load more members'}</button>}
+  </section>;
 }
 
 function VerifiedMark({ badge }: { badge?: Profile['verification_badge'] }) {
@@ -700,7 +959,7 @@ function PostMediaGallery({ post }: { post: Post }) {
 
 function PostCard({
   post, comments, commentCount, commentsLoaded, commentsLoading, hasMoreComments, onLoadComments, liked, saved, following, canFollow, isOwner, currentUserId,
-  onLike, onSave, onFollow, onComment, onDeletePost, onDeleteComment, onProfile, onOpenReel,
+  onLike, onSave, onFollow, onComment, onDeletePost, onDeleteComment, onEditComment, onProfile, onOpenReel,
   onShare, onShowLikes, onReport, onHashtag, onRecommendationFeedback, onEditPost, onCopyLink, onAddToStory,
   onToggleComments, onBlock,
 }: {
@@ -723,6 +982,7 @@ function PostCard({
   onComment: (content: string, parentId?: string | null) => Promise<boolean>;
   onDeletePost: () => void;
   onDeleteComment: (commentId: string) => void;
+  onEditComment?: (commentId: string, content: string) => Promise<boolean>;
   onProfile: (profileId: string) => void;
   onOpenReel: (postId: string) => void;
   onShare?: () => void;
@@ -740,6 +1000,9 @@ function PostCard({
   const [comment, setComment] = useState('');
   const [replyingTo, setReplyingTo] = useState<string | null>(null);
   const [replyText, setReplyText] = useState('');
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
+  const [editingCommentText, setEditingCommentText] = useState('');
+  const [savingCommentEdit, setSavingCommentEdit] = useState(false);
   const [sending, setSending] = useState(false);
   const [postMenuOpen, setPostMenuOpen] = useState(false);
   const postMenuRef = useRef<HTMLDivElement>(null);
@@ -783,6 +1046,15 @@ function PostCard({
       setReplyingTo(null);
     }
     setSending(false);
+  }
+
+  async function submitCommentEdit(event: FormEvent<HTMLFormElement>, commentId: string) {
+    event.preventDefault();
+    const content = editingCommentText.trim();
+    if (!content || !onEditComment) return;
+    setSavingCommentEdit(true);
+    if (await onEditComment(commentId, content)) setEditingCommentId(null);
+    setSavingCommentEdit(false);
   }
 
 
@@ -847,9 +1119,16 @@ function PostCard({
           {rootComments.map(item => (
             <div className="stack" key={item.id} style={{ gap: 6 }}>
               <div className="comment comment-row">
-                <span><strong>{item.owner_name} <VerifiedMark badge={item.owner_verification_badge} /></strong> {item.content}</span>
+                {editingCommentId === item.id ? <form className="reply-form" onSubmit={event => void submitCommentEdit(event, item.id)}>
+                  <input autoFocus value={editingCommentText} onChange={event => setEditingCommentText(event.target.value)} maxLength={1000} aria-label="Edit comment" />
+                  <button type="submit" className="button button-small" disabled={savingCommentEdit || !editingCommentText.trim()}>{savingCommentEdit ? 'Saving…' : 'Save'}</button>
+                  <button type="button" className="text-button" onClick={() => setEditingCommentId(null)}>Cancel</button>
+                </form> : <span><strong>{item.owner_name} <VerifiedMark badge={item.owner_verification_badge} /></strong> {item.content}</span>}
                 <span className="row" style={{ gap: 6 }}>
                   <button type="button" className="text-button comment-delete" onClick={() => { setReplyingTo(replyingTo === item.id ? null : item.id); setReplyText(''); }}>Reply</button>
+                  {item.owner === currentUserId && (
+                    <button type="button" className="text-button comment-delete" onClick={() => { setEditingCommentId(item.id); setEditingCommentText(item.content); }}>Edit</button>
+                  )}
                   {item.owner === currentUserId && (
                     <button type="button" className="text-button danger comment-delete" onClick={() => onDeleteComment(item.id)}>Delete</button>
                   )}
@@ -859,7 +1138,14 @@ function PostCard({
                 <div className="comment-replies">
                   {(repliesByParent.get(item.id) ?? []).map(reply => (
                     <div className="comment comment-row" key={reply.id}>
-                      <span><strong>{reply.owner_name} <VerifiedMark badge={reply.owner_verification_badge} /></strong> {reply.content}</span>
+                      {editingCommentId === reply.id ? <form className="reply-form" onSubmit={event => void submitCommentEdit(event, reply.id)}>
+                        <input autoFocus value={editingCommentText} onChange={event => setEditingCommentText(event.target.value)} maxLength={1000} aria-label="Edit reply" />
+                        <button type="submit" className="button button-small" disabled={savingCommentEdit || !editingCommentText.trim()}>{savingCommentEdit ? 'Saving…' : 'Save'}</button>
+                        <button type="button" className="text-button" onClick={() => setEditingCommentId(null)}>Cancel</button>
+                      </form> : <span><strong>{reply.owner_name} <VerifiedMark badge={reply.owner_verification_badge} /></strong> {reply.content}</span>}
+                      {reply.owner === currentUserId && (
+                        <button type="button" className="text-button comment-delete" onClick={() => { setEditingCommentId(reply.id); setEditingCommentText(reply.content); }}>Edit</button>
+                      )}
                       {reply.owner === currentUserId && (
                         <button type="button" className="text-button danger comment-delete" onClick={() => onDeleteComment(reply.id)}>Delete</button>
                       )}
@@ -984,7 +1270,7 @@ function SponsoredAdCard({ ad, placement }: { ad: DeliveredAd; placement: 'feed'
   return <article ref={cardRef} className={`card sponsored-ad-card ${placement === 'reels' ? 'sponsored-reel-card reel-slide' : ''}`}>
     <span className="sponsored-label">Sponsored</span>
     {ad.media_url && ad.media_type === 'video' ? <video src={ad.media_url} controls muted playsInline preload="metadata" />
-      : ad.media_url ? <img src={ad.media_url} alt={ad.title} loading="lazy" /> : null}
+      : ad.media_url ? <img src={ad.media_url} alt={ad.title} loading="lazy" decoding="async" /> : null}
     <div className="sponsored-copy"><h3>{ad.title}</h3><p>{ad.content}</p>
       {destination && <a className="button button-small self-start" href={destination} target="_blank" rel="noopener noreferrer" onClick={followClick}>{ad.call_to_action || 'Learn more'}</a>}
       {trackingError && <span className="muted tiny">Ad tracking unavailable.</span>}
@@ -992,11 +1278,50 @@ function SponsoredAdCard({ ad, placement }: { ad: DeliveredAd; placement: 'feed'
   </article>;
 }
 
+function ReelsPhotoCard({ post, liked, saved, following, own, comments, commentCount, commentsLoaded, onLoadComments, onLike, onSave, onShare, onFollow, onComment, onOpenProfile, onOpenPost, onReport }: {
+  post: Post;
+  liked: boolean;
+  saved: boolean;
+  following: boolean;
+  own: boolean;
+  comments: Comment[];
+  commentCount: number | string;
+  commentsLoaded: boolean;
+  onLoadComments: () => void;
+  onLike: () => void;
+  onSave: () => void;
+  onShare: () => void;
+  onFollow: () => void;
+  onComment: (content: string) => Promise<boolean>;
+  onOpenProfile: () => void;
+  onOpenPost: () => void;
+  onReport: () => void;
+}) {
+  const images = post.media_urls?.length ? post.media_urls : post.media_url ? [post.media_url] : [];
+  const [imageIndex, setImageIndex] = useState(0);
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  async function submitComment(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!draft.trim()) return;
+    setSending(true);
+    const ok = await onComment(draft.trim());
+    if (ok) setDraft('');
+    setSending(false);
+  }
+  return <article className="reels-photo-card">
+    <div className="reels-photo-media"><button type="button" className="reels-photo-open" onClick={onOpenPost} aria-label="Open full photo post">{images.length > 0 && <SignedImage className="reels-photo-image" src={images[imageIndex] ?? images[0]} alt={post.alt_text || `Photo by ${post.owner_name}`} />}</button>{images.length > 1 && <div className="reels-photo-carousel"><button type="button" aria-label="Previous photo" disabled={imageIndex === 0} onClick={() => setImageIndex(index => Math.max(0, index - 1))}>‹</button><span>{imageIndex + 1} / {images.length}</span><button type="button" aria-label="Next photo" disabled={imageIndex >= images.length - 1} onClick={() => setImageIndex(index => Math.min(images.length - 1, index + 1))}>›</button></div>}</div>
+    <div className="reels-photo-copy"><button type="button" className="identity-button reels-photo-creator" onClick={onOpenProfile}><Avatar name={post.owner_name} src={post.owner_avatar_url} /><span><strong>{post.owner_name} <VerifiedMark badge={post.owner_verification_badge} /></strong><small>@{post.owner_username}</small></span></button><p>{post.content}</p><div className="reels-photo-actions"><button type="button" className={liked ? 'active' : ''} onClick={onLike} aria-label="Like photo post">♥ <span>{post.like_count}</span></button><button type="button" onClick={() => { const open = !commentsOpen; setCommentsOpen(open); if (open && !commentsLoaded) onLoadComments(); }} aria-expanded={commentsOpen}>Comments <span>{commentCount}</span></button><button type="button" onClick={onShare}>Share</button><button type="button" className={saved ? 'active' : ''} onClick={onSave}>{saved ? 'Saved' : 'Save'}</button><button type="button" onClick={onOpenPost}>Open post</button>{!own && !following && <button type="button" onClick={onFollow}>Follow</button>}{!own && <button type="button" onClick={onReport}>Report</button>}</div>
+      {commentsOpen && <div className="reels-photo-comments"><div className="reels-photo-comment-list">{comments.slice(-5).map(comment => <p key={comment.id}><strong>{comment.owner_name}</strong> {comment.content}</p>)}{!comments.length && <span className="muted small">No comments loaded yet.</span>}</div><form onSubmit={event => void submitComment(event)}><input value={draft} onChange={event => setDraft(event.target.value)} maxLength={1000} placeholder="Write a comment" aria-label="Write a comment on this photo"/><button type="submit" disabled={sending || !draft.trim()}>{sending ? 'Sending…' : 'Send'}</button></form></div>}</div>
+  </article>;
+}
+
 function ReelsViewer({
-  posts, promotedJobs, sponsoredAds, onOpenJob, onFeedback, onTrack, onResetPreferences, comments, likedPosts, savedItems, following, reposts, currentUserId, startPostId, message,
+  posts, promotedJobs, sponsoredAds, onOpenJob, onFeedback, onTrack, onResetPreferences, comments, likedPosts, savedItems, following, pendingFollowTargets, reposts, currentUserId, startPostId, message,
   commentCounts, commentsLoaded, commentsLoading, commentsHaveMore, onLoadComments,
   reelMode, recommendationError, hasMoreReels, loadingMoreReels, onReelModeChange, onLoadMoreReels,
-  onClose, onLike, onSave, onFollow, onRepost, onShare, onComment, onProfile, onView, onError, onReport, onCopyLink, onMessage, isAdmin, startTime, onShareToStory, onBlock,
+  onClose, onLike, onSave, onFollow, onRepost, onShare, onComment, onDeleteComment, onProfile, onView, onError, onReport, onCopyLink, onMessage, onOpenContentPreferences, onOpenPost, isAdmin, startTime, onShareToStory, onBlock,
 }: {
   posts: Post[];
   promotedJobs: JobRecord[];
@@ -1009,6 +1334,7 @@ function ReelsViewer({
   likedPosts: Set<string>;
   savedItems: Set<string>;
   following: Set<string>;
+  pendingFollowTargets: Set<string>;
   reposts: PostRepost[];
   currentUserId: string;
   startPostId: string;
@@ -1018,11 +1344,11 @@ function ReelsViewer({
   commentsLoading: Set<string>;
   commentsHaveMore: Record<string, boolean>;
   onLoadComments: (postId: string, reset?: boolean) => void;
-  reelMode: 'forYou' | 'following';
+  reelMode: 'forYou' | 'following' | 'trending' | 'newest';
   recommendationError: string;
   hasMoreReels: boolean;
   loadingMoreReels: boolean;
-  onReelModeChange: (mode: 'forYou' | 'following') => void;
+  onReelModeChange: (mode: 'forYou' | 'following' | 'trending' | 'newest') => void;
   onLoadMoreReels: () => void;
   onClose: () => void;
   onLike: (post: Post) => void | Promise<void>;
@@ -1030,19 +1356,23 @@ function ReelsViewer({
   onFollow: (userId: string) => void;
   onRepost: (postId: string) => void;
   onShare: (post: Post) => void;
-  onComment: (postId: string, content: string) => Promise<boolean>;
+  onComment: (postId: string, content: string, parentId?: string | null) => Promise<boolean>;
+  onDeleteComment: (postId: string, commentId: string) => void;
   onProfile: (userId: string, reelId: string, playbackTime: number) => void;
   onView: (postId: string) => void | Promise<void>;
   onError: (error: unknown) => void;
   onReport: (post: Post) => void;
   onCopyLink: (post: Post) => void;
   onMessage: (text: string) => void;
+  onOpenContentPreferences: () => void;
+  onOpenPost: (post: Post) => void;
   isAdmin: boolean;
   startTime: number;
   onShareToStory: (post: Post) => void;
   onBlock: (userId: string) => void;
 }) {
   const reelPosts = posts.filter(post => post.media_type === 'video' && post.media_url);
+  const photoPosts = posts.filter(post => post.media_type === 'image' && (post.media_url || post.media_urls?.length));
   const scrollRef = useRef<HTMLDivElement>(null);
   const endReelRef = useRef<HTMLDivElement>(null);
   const videoRefs = useRef<Map<string, HTMLVideoElement>>(new Map());
@@ -1055,6 +1385,8 @@ function ReelsViewer({
   const [activeReelId, setActiveReelId] = useState(startPostId);
   const [commentPostId, setCommentPostId] = useState('');
   const [commentText, setCommentText] = useState('');
+  const [replyToCommentId, setReplyToCommentId] = useState('');
+  const [expandedCaptionId, setExpandedCaptionId] = useState('');
   const [sendingComment, setSendingComment] = useState(false);
   const [volume, setVolume] = useState(1);
   const [muted, setMuted] = useState(true);
@@ -1068,10 +1400,14 @@ function ReelsViewer({
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [playbackFeedback, setPlaybackFeedback] = useState<'play' | 'pause' | ''>('');
+  const playbackFeedbackTimer = useRef<number | null>(null);
   const [videoLoading, setVideoLoading] = useState(true);
   const [videoError, setVideoError] = useState('');
   const [feedbackMenuId, setFeedbackMenuId] = useState('');
   const lastVideoTap = useRef<{ time: number; x: number; y: number } | null>(null);
+  const videoTapTimer = useRef<number | null>(null);
+  const navigationLockUntil = useRef(0);
   const lastHorizontalTouch = useRef<{ x: number; y: number } | null>(null);
   const lastHorizontalMouse = useRef<{ x: number; y: number } | null>(null);
   const pendingHeartLikes = useRef(new Set<string>());
@@ -1194,10 +1530,20 @@ function ReelsViewer({
       setDuration(video.duration || 0);
       setVideoLoading(video.readyState < 3);
       setVideoError('');
+      if (document.visibilityState !== 'visible') {
+        video.pause();
+        return;
+      }
       void video.play().catch(error => {
         if (playAttempt !== playAttemptRef.current || postId !== activeReelId) return;
         setIsPlaying(false);
-        if (error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'AbortError')) return;
+        if (error instanceof DOMException && error.name === 'NotAllowedError') {
+          video.muted = true;
+          setMuted(true);
+          void video.play().catch(() => setIsPlaying(false));
+          return;
+        }
+        if (error instanceof DOMException && error.name === 'AbortError') return;
         onError(error);
       });
     });
@@ -1206,14 +1552,16 @@ function ReelsViewer({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
+      if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable || target.closest('[contenteditable="true"], [role="textbox"]'))) return;
+      if (event.key === ' ' && target?.closest('button,[role="slider"],.reel-player-controls,.reel-volume-control')) return;
       if (event.key === 'Escape') {
-        if (volumeOpen) setVolumeOpen(false);
+        if (document.fullscreenElement) void document.exitFullscreen();
+        else if (volumeOpen) setVolumeOpen(false);
         else if (videoContextMenu) setVideoContextMenu(null);
         else if (commentPostId) setCommentPostId('');
         else onClose();
         return;
       }
-      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
       if (event.key === 'ArrowDown') {
         event.preventDefault();
         scrollToReel(1);
@@ -1223,14 +1571,40 @@ function ReelsViewer({
       } else if (event.key === ' ') {
         event.preventDefault();
         togglePlayback(activeReelId);
+      } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        const video = videoRefs.current.get(activeReelId);
+        if (video) video.currentTime = Math.max(0, Math.min(video.duration || Infinity, video.currentTime + (event.key === 'ArrowLeft' ? -5 : 5)));
       } else if (event.key.toLowerCase() === 'm') {
+        event.preventDefault();
         setMuted(current => !current);
+      } else if (event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        void toggleFullscreen(activeReelId);
       }
     };
     window.addEventListener('keydown', onKeyDown);
 
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [commentPostId, videoContextMenu, volumeOpen, onClose, activeReelId, togglePlayback]);
+  }, [commentPostId, videoContextMenu, volumeOpen, onClose, activeReelId]);
+
+  useEffect(() => {
+    const root = scrollRef.current;
+    if (!root) return;
+    let accumulated = 0;
+    const onWheel = (event: WheelEvent) => {
+      if (Math.abs(event.deltaY) < Math.abs(event.deltaX) || event.target instanceof Element && event.target.closest('.reel-comments,.reel-feedback-menu,.reel-video-context-menu')) return;
+      event.preventDefault();
+      accumulated += event.deltaY;
+      if (Math.abs(accumulated) < 42 || Date.now() < navigationLockUntil.current) return;
+      const direction = accumulated > 0 ? 1 : -1;
+      accumulated = 0;
+      navigationLockUntil.current = Date.now() + 620;
+      scrollToReel(direction);
+    };
+    root.addEventListener('wheel', onWheel, { passive: false });
+    return () => root.removeEventListener('wheel', onWheel);
+  }, [activeReelId, reelPosts]);
 
   useEffect(() => {
     const video = videoRefs.current.get(activeReelId);
@@ -1239,6 +1613,26 @@ function ReelsViewer({
     video.volume = volume;
     video.playbackRate = playbackRate;
   }, [activeReelId, muted, playbackRate, volume]);
+
+  useEffect(() => {
+    const handleVisibility = () => {
+      const video = videoRefs.current.get(activeReelId);
+      if (!video) return;
+      if (document.visibilityState !== 'visible') {
+        playAttemptRef.current += 1;
+        video.pause();
+        return;
+      }
+      video.muted = muted;
+      void video.play().catch(() => {
+        video.muted = true;
+        setMuted(true);
+        void video.play().catch(() => setIsPlaying(false));
+      });
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, [activeReelId, muted]);
 
   useEffect(() => {
     if (!volumeOpen) return;
@@ -1254,6 +1648,11 @@ function ReelsViewer({
     const nextMuted = normalized === 0;
     setVolume(normalized);
     setMuted(nextMuted);
+    try {
+      const key = 'trelqo-reel-player-preferences';
+      const stored = JSON.parse(window.localStorage.getItem(key) ?? '{}') as Record<string, unknown>;
+      window.localStorage.setItem(key, JSON.stringify({ ...stored, volume: normalized, muted: nextMuted }));
+    } catch { /* The current session still keeps the selected volume in React state. */ }
     const video = videoRefs.current.get(activeReelId);
     if (video) {
       video.volume = normalized;
@@ -1263,21 +1662,24 @@ function ReelsViewer({
 
   function toggleReelSound() {
     const video = videoRefs.current.get(activeReelId);
-    if (muted || volume === 0) {
-      const nextVolume = volume > 0 ? volume : 0.7;
-      setVolume(nextVolume);
-      setMuted(false);
-      if (video) {
-        video.volume = nextVolume;
-        video.muted = false;
-        void video.play().catch(error => {
-          if (error instanceof DOMException && error.name === 'NotAllowedError') setMuted(true);
-        });
-      }
-      setVolumeOpen(false);
-    } else {
-      setVolumeOpen(open => !open);
+    const shouldUnmute = muted || volume === 0;
+    const nextVolume = volume > 0 ? volume : 0.7;
+    const nextMuted = !shouldUnmute;
+    setVolume(nextVolume);
+    setMuted(nextMuted);
+    try {
+      const key = 'trelqo-reel-player-preferences';
+      const stored = JSON.parse(window.localStorage.getItem(key) ?? '{}') as Record<string, unknown>;
+      window.localStorage.setItem(key, JSON.stringify({ ...stored, volume: nextVolume, muted: nextMuted }));
+    } catch { /* The current session still keeps the selected volume in React state. */ }
+    if (video) {
+      video.volume = nextVolume;
+      video.muted = nextMuted;
     }
+  }
+
+  function toggleVolumeSlider() {
+    setVolumeOpen(open => !open);
   }
 
   useEffect(() => {
@@ -1321,7 +1723,10 @@ function ReelsViewer({
   function scrollToReel(offset: number) {
     const index = reelPosts.findIndex(post => post.id === activeReelId);
     const target = reelPosts[index + offset];
-    if (!target) return;
+    if (!target) {
+      if (offset > 0 && hasMoreReels && !loadingMoreReels) onLoadMoreReels();
+      return;
+    }
     const slide = scrollRef.current?.querySelector<HTMLElement>(`[data-reel-id="${target.id}"]`);
     if (slide && scrollRef.current) {
       const root = scrollRef.current;
@@ -1340,7 +1745,16 @@ function ReelsViewer({
     const previous = lastVideoTap.current;
     const isDoubleTap = Boolean(previous && now - previous.time <= 320 && Math.hypot(event.clientX - previous.x, event.clientY - previous.y) < 72);
     lastVideoTap.current = isDoubleTap ? null : { time: now, x: event.clientX, y: event.clientY };
-    if (!isDoubleTap) return;
+    if (!isDoubleTap) {
+      if (videoTapTimer.current !== null) window.clearTimeout(videoTapTimer.current);
+      videoTapTimer.current = window.setTimeout(() => {
+        videoTapTimer.current = null;
+        if (post.id === activeReelId) togglePlayback(post.id);
+      }, 330);
+      return;
+    }
+    if (videoTapTimer.current !== null) window.clearTimeout(videoTapTimer.current);
+    videoTapTimer.current = null;
     event.preventDefault();
     const frame = frameRefs.current.get(post.id);
     const rect = frame?.getBoundingClientRect();
@@ -1413,6 +1827,15 @@ function ReelsViewer({
       video.pause();
       setIsPlaying(false);
     }
+  }
+
+  function showPlaybackFeedback(kind: 'play' | 'pause') {
+    setPlaybackFeedback(kind);
+    if (playbackFeedbackTimer.current !== null) window.clearTimeout(playbackFeedbackTimer.current);
+    playbackFeedbackTimer.current = window.setTimeout(() => {
+      setPlaybackFeedback('');
+      playbackFeedbackTimer.current = null;
+    }, 650);
   }
 
   function openVideoMenu(postId: string, clientX: number, clientY: number) {
@@ -1537,8 +1960,9 @@ function ReelsViewer({
     const content = commentText.trim();
     if (!content || sendingComment) return;
     setSendingComment(true);
-    if (await onComment(postId, content)) {
+    if (await onComment(postId, content, replyToCommentId || null)) {
       setCommentText('');
+      setReplyToCommentId('');
       onLoadComments(postId, true);
     }
     setSendingComment(false);
@@ -1554,13 +1978,17 @@ function ReelsViewer({
       <div className="reels-mode-bar" role="group" aria-label="Reel feed">
         <button type="button" className={reelMode === 'forYou' ? 'active' : ''} onClick={() => onReelModeChange('forYou')}>For You</button>
         <button type="button" className={reelMode === 'following' ? 'active' : ''} onClick={() => onReelModeChange('following')}>Following</button>
-        <button type="button" onClick={onResetPreferences}>Reset recommendations</button>
+        <button type="button" className={reelMode === 'trending' ? 'active' : ''} onClick={() => onReelModeChange('trending')}>Trending</button>
+        <button type="button" className={reelMode === 'newest' ? 'active' : ''} onClick={() => onReelModeChange('newest')}>Newest</button>
+        <button type="button" className="reels-feed-options" aria-label="Reel feed options" onClick={() => setFeedbackMenuId(current => current === '__feed' ? '' : '__feed')}><Icon name="more" size={19} /></button>
         {recommendationError && <span className="muted small">{recommendationError}</span>}
       </div>
+      {feedbackMenuId === '__feed' && <aside className="reel-feed-menu" aria-label="Reel feed options"><strong>Feed options</strong><button type="button" onClick={() => { onResetPreferences(); setFeedbackMenuId(''); }}>Reset recommendations</button></aside>}
       <button type="button" className="reels-close" onClick={onClose} aria-label="Close reels">×</button>
       {message && <p role="status" className="reel-status">{message}</p>}
+      {!!photoPosts.length && <section className="reels-photo-discovery" aria-label="Photo posts in discovery"><div className="row"><div><p className="eyebrow">PHOTO DISCOVERY</p><h2>Explore photos</h2></div><span className="muted small">Posts from your feed</span></div><div className="reels-photo-strip">{photoPosts.slice(0, 12).map(post => <ReelsPhotoCard key={post.id} post={post} liked={likedPosts.has(post.id)} saved={savedItems.has(`post:${post.id}`)} following={following.has(post.owner)} own={post.owner === currentUserId} comments={comments[post.id] ?? []} commentsLoaded={commentsLoaded.has(post.id)} commentCount={commentCounts[post.id] ?? '—'} onLoadComments={() => onLoadComments(post.id)} onLike={() => onLike(post)} onSave={() => onSave(post.id)} onShare={() => onShare(post)} onFollow={() => onFollow(post.owner)} onComment={content => onComment(post.id, content)} onOpenProfile={() => onProfile(post.owner, post.id, 0)} onOpenPost={() => onOpenPost(post)} onReport={() => onReport(post)} />)}</div></section>}
       {!reelPosts.length && !(reelMode === 'forYou' && (promotedJobs.length || sponsoredAds.length)) ? (
-        <div className="reels-empty"><h2>No reels yet</h2><p>Upload a video post and it will appear here.</p><button className="button" onClick={onClose}>Go back</button></div>
+        <div className="reels-empty"><h2>{photoPosts.length ? 'No videos in this feed yet' : 'No reels yet'}</h2><p>{photoPosts.length ? 'Photo posts are available above. New videos will appear here.' : 'Upload a video post and it will appear here.'}</p><button className="button" onClick={onClose}>Go back</button></div>
       ) : (
         <div className="reels-scroll" ref={scrollRef}>
           {!reelPosts.length && reelMode === 'forYou' && promotedJobs.slice(0, 10).map(job => <ReelJobCard key={`job-${job.id}`} job={job} onOpen={onOpenJob} />)}
@@ -1580,6 +2008,7 @@ function ReelsViewer({
                 }} onContextMenu={event => handleVideoContextMenu(event, post)} onTouchStart={event => { handleHorizontalGesture(event, 'start'); handleVideoLongPressStart(event, post); }} onTouchMove={handleVideoLongPressMove} onTouchEnd={event => { handleHorizontalGesture(event, 'end'); clearVideoLongPress(); }} onTouchCancel={clearVideoLongPress} onMouseDown={event => handleHorizontalMouse(event, 'start')} onMouseUp={event => handleHorizontalMouse(event, 'end')}>
                   <video
                     className="reel-video"
+                    tabIndex={active ? 0 : -1}
                     src={active || postIndex === activeReelIndex + 1 ? post.media_url ?? undefined : undefined}
                     poster={post.thumbnail_url ?? undefined}
                     playsInline
@@ -1588,11 +2017,12 @@ function ReelsViewer({
                     onPlay={event => {
                       if (!active) return;
                       setIsPlaying(true);
+                      showPlaybackFeedback('play');
                       const count = (playCounts.current.get(post.id) ?? 0) + 1;
                       playCounts.current.set(post.id, count);
                       if (count > 1) onTrack(post.id, 'rewatch', Math.round(event.currentTarget.currentTime * 1000), duration ? event.currentTarget.currentTime / duration * 100 : 0, extractHashtags(post.content)[0] ? `#${extractHashtags(post.content)[0]}` : undefined);
                     }}
-                    onPause={() => { if (active) setIsPlaying(false); }}
+                    onPause={() => { if (active) { setIsPlaying(false); showPlaybackFeedback('pause'); } }}
                     onLoadedMetadata={event => {
                       if (!active) return;
                       setDuration(event.currentTarget.duration || 0);
@@ -1653,15 +2083,16 @@ function ReelsViewer({
                   {active && videoLoading && !videoError && <div className="reel-loading reel-loading-skeleton" role="status"><span className="sr-only">Loading reel</span><i /></div>}
                   {active && videoError && <div className="reel-loading reel-error" role="alert"><span>{videoError}</span><button type="button" onClick={() => { const video = videoRefs.current.get(post.id); setVideoError(''); setVideoLoading(true); if (video) { video.load(); void video.play().catch(() => undefined); } }}>Retry</button></div>}
                   {active && <div className="reel-volume-control" ref={volumeControlRef}>
-                    <button type="button" className="reel-volume-button" aria-label={muted || volume === 0 ? 'Turn sound on' : 'Volume settings'} aria-expanded={volumeOpen} onClick={toggleReelSound}>
+                    <button type="button" className="reel-volume-button" aria-label={muted || volume === 0 ? 'Turn sound on' : 'Mute reel'} aria-pressed={muted || volume === 0} onClick={toggleReelSound}>
                       <Icon name={muted || volume === 0 ? 'volume-x' : volume < 0.5 ? 'volume-low' : 'volume'} size={19} />
                     </button>
+                    <button type="button" className="reel-volume-settings-button" aria-label="Adjust reel volume" aria-expanded={volumeOpen} onClick={toggleVolumeSlider}>⋯</button>
                     {volumeOpen && <div className="reel-volume-popover" role="group" aria-label="Reel volume control">
                       <input aria-label="Reel volume" type="range" min="0" max="1" step="0.01" value={muted ? 0 : volume} onChange={event => updateReelVolume(Number(event.target.value))} />
                       <output>{Math.round((muted ? 0 : volume) * 100)}%</output>
                     </div>}
                   </div>}
-                  {active && !isPlaying && !videoError && <button className="reel-play" onClick={() => togglePlayback(post.id)} aria-label="Play reel">▶</button>}
+                  {active && playbackFeedback && !videoError && <span key={`${post.id}-${playbackFeedback}`} className={`reel-play-feedback ${playbackFeedback}`} aria-hidden="true">{playbackFeedback === 'play' ? <Icon name="play" size={30} /> : <span className="pause-feedback-glyph">Ⅱ</span>}</span>}
                   {heartBurst?.postId === post.id && <span key={heartBurst.id} className="reel-heart-burst" style={{ left: heartBurst.x, top: heartBurst.y }} aria-hidden="true">♥</span>}
                   <div className="reel-player-controls">
                     <div className="reel-control-row">
@@ -1703,11 +2134,12 @@ function ReelsViewer({
                   <div className="reel-caption">
                     <button className="identity-button reel-creator" onClick={() => openCreator(post)}>
                       <Avatar name={post.owner_name} src={post.owner_avatar_url} />
-                      <strong>{post.owner_name} <VerifiedMark badge={post.owner_verification_badge} /></strong>
+                      <strong>{post.owner_name} <VerifiedMark badge={post.owner_verification_badge} />{post.owner_username && <span className="reel-creator-username"> @{post.owner_username}</span>}</strong>
                     </button>
-                    <p>{post.content}</p>
+                    <p className={expandedCaptionId === post.id ? 'expanded' : ''} onClick={() => setExpandedCaptionId(id => id === post.id ? '' : post.id)}>{post.content}{post.content.length > 100 && <button type="button" className="caption-expand" onClick={event => { event.stopPropagation(); setExpandedCaptionId(id => id === post.id ? '' : post.id); }}>{expandedCaptionId === post.id ? ' less' : ' more'}</button>}</p>
                   </div>
                 </div>
+                <div className="reel-nav-arrows" aria-label="Reel navigation"><button type="button" onClick={() => scrollToReel(-1)} disabled={postIndex === 0} aria-label="Previous reel"><Icon name="arrow-up" size={22} /></button><button type="button" onClick={() => scrollToReel(1)} disabled={postIndex >= reelPosts.length - 1 && !hasMoreReels} aria-label="Next reel"><Icon name="arrow-down" size={22} /></button></div>
                 <div className="reel-action-rail">
                   <button type="button" className="reel-creator-action" onClick={() => openCreator(post)} aria-label={`View ${post.owner_name} profile`}><Avatar name={post.owner_name} src={post.owner_avatar_url} /></button>
                   <button className={likedPosts.has(post.id) ? 'reel-action active' : 'reel-action'} onClick={() => onLike(post)} aria-label="Like reel">♥<span>{post.like_count}</span></button>
@@ -1716,7 +2148,7 @@ function ReelsViewer({
                   <button className={isReposted ? 'reel-action active' : 'reel-action'} onClick={() => onRepost(post.id)} aria-label="Repost reel">⟳<span>{isReposted ? 'Reposted' : `Repost${repostCount ? ` · ${repostCount}` : ''}`}</span></button>
                   <span className="reel-views" aria-label={`${post.view_count} views`}>◉ {post.view_count}</span>
                   <button type="button" className={savedItems.has(`post:${post.id}`) ? 'reel-action active' : 'reel-action'} aria-pressed={savedItems.has(`post:${post.id}`)} onClick={() => onSave(post.id)} aria-label={savedItems.has(`post:${post.id}`) ? 'Unsave reel' : 'Save reel'}>♡<span>{savedItems.has(`post:${post.id}`) ? 'Saved' : 'Save'}</span></button>
-                  {post.owner !== currentUserId && <button className="reel-follow" onClick={() => onFollow(post.owner)}>{following.has(post.owner) ? 'Following' : 'Follow'}</button>}
+                  {post.owner !== currentUserId && <button className={`reel-follow ${following.has(post.owner) || pendingFollowTargets.has(post.owner) ? 'following' : ''}`} onClick={() => onFollow(post.owner)}>{following.has(post.owner) ? 'Following' : pendingFollowTargets.has(post.owner) ? 'Requested' : 'Follow'}</button>}
                   <button type="button" className="reel-more-button" aria-label="More reel options" aria-expanded={feedbackMenuId === post.id} onClick={() => setFeedbackMenuId(current => current === post.id ? '' : post.id)}>•••</button>
                 </div>
                 {feedbackMenuId === post.id && <aside className="reel-feedback-menu" aria-label="Recommendation controls">
@@ -1726,6 +2158,7 @@ function ReelsViewer({
                   <button type="button" onClick={() => { onShare(post); setFeedbackMenuId(''); }}>Share reel</button>
                   <button type="button" aria-pressed={savedItems.has(`post:${post.id}`)} onClick={() => { onSave(post.id); setFeedbackMenuId(''); }}>{savedItems.has(`post:${post.id}`) ? 'Remove from saved' : 'Save reel'}</button>
                   <button type="button" onClick={() => { onCopyLink(post); setFeedbackMenuId(''); }}>Copy reel link</button>
+                  <button type="button" onClick={() => { onOpenContentPreferences(); setFeedbackMenuId(''); }}>Content preferences</button>
                   {post.owner !== currentUserId && <button type="button" onClick={() => { onReport(post); setFeedbackMenuId(''); }}>Report reel</button>}
                   {post.owner !== currentUserId && <button type="button" className="danger" onClick={() => { onBlock(post.owner); setFeedbackMenuId(''); }}>Block creator</button>}
                   {post.owner !== currentUserId && following.has(post.owner) && <button type="button" onClick={() => { onFollow(post.owner); setFeedbackMenuId(''); }}>Unfollow creator</button>}
@@ -1739,13 +2172,13 @@ function ReelsViewer({
                   <aside className="reel-comments">
                     <div className="row"><strong>Comments</strong><button type="button" className="icon-button" aria-label="Close comments" onClick={() => setCommentPostId('')}>×</button></div>
                     <div className="reel-comment-list">
-                      {postComments.map(item => <p className="comment" key={item.id}><strong>{item.owner_name} <VerifiedMark badge={item.owner_verification_badge} /></strong> {item.content}</p>)}
+                      {postComments.filter(item => !item.parent_id).map(item => <div className="reel-comment-thread" key={item.id}><p className="comment"><strong>{item.owner_name} <VerifiedMark badge={item.owner_verification_badge} /></strong> {item.content}{item.owner === currentUserId && <button type="button" className="text-button" onClick={() => onDeleteComment(post.id, item.id)}>Delete</button>}</p>{postComments.filter(reply => reply.parent_id === item.id).map(reply => <p className="comment reel-comment-reply" key={reply.id}><strong>{reply.owner_name} <VerifiedMark badge={reply.owner_verification_badge} /></strong> {reply.content}{reply.owner === currentUserId && <button type="button" className="text-button" onClick={() => onDeleteComment(post.id, reply.id)}>Delete</button>}</p>)}<button type="button" className="text-button" onClick={() => { setReplyToCommentId(item.id); setCommentText(`@${item.owner_name} `); }}>Reply</button></div>)}
                       {!postComments.length && !commentsLoading.has(post.id) && <p className="muted small">Be the first to comment.</p>}
                       {commentsLoading.has(post.id) && <p className="muted small">Loading comments…</p>}
                       {commentsLoaded.has(post.id) && commentsHaveMore[post.id] && <button type="button" className="text-button self-start" onClick={() => onLoadComments(post.id)} disabled={commentsLoading.has(post.id)}>{commentsLoading.has(post.id) ? 'Loading…' : 'Load more comments'}</button>}
                     </div>
                     <form className="inline-form" onSubmit={event => void submitReelComment(event, post.id)}>
-                      <input value={commentText} onChange={event => setCommentText(event.target.value)} placeholder="Write a comment" maxLength={1000} />
+                      <input value={commentText} onChange={event => setCommentText(event.target.value)} placeholder={replyToCommentId ? 'Write a reply' : 'Write a comment'} maxLength={1000} />
                       <button className="button button-small" disabled={sendingComment || !commentText.trim()}>{sendingComment ? 'Sending…' : 'Send'}</button>
                     </form>
                   </aside>
@@ -1855,7 +2288,7 @@ function ContentPreferencesPanel({ db, userId }: { db: SupabaseClient | null; us
 }
 
 function CreateDialog({
-  kind, busy, message, sharedReel = null, editingPost = null, initialDraft = null, initialStep = 0,
+  kind, busy, message, sharedReel = null, editingPost = null, initialDraft = null, initialStep = 0, initialContent = '', uploadIntent = null,
   onClose, onSubmit, onClearMessage, onSavePostDraft,
 }: {
   kind: CreateKind;
@@ -1865,6 +2298,8 @@ function CreateDialog({
   editingPost?: Post | null;
   initialDraft?: PostDraft | null;
   initialStep?: number;
+  initialContent?: string;
+  uploadIntent?: 'image' | 'video' | null;
   onClose: () => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onClearMessage: () => void;
@@ -1872,6 +2307,8 @@ function CreateDialog({
 }) {
   const [selectedMedia, setSelectedMedia] = useState<File[]>([]);
   const [selectedCameraMedia, setSelectedCameraMedia] = useState<File[]>([]);
+  const [selectedStoryMedia, setSelectedStoryMedia] = useState<File | null>(null);
+  const [cameraTarget, setCameraTarget] = useState<'post' | 'story' | null>(null);
   const [selectedCover, setSelectedCover] = useState<File | null>(null);
   const [savedMedia, setSavedMedia] = useState<DraftMedia[]>(initialDraft?.media ?? []);
   const [savedCoverUrl, setSavedCoverUrl] = useState(initialDraft?.cover_url ?? null);
@@ -1883,6 +2320,7 @@ function CreateDialog({
   const draftSavingRef = useRef(false);
   const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
+  const videoInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const coverInputRef = useRef<HTMLInputElement>(null);
   const storyGalleryInputRef = useRef<HTMLInputElement>(null);
@@ -1891,6 +2329,16 @@ function CreateDialog({
   const previewUrls = useMemo(() => allSelectedMedia.map(file => URL.createObjectURL(file)), [selectedMedia, selectedCameraMedia]);
   useEffect(() => () => previewUrls.forEach(url => URL.revokeObjectURL(url)), [previewUrls]);
   useEffect(() => { onClearMessage(); }, [kind, onClearMessage]);
+  useEffect(() => {
+    if (kind !== 'post' || !uploadIntent) return;
+    const timer = window.setTimeout(() => (uploadIntent === 'image' ? galleryInputRef.current : videoInputRef.current)?.click(), 0);
+    return () => window.clearTimeout(timer);
+  }, [kind, uploadIntent]);
+  useEffect(() => {
+    if (kind !== 'post' || !initialContent || !formRef.current) return;
+    const caption = formRef.current.elements.namedItem('content');
+    if (caption instanceof HTMLTextAreaElement && !caption.value) caption.value = initialContent;
+  }, [initialContent, kind]);
   const option = createOptions.find(item => item.kind === kind);
   const isPost = kind === 'post';
   const isStory = kind === 'story';
@@ -1901,7 +2349,9 @@ function CreateDialog({
     : [];
   const draftPreviewMedia = [...savedMedia.map(item => ({ url: item.url, type: item.media_type, name: item.name, thumbnail: item.thumbnail_url ?? null })), ...existingPostMedia.map((url, index) => ({ url, type: editingPost?.media_type ?? 'image', name: `Current media ${index + 1}`, thumbnail: editingPost?.thumbnail_url ?? null }))];
   const coverPreviewUrl = useMemo(() => selectedCover ? URL.createObjectURL(selectedCover) : '', [selectedCover]);
+  const storyPreviewUrl = useMemo(() => selectedStoryMedia ? URL.createObjectURL(selectedStoryMedia) : '', [selectedStoryMedia]);
   useEffect(() => () => { if (coverPreviewUrl) URL.revokeObjectURL(coverPreviewUrl); }, [coverPreviewUrl]);
+  useEffect(() => () => { if (storyPreviewUrl) URL.revokeObjectURL(storyPreviewUrl); }, [storyPreviewUrl]);
 
   async function saveDraftNow() {
     if (!isPost || editingPost || !onSavePostDraft || draftSavingRef.current || !formRef.current) return;
@@ -1955,6 +2405,7 @@ function CreateDialog({
 
 
   return (
+    <>
     <div className="modal-backdrop" onMouseDown={onClose}>
       <form ref={formRef} className={`card modal create-dialog ${isPost ? 'create-post-dialog' : ''}`} onChange={scheduleDraftAutosave} onSubmit={event => {
         if (isPost && postStep < 4) { event.preventDefault(); setPostStep(step => Math.min(4, step + 1)); return; }
@@ -1971,9 +2422,10 @@ function CreateDialog({
             <div className="create-post-stepper" aria-label="Post creation steps">{['Media', 'Details', 'Audience', 'Options', 'Publish'].map((step, index) => <button type="button" key={step} className={postStep === index ? 'active' : postStep > index ? 'complete' : ''} onClick={() => setPostStep(index)}><span>{index + 1}</span>{step}</button>)}</div>
             <fieldset className="create-post-step" hidden={postStep !== 0}>
               <legend>Select media</legend>
-              <div className="composer-media-actions"><button type="button" className="composer-media-button" onClick={() => galleryInputRef.current?.click()}><Icon name="plus"/> Add photos or video</button><button type="button" className="composer-media-button" onClick={() => cameraInputRef.current?.click()}><Icon name="camera"/> Take a photo</button></div>
-              <input ref={galleryInputRef} className="composer-file-input" type="file" name="media" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" multiple onChange={event => setSelectedMedia(Array.from(event.currentTarget.files ?? []))} aria-label="Choose photos or video from gallery" />
-              <input ref={cameraInputRef} className="composer-file-input" type="file" name="camera_media" accept="image/*" capture="environment" onChange={event => setSelectedCameraMedia(Array.from(event.currentTarget.files ?? []))} aria-label="Take a photo with camera" />
+              <div className="composer-media-actions"><button type="button" className="composer-media-button" onClick={() => galleryInputRef.current?.click()}><Icon name="camera"/> Add photos</button><button type="button" className="composer-media-button" onClick={() => videoInputRef.current?.click()}><Icon name="clapperboard"/> Add video</button><button type="button" className="composer-media-button" onClick={() => setCameraTarget('post')}><Icon name="camera"/> Open camera</button></div>
+              <input ref={galleryInputRef} className="composer-file-input" type="file" name="media" accept="image/jpeg,image/png,image/webp,image/gif" multiple onChange={event => { setSelectedMedia(Array.from(event.currentTarget.files ?? [])); setSelectedCameraMedia([]); if (cameraInputRef.current) cameraInputRef.current.value = ''; if (videoInputRef.current) videoInputRef.current.value = ''; }} aria-label="Choose photos from gallery" />
+            <input ref={videoInputRef} className="composer-file-input" type="file" name="video_media" accept="video/mp4,video/webm" onChange={event => { setSelectedMedia(Array.from(event.currentTarget.files ?? [])); setSelectedCameraMedia([]); if (galleryInputRef.current) galleryInputRef.current.value = ''; if (cameraInputRef.current) cameraInputRef.current.value = ''; }} aria-label="Choose a video from gallery" />
+              <input ref={cameraInputRef} className="composer-file-input" type="file" name="camera_media" accept="image/*" capture="environment" onChange={event => { setSelectedCameraMedia(Array.from(event.currentTarget.files ?? [])); setSelectedMedia([]); if (galleryInputRef.current) galleryInputRef.current.value = ''; if (videoInputRef.current) videoInputRef.current.value = ''; }} aria-label="Take a photo with camera" />
               <p className="muted tiny composer-media-hint">Choose up to 10 photos, or one MP4/WebM video. Select again to replace your selection.</p>
               {(draftPreviewMedia.length > 0 || allSelectedMedia.length > 0) && <div className="media-upload-previews" aria-label="Post media preview">
                 {draftPreviewMedia.map((item, index) => <div className="create-media-preview" key={`${item.url}-${index}`}>
@@ -2023,10 +2475,11 @@ function CreateDialog({
           <>
             {sharedReel && <div className="story-reel-share-preview">{sharedReel.thumbnail_url ? <SignedImage src={sharedReel.thumbnail_url} alt="Reel preview"/> : sharedReel.media_url && <SignedVideo src={sharedReel.media_url} muted playsInline preload="metadata"/>}<span><strong>{sharedReel.owner_name}</strong><small>Original Reel</small><small>{sharedReel.content}</small></span></div>}
             <label className="field-label">Story text (optional)<textarea name="caption" placeholder="Add a status or caption…" maxLength={500} rows={3} /></label>
-            {!sharedReel && <div className="composer-media-actions"><button type="button" className="composer-media-button" onClick={() => storyGalleryInputRef.current?.click()}><Icon name="plus"/> Choose story media</button><button type="button" className="composer-media-button" onClick={() => storyCameraInputRef.current?.click()}><Icon name="camera"/> Capture story</button></div>}
+            {!sharedReel && <div className="composer-media-actions"><button type="button" className="composer-media-button" onClick={() => storyGalleryInputRef.current?.click()}><Icon name="plus"/> Choose story media</button><button type="button" className="composer-media-button" onClick={() => setCameraTarget('story')}><Icon name="camera"/> Open camera</button></div>}
             {!sharedReel && <>
-            <input ref={storyGalleryInputRef} className="composer-file-input" type="file" name="story_media" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" aria-label="Choose story photo or video" />
-            <input ref={storyCameraInputRef} className="composer-file-input" type="file" name="story_camera" accept="image/*" capture="environment" aria-label="Take a story photo with camera" />
+            <input ref={storyGalleryInputRef} className="composer-file-input" type="file" name="story_media" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" onChange={event => { const file = event.currentTarget.files?.[0] ?? null; setSelectedStoryMedia(file); if (storyCameraInputRef.current) storyCameraInputRef.current.value = ''; }} aria-label="Choose story photo or video" />
+            <input ref={storyCameraInputRef} className="composer-file-input" type="file" name="story_camera" accept="image/*,video/mp4,video/webm" capture="environment" onChange={event => { const file = event.currentTarget.files?.[0] ?? null; setSelectedStoryMedia(file); if (storyGalleryInputRef.current) storyGalleryInputRef.current.value = ''; }} aria-label="Take a story photo with camera" />
+            {selectedStoryMedia && <div className="create-media-preview story-create-preview">{selectedStoryMedia.type.startsWith('video/') ? <video src={storyPreviewUrl} controls playsInline preload="metadata" /> : <img src={storyPreviewUrl} alt="Story preview" />}<button type="button" onClick={() => { setSelectedStoryMedia(null); if (storyGalleryInputRef.current) storyGalleryInputRef.current.value = ''; if (storyCameraInputRef.current) storyCameraInputRef.current.value = ''; }}>Remove</button></div>}
             <p className="muted tiny composer-media-hint">Stories expire after 24 hours. Camera access depends on your device and browser.</p>
             <label className="field-label">Add music / audio (optional)<input type="file" name="story_audio" accept="audio/*" /><span className="muted tiny">Upload audio you have permission to use. Viewers can play it with the story.</span></label>
             </>}
@@ -2059,7 +2512,6 @@ function CreateDialog({
             <input name="city" placeholder="City or Remote" defaultValue="Remote" maxLength={80} />
             {needsPrice && <input name="price" type="number" min="0" step="1" placeholder={kind === 'job' ? 'Monthly pay (Rs, optional)' : 'Price (Rs)'} required={kind !== 'job'} />}
             {kind === 'job' && <select name="jobType"><option>Full-time</option><option>Part-time</option><option>Internship</option><option>Freelance</option></select>}
-            {kind === 'event' && <input name="eventDate" type="date" />}
           </>
         )}
         <div className="row end">
@@ -2068,7 +2520,138 @@ function CreateDialog({
         </div>
       </form>
     </div>
+    {cameraTarget && <CameraCapture onClose={() => setCameraTarget(null)} onFallback={() => (cameraTarget === 'story' ? storyCameraInputRef.current : cameraInputRef.current)?.click()} onCapture={file => {
+      if (cameraTarget === 'story') {
+        setSelectedStoryMedia(file);
+        if (storyCameraInputRef.current) {
+          const transfer = new DataTransfer(); transfer.items.add(file); storyCameraInputRef.current.files = transfer.files;
+          if (storyGalleryInputRef.current) storyGalleryInputRef.current.value = '';
+        }
+      } else {
+        setSelectedCameraMedia([file]); setSelectedMedia([]);
+        if (cameraInputRef.current) { const transfer = new DataTransfer(); transfer.items.add(file); cameraInputRef.current.files = transfer.files; }
+        if (galleryInputRef.current) galleryInputRef.current.value = '';
+        if (videoInputRef.current) videoInputRef.current.value = '';
+      }
+      setCameraTarget(null);
+    }} />}
+    </>
   );
+}
+
+function CameraCapture({ onClose, onCapture, onFallback }: { onClose: () => void; onCapture: (file: File) => void; onFallback: () => void }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const recordingAudioRef = useRef<MediaStream | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordingTimerRef = useRef<number | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const mountedRef = useRef(true);
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('environment');
+  const [streamReady, setStreamReady] = useState(false);
+  const [error, setError] = useState('');
+  const [recording, setRecording] = useState(false);
+  const [preview, setPreview] = useState<File | null>(null);
+  const previewUrl = useMemo(() => preview ? URL.createObjectURL(preview) : '', [preview]);
+  useEffect(() => () => { if (previewUrl) URL.revokeObjectURL(previewUrl); }, [previewUrl]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (recordingTimerRef.current) window.clearTimeout(recordingTimerRef.current);
+      if (recorderRef.current?.state === 'recording') recorderRef.current.stop();
+      recordingAudioRef.current?.getTracks().forEach(track => track.stop());
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    setStreamReady(false);
+    setError('');
+    if (!window.isSecureContext && location.hostname !== 'localhost') {
+      setError('Camera access requires HTTPS. You can still choose media from your device.');
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError('This browser does not support camera access. Choose media from your device instead.');
+      return;
+    }
+    void navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: facingMode } }, audio: false }).then(stream => {
+      if (cancelled) { stream.getTracks().forEach(track => track.stop()); return; }
+      streamRef.current = stream;
+      if (videoRef.current) videoRef.current.srcObject = stream;
+      setStreamReady(true);
+    }).catch(reason => {
+      const name = reason instanceof DOMException ? reason.name : '';
+      setError(name === 'NotAllowedError' || name === 'SecurityError'
+        ? 'Camera permission was denied. Allow camera access in your browser settings, or choose media from your device.'
+        : name === 'NotFoundError' || name === 'DevicesNotFoundError'
+          ? 'No camera was found on this device. Choose media from your device instead.'
+          : name === 'NotReadableError' || name === 'TrackStartError'
+            ? 'The camera is busy in another app. Close that app and try again.'
+            : 'The camera could not be opened. Choose media from your device instead.');
+    });
+    return () => {
+      cancelled = true;
+      streamRef.current?.getTracks().forEach(track => track.stop());
+      streamRef.current = null;
+      setStreamReady(false);
+    };
+  }, [facingMode]);
+
+  function capturePhoto() {
+    const video = videoRef.current;
+    if (!video?.videoWidth || !video.videoHeight) { setError('The camera preview is not ready yet.'); return; }
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+    const context = canvas.getContext('2d');
+    if (!context) { setError('Could not capture a photo from this camera.'); return; }
+    context.drawImage(video, 0, 0);
+    canvas.toBlob(blob => {
+      if (!blob) { setError('Could not capture a photo from this camera.'); return; }
+      setPreview(new File([blob], `trelqo-camera-${Date.now()}.jpg`, { type: 'image/jpeg' }));
+    }, 'image/jpeg', .92);
+  }
+
+  async function startRecording() {
+    const stream = streamRef.current;
+    if (!stream || !window.MediaRecorder) { setError('Video recording is not supported by this browser. You can still capture a photo or choose a video file.'); return; }
+    const mimeType = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'].find(type => MediaRecorder.isTypeSupported(type));
+    if (!mimeType) { setError('This browser cannot record a supported video format. Choose a video file instead.'); return; }
+    chunksRef.current = [];
+    let recordingStream = stream;
+    try {
+      recordingAudioRef.current = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      recordingStream = new MediaStream([...stream.getVideoTracks(), ...recordingAudioRef.current.getAudioTracks()]);
+    } catch {
+      setError('Microphone access was unavailable; recording video without sound.');
+    }
+    const recorder = new MediaRecorder(recordingStream, { mimeType });
+    recorderRef.current = recorder;
+    recorder.ondataavailable = event => { if (event.data.size) chunksRef.current.push(event.data); };
+    recorder.onstop = () => {
+      const blob = new Blob(chunksRef.current, { type: mimeType });
+      if (mountedRef.current) setPreview(new File([blob], `trelqo-camera-${Date.now()}.${mimeType.includes('mp4') ? 'mp4' : 'webm'}`, { type: mimeType.split(';')[0] }));
+      chunksRef.current = [];
+      recordingAudioRef.current?.getTracks().forEach(track => track.stop());
+      recordingAudioRef.current = null;
+    };
+    recorder.start(); setRecording(true); setError('');
+    recordingTimerRef.current = window.setTimeout(() => { if (recorder.state === 'recording') { recorder.stop(); setRecording(false); setError('Video recording reached the 60 second limit.'); } }, 60_000);
+  }
+
+  function stopRecording() { if (recordingTimerRef.current) window.clearTimeout(recordingTimerRef.current); if (recorderRef.current?.state === 'recording') { recorderRef.current.stop(); setRecording(false); } }
+
+  return <div className="modal-backdrop camera-capture-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+    <section className="modal card camera-capture-dialog" role="dialog" aria-modal="true" aria-label="Camera" onMouseDown={event => event.stopPropagation()}>
+      <div className="profile-section-heading"><div><p className="eyebrow">TRELQO CAMERA</p><h2>Capture media</h2></div><button type="button" className="icon-button" aria-label="Close camera" onClick={onClose}><Icon name="close"/></button></div>
+      {preview ? <div className="camera-capture-preview">{preview.type.startsWith('video/') ? <video src={previewUrl} controls playsInline /> : <img src={previewUrl} alt="Captured preview" />}<div className="row end"><button type="button" className="button button-outline" onClick={() => setPreview(null)}>Retake</button><button type="button" className="button" onClick={() => onCapture(preview)}>Use this media</button></div></div> : <>
+        {error ? <div className="camera-capture-error" role="status">{error}<button type="button" className="button button-outline button-small" onClick={() => { onClose(); onFallback(); }}>Use device camera or gallery</button></div> : <video ref={videoRef} className="camera-live-preview" autoPlay muted playsInline />}
+        <div className="camera-capture-actions"><button type="button" className="button button-outline" disabled={recording} onClick={() => setFacingMode(mode => mode === 'environment' ? 'user' : 'environment')}>Switch camera</button><button type="button" className="button" disabled={!streamReady || recording} onClick={capturePhoto}>Take photo</button>{recording ? <button type="button" className="button button-danger" onClick={stopRecording}>Stop recording</button> : <button type="button" className="button button-outline" disabled={!streamReady} onClick={startRecording}>Record video</button>}</div>
+        <p className="muted small">Camera access needs permission and HTTPS, except on localhost. Video recording uses the camera video stream.</p>
+      </>}
+    </section>
+  </div>;
 }
 
 function HomeDiscoveryRail({
@@ -2157,8 +2740,12 @@ export default function Page() {
   const [profileFromReels, setProfileFromReels] = useState(false);
   const profileSwipeStart = useRef<{ x: number; y: number } | null>(null);
   const profileMouseSwipeStart = useRef<{ x: number; y: number } | null>(null);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
   const [sidebarCreateOpen, setSidebarCreateOpen] = useState(false);
+  const [sidebarMoreOpen, setSidebarMoreOpen] = useState(false);
+  const [floatingMessagesOpen, setFloatingMessagesOpen] = useState(false);
+  const [floatingMessagesSearch, setFloatingMessagesSearch] = useState('');
+  const [floatingChatConversationId, setFloatingChatConversationId] = useState('');
   const [sidebarPreferenceLoaded, setSidebarPreferenceLoaded] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -2206,6 +2793,15 @@ export default function Page() {
   const [privacySaving, setPrivacySaving] = useState(false);
   const [signingUp, setSigningUp] = useState(false);
   const [passwordRecovery, setPasswordRecovery] = useState(false);
+  const [mfaCheckPending, setMfaCheckPending] = useState(false);
+  const [mfaRequired, setMfaRequired] = useState(false);
+  const [mfaFactorId, setMfaFactorId] = useState('');
+  const [mfaTotpFactorId, setMfaTotpFactorId] = useState('');
+  const [mfaFactorType, setMfaFactorType] = useState<'totp' | 'recovery_code'>('totp');
+  const [mfaRecoveryFactorId, setMfaRecoveryFactorId] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
+  const [mfaError, setMfaError] = useState('');
+  const [mfaBusy, setMfaBusy] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
@@ -2233,6 +2829,16 @@ export default function Page() {
   const [accountBusy, setAccountBusy] = useState(false);
   const [unconfirmedEmail, setUnconfirmedEmail] = useState('');
   const [search, setSearch] = useState('');
+  const [recentSearches, setRecentSearches] = useState<string[]>([]);
+  const [searchResultPost, setSearchResultPost] = useState<Post | null>(null);
+  const [searchResultReelPost, setSearchResultReelPost] = useState<Post | null>(null);
+  const [searchResultProductId, setSearchResultProductId] = useState('');
+  const [searchResultServiceId, setSearchResultServiceId] = useState('');
+  const [screenTimeLiveStart, setScreenTimeLiveStart] = useState<number | null>(null);
+  useEffect(() => {
+    if (currentPath !== '/marketplace') setSearchResultProductId('');
+    if (currentPath !== '/services') setSearchResultServiceId('');
+  }, [currentPath]);
   const [exploreSearchOpen, setExploreSearchOpen] = useState(false);
   useEffect(() => {
     if (!session || search.trim().length < 2) return;
@@ -2240,6 +2846,7 @@ export default function Page() {
     return () => window.clearTimeout(timer);
   }, [search, session?.user.id, recordRecommendationEvent]);
   const [createKind, setCreateKind] = useState<CreateKind | null>(null);
+  const [reportRequest, setReportRequest] = useState<{ targetType: 'user' | 'post' | 'reel' | 'comment' | 'product' | 'service' | 'job' | 'message'; targetId: string; reportedUserId: string | null } | null>(null);
   const [storyReelPost, setStoryReelPost] = useState<Post | null>(null);
   const [editingPost, setEditingPost] = useState<Post | null>(null);
   const [postEditorStep, setPostEditorStep] = useState(0);
@@ -2289,7 +2896,15 @@ export default function Page() {
   const [reelPosts, setReelPosts] = useState<Post[]>([]);
   const [reelJobs, setReelJobs] = useState<JobRecord[]>([]);
   const [jobTargetId, setJobTargetId] = useState('');
-  const [reelMode, setReelMode] = useState<'forYou' | 'following'>('forYou');
+  const [reelMode, setReelMode] = useState<'forYou' | 'following' | 'trending' | 'newest'>('forYou');
+  const [homeFeedMode, setHomeFeedMode] = useState<'newest' | 'trending' | 'following'>('newest');
+  const [homeComposerText, setHomeComposerText] = useState('');
+  const [homeEmojiOpen, setHomeEmojiOpen] = useState(false);
+  const [postUploadIntent, setPostUploadIntent] = useState<'image' | 'video' | null>(null);
+  const [homeFollowingPosts, setHomeFollowingPosts] = useState<Post[]>([]);
+  const [loadingHomeFollowing, setLoadingHomeFollowing] = useState(false);
+  const [hasMoreHomeFollowing, setHasMoreHomeFollowing] = useState(false);
+  const [homeFollowingError, setHomeFollowingError] = useState('');
   const [exploreFeedMode, setExploreFeedMode] = useState<'forYou' | 'trending' | 'following'>('forYou');
   const [loadingMoreFeed, setLoadingMoreFeed] = useState(false);
   const [feedPageError, setFeedPageError] = useState('');
@@ -2319,6 +2934,7 @@ export default function Page() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeConversation, setActiveConversation] = useState('');
   const [messages, setMessages] = useState<Message[]>([]);
+  const [sharedPostDetails, setSharedPostDetails] = useState<Record<string, Post>>({});
   const [messagesReady, setMessagesReady] = useState(false);
   const [hasOlderMessages, setHasOlderMessages] = useState(false);
   const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
@@ -2350,6 +2966,23 @@ export default function Page() {
   const [shareRecipientsLoading, setShareRecipientsLoading] = useState(false);
   const [messageBusy, setMessageBusy] = useState(false);
   const [conversationMembers, setConversationMembers] = useState<ConversationMember[]>([]);
+  const [conversationUserSettings, setConversationUserSettings] = useState<Record<string, { muted_messages: boolean; muted_calls: boolean; theme: string; cleared_at: string | null; hidden_at: string | null }>>({});
+  const [conversationNicknames, setConversationNicknames] = useState<{ setter_user_id: string; target_user_id: string; nickname: string }[]>([]);
+  const [chatDetailsOpen, setChatDetailsOpen] = useState(false);
+  const [chatMenuOpen, setChatMenuOpen] = useState(false);
+  const [messageSelectionMode, setMessageSelectionMode] = useState(false);
+  const [selectedMessageIds, setSelectedMessageIds] = useState<Set<string>>(new Set());
+  const [hiddenMessageIds, setHiddenMessageIds] = useState<Set<string>>(new Set());
+  const [forwardRecipientIds, setForwardRecipientIds] = useState<Set<string>>(new Set());
+  const [forwardSearch, setForwardSearch] = useState('');
+  const [forwardPeople, setForwardPeople] = useState<MessageProfile[]>([]);
+  const [forwardingBusy, setForwardingBusy] = useState(false);
+  const [forwardNote, setForwardNote] = useState('');
+  const [forwardContactUserId, setForwardContactUserId] = useState('');
+  const [nicknameTargetId, setNicknameTargetId] = useState('');
+  const [nicknameDraft, setNicknameDraft] = useState('');
+  const [nicknameEditorOpen, setNicknameEditorOpen] = useState(false);
+  const [reportTarget, setReportTarget] = useState<{ userId: string; messageId?: string } | null>(null);
   const [messageReactions, setMessageReactions] = useState<MessageReaction[]>([]);
   const [messageReceipts, setMessageReceipts] = useState<MessageReceipt[]>([]);
   const [typingMember, setTypingMember] = useState('');
@@ -2365,13 +2998,17 @@ export default function Page() {
   const [activeVoiceId, setActiveVoiceId] = useState('');
   const [voicePlaybackRate, setVoicePlaybackRate] = useState(1);
   const [attachmentUploading, setAttachmentUploading] = useState(false);
+  const [attachmentUploadProgress, setAttachmentUploadProgress] = useState(0);
   const [forwardMessageId, setForwardMessageId] = useState('');
   const [messagePrivacy, setMessagePrivacy] = useState<'everyone' | 'followers' | 'following' | 'nobody'>('everyone');
   const [appLanguage, setAppLanguage] = useState('en');
   const [settingsSearch, setSettingsSearch] = useState('');
   const [settingsActiveCategory, setSettingsActiveCategory] = useState('settings-privacy');
   const [blockedUsers, setBlockedUsers] = useState<MessageProfile[]>([]);
+  const searchBlockedUserIds = useMemo(() => new Set(blockedUsers.map(user => user.id)), [blockedUsers]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const attachmentAbortRef = useRef<AbortController | null>(null);
+  const messageSendingRef = useRef(false);
   const cameraFileInputRef = useRef<HTMLInputElement>(null);
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -2392,6 +3029,7 @@ export default function Page() {
   const reelPostsRef = useRef<Post[]>([]);
   const feedCursorRef = useRef<PageCursor | null>(null);
   const reelCursorRef = useRef<{ time: string; id: string } | null>(null);
+  const reelOffsetRef = useRef(0);
   const profileCursorRef = useRef<PageCursor | null>(null);
   const profileGenerationRef = useRef(0);
   const profileLoadingRef = useRef(false);
@@ -2402,6 +3040,8 @@ export default function Page() {
   const loadingFeedRef = useRef(false);
   const loadingReelsRef = useRef(false);
   const feedSentinelRef = useRef<HTMLDivElement>(null);
+  const homeFollowingCursorRef = useRef<PageCursor | null>(null);
+  const loadingHomeFollowingRef = useRef(false);
   const reelSentinelRef = useRef<HTMLDivElement>(null);
   const missingProfileIdsRef = useRef<Set<string>>(new Set());
   const followBusyRef = useRef<Set<string>>(new Set());
@@ -2482,6 +3122,7 @@ export default function Page() {
     reelPostsRef.current = [];
     feedCursorRef.current = null;
     reelCursorRef.current = null;
+    reelOffsetRef.current = 0;
     setHasMoreFeed(true);
     setHasMoreReels(true);
     setRecommendationError('');
@@ -2519,8 +3160,8 @@ export default function Page() {
     if (!grouped.size) return rows;
     const signed = new Map<string, string>();
     await Promise.all([...grouped].map(async ([bucket, paths]) => {
-      const { data, error } = await db!.storage.from(bucket).createSignedUrls([...paths], 86400);
-      if (!error) (data ?? []).forEach(item => { if (item.path && item.signedUrl) signed.set(`${bucket}:${item.path}`, item.signedUrl); });
+      const rowsByPath = await cachedSignedImageUrls(bucket, paths);
+      rowsByPath.forEach((url, path) => signed.set(`${bucket}:${path}`, url));
     }));
     const sign = (value: string | null | undefined) => {
       if (!value) return value ?? null;
@@ -2653,12 +3294,51 @@ export default function Page() {
     }
   }
 
+  async function checkSessionMfa(nextSession: Session | null) {
+    if (!db || !nextSession) {
+      setMfaRequired(false);
+      setMfaCheckPending(false);
+      return;
+    }
+    setMfaCheckPending(true);
+    setMfaError('');
+    const { data, error } = await db.auth.mfa.getAuthenticatorAssuranceLevel(nextSession.access_token);
+    if (error) {
+      setMfaError(`Two-step verification status could not be checked: ${error.message}`);
+      setMfaRequired(true);
+      setMfaCheckPending(false);
+      return;
+    }
+    if (data.nextLevel === 'aal2' && data.currentLevel !== 'aal2') {
+      const { data: factorData, error: factorError } = await db.auth.mfa.listFactors();
+      const factor = factorData?.all.find(item => item.status === 'verified' && item.factor_type === 'totp')
+        ?? factorData?.all.find(item => item.status === 'verified' && item.factor_type === 'recovery_code');
+      const recoveryFactor = factorData?.all.find(item => item.status === 'verified' && item.factor_type === 'recovery_code');
+      if (factorError || !factor) {
+        setMfaError(factorError?.message ?? 'No verified second factor is available for this account. Contact TRELQO support.');
+        setMfaRequired(true);
+      } else {
+        setMfaFactorId(factor.id);
+        setMfaFactorType(factor.factor_type as 'totp' | 'recovery_code');
+        setMfaRecoveryFactorId(recoveryFactor?.id ?? '');
+        setMfaTotpFactorId(factor.factor_type === 'totp' ? factor.id : '');
+        setMfaRequired(true);
+      }
+    } else {
+      setMfaRequired(false);
+    }
+    setMfaCheckPending(false);
+  }
+
   useEffect(() => {
     const readRoute = () => {
       const params = new URLSearchParams(window.location.search);
-      const route = params.get('view');
-      const path = route && navigation.some(item => item.path === route) ? route : '/';
+      const pathnameRoute = window.location.pathname.replace(/\/+$/, '') || '/';
+      const route = params.get('view') ?? (pathnameRoute.startsWith('/admin/') ? pathnameRoute : null);
+      const adminRoutes = ['/admin/login', '/admin/dashboard', '/admin/users', '/admin/content', '/admin/reports', '/admin/messages', '/admin/rewards', '/admin/subscriptions', '/admin/notifications', '/admin/analytics', '/admin/roles', '/admin/security', '/admin/settings'];
+      const path = route && (navigation.some(item => item.path === route) || adminRoutes.includes(route)) ? route : '/';
       setCurrentPath(path);
+      if (path === '/search') setSearch(params.get('q') ?? '');
       if (path === '/settings') {
         const requestedSection = window.location.hash.slice(1);
         if (settingsCategories.some(category => category.target === `#${requestedSection}`)) setSettingsActiveCategory(requestedSection);
@@ -2667,6 +3347,8 @@ export default function Page() {
       setReelTargetId(path === '/reels' ? params.get('reel') ?? '' : '');
       setReelResumeTime(path === '/reels' ? Math.max(0, Number(params.get('reelTime') ?? 0)) : 0);
       setProfilePostId(path === '/' ? params.get('post') ?? '' : '');
+      setSearchResultProductId(path === '/marketplace' ? params.get('product') ?? '' : '');
+      setSearchResultServiceId(path === '/services' ? params.get('service') ?? '' : '');
       if (path !== '/profile') setProfileFromReels(false);
     };
     readRoute();
@@ -2717,8 +3399,11 @@ export default function Page() {
   }, [currentPath]);
 
   useEffect(() => {
-    try { setSidebarCollapsed(window.localStorage.getItem('trelqo-sidebar-collapsed') === 'true'); }
-    catch { /* Keep the expanded layout if local storage is unavailable. */ }
+    try {
+      const savedPreference = window.localStorage.getItem('trelqo-sidebar-collapsed');
+      setSidebarCollapsed(savedPreference === null ? true : savedPreference === 'true');
+    }
+    catch { setSidebarCollapsed(true); }
     setSidebarPreferenceLoaded(true);
   }, []);
 
@@ -2822,10 +3507,7 @@ export default function Page() {
     setLoading(true);
     const [
       postResult,
-      ownPostResult,
-      reelsResult,
       repostResult,
-      likeResult,
       listingResult,
       legacyServiceResult,
       actionResult,
@@ -2835,36 +3517,48 @@ export default function Page() {
       conversationMemberResult,
       blockedResult,
     ] = await Promise.all([
-      db.from('posts').select('*').order('created_at', { ascending: false }).order('id', { ascending: false }).limit(20),
-      db.from('posts').select('*').eq('owner', userId).order('created_at', { ascending: false }).order('id', { ascending: false }).limit(20),
-      db.from('posts').select('*').eq('media_type', 'video').not('media_url', 'is', null).order('created_at', { ascending: false }).order('id', { ascending: false }).limit(20),
-      db.from('post_reposts').select('post_id,user_id,created_at'),
-      db.from('post_likes').select('post_id,user_id'),
-      db.from('listings').select('*').order('created_at', { ascending: false }).limit(100),
+      db.rpc('get_home_feed_page', { p_before_created_at: null, p_before_post_id: null, p_page_limit: 20 }),
+      db.from('post_reposts').select('post_id,user_id,created_at').eq('user_id', userId),
+      db.from('listings').select('id,owner,kind,title,description,category,city,price,details,created_at').order('created_at', { ascending: false }).limit(100),
       db.from('services').select('id,owner,title,description,price,city,category,created_at').order('created_at', { ascending: false }).limit(50),
       db.from('listing_actions').select('listing_id,action').eq('user_id', userId),
       db.from('saved_items').select('post_id,listing_id').eq('user_id', userId),
       db.from('follows').select('followed').eq('follower', userId),
-      db.from('ad_campaigns').select('*').eq('owner', userId).order('created_at', { ascending: false }),
+      db.from('ad_campaigns').select('id,title,content,budget,audience,status,review_status,media_url,media_type,destination_url,call_to_action,placements,starts_at,ends_at,spent,rejection_reason').eq('owner', userId).order('created_at', { ascending: false }),
       db.from('conversation_members').select('conversation_id,user_id,role,status,inbox_category,last_read_at').eq('user_id', userId),
       db.from('blocked_users').select('blocked_user_id').eq('user_id', userId),
     ]);
 
+    // The paginated RPC was added in migration 040. Keep the initial home feed
+    // discoverable on projects where that RPC is missing or returns no rows by
+    // falling back to the posts table; Postgres RLS still filters private posts.
+    const publicPostFallback = postResult.error || !postResult.data?.length
+      ? await db.from('posts').select('id,owner,content,media_url,media_urls,thumbnail_url,media_type,created_at,like_count,view_count,visibility,allow_download,allow_comments,allow_sharing,allow_repost,hide_like_count,location,alt_text')
+        .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(20)
+      : null;
+    const homeFeedRows = postResult.data?.length
+      ? postResult.data
+      : publicPostFallback?.data ?? [];
+
     if (requestId !== workspaceGenerationRef.current) return;
-    const postLoadFailure = [postResult.error, ownPostResult.error, reelsResult.error].find(Boolean);
+    const postLoadFailure = [
+      (!homeFeedRows.length && publicPostFallback?.error) ? publicPostFallback.error : null,
+      (!homeFeedRows.length && postResult.error) ? postResult.error : null,
+    ].find(Boolean);
     if (postLoadFailure) {
       setMessage(postLoadFailure.message);
       setLoading(false);
       return;
     }
-    let postRows = Array.from(new Map(
-      [...(postResult.data ?? []), ...(ownPostResult.data ?? []), ...(reelsResult.data ?? [])].map(post => [post.id, post]),
+    const feedRows = (homeFeedRows ?? []) as Post[];
+    let postRows = Array.from(new Map<string, Post>(
+      feedRows.map(post => [post.id, post]),
     ).values()).sort((left, right) => right.created_at.localeCompare(left.created_at)) as Omit<Post, 'owner_name' | 'owner_avatar_url' | 'like_count'>[];
-    feedCursorRef.current = pageCursor((postResult.data ?? []) as { id: string; created_at: string }[]);
-    setHasMoreFeed(hasNextPage(postResult.data ?? [], 20));
+    feedCursorRef.current = pageCursor(homeFeedRows as { id: string; created_at: string }[]);
+    setHasMoreFeed(hasNextPage(homeFeedRows, 20));
 
     const failed = [
-      likeResult.error, listingResult.error,
+      listingResult.error,
       actionResult.error, savedResult.error, followResult.error, campaignResult.error,
       conversationMemberResult.error, blockedResult.error,
     ].find(Boolean);
@@ -2883,7 +3577,7 @@ export default function Page() {
     const extraPostIds = [...new Set([...savedPostIds, ...repostedPostIds])]
       .filter(postId => !postRows.some(post => post.id === postId));
     if (extraPostIds.length) {
-      const extraPostsResult = await db.from('posts').select('*').in('id', extraPostIds);
+      const extraPostsResult = await db.from('posts').select('id,owner,content,media_url,media_urls,thumbnail_url,media_type,created_at,like_count,view_count,visibility,allow_download,allow_comments,allow_sharing,allow_repost,hide_like_count,location,alt_text').in('id', extraPostIds);
       if (requestId !== workspaceGenerationRef.current) return;
       if (extraPostsResult.error) setMessage(extraPostsResult.error.message);
       else {
@@ -2893,17 +3587,30 @@ export default function Page() {
       }
     }
 
+    // Count and identify likes only for posts currently in memory. The previous
+    // workspace boot read every like in the database, which grew with platform
+    // activity rather than with the visible feed page.
+    const likeResult = postRows.length
+      ? await db.from('post_likes').select('post_id,user_id').in('post_id', postRows.map(post => post.id))
+      : { data: [], error: null };
+    if (requestId !== workspaceGenerationRef.current) return;
+    if (likeResult.error) {
+      setMessage(likeResult.error.message);
+      setLoading(false);
+      return;
+    }
+
     const listingRows = (listingResult.data ?? []) as Omit<Listing, 'owner_name'>[];
     const legacyRows = (legacyServiceResult.data ?? []) as {
       id: number; owner: string; title: string; description: string; price: number; city: string; category: string; created_at: string;
     }[];
     const memberRows = (conversationMemberResult.data ?? []) as ConversationMember[];
     const conversationIds = memberRows.map(member => member.conversation_id);
-    const [conversationRowsResult, membersResult, latestMessagesResult] = conversationIds.length
+    const [conversationRowsResult, membersResult, conversationSettingsResult] = conversationIds.length
       ? await Promise.all([
         db.from('conversations').select('id,user_a,user_b,listing_id,is_group,title,created_by,created_at').in('id', conversationIds),
         db.from('conversation_members').select('conversation_id,user_id,role,status,inbox_category,last_read_at').in('conversation_id', conversationIds),
-        db.from('messages').select('conversation_id,sender,content,message_type,created_at').in('conversation_id', conversationIds).order('created_at', { ascending: false }).limit(2000),
+        db.from('conversation_user_settings').select('conversation_id,user_id,muted_messages,muted_calls,theme,cleared_at,hidden_at').eq('user_id', userId).in('conversation_id', conversationIds),
       ])
       : [
         { data: [], error: null },
@@ -2911,7 +3618,7 @@ export default function Page() {
         { data: [], error: null },
       ];
     if (requestId !== workspaceGenerationRef.current) return;
-    const conversationQueryError = [conversationRowsResult.error, membersResult.error, latestMessagesResult.error].find(Boolean);
+    const conversationQueryError = [conversationRowsResult.error, membersResult.error].find(Boolean);
     if (conversationQueryError) {
       setMessage(conversationQueryError.message);
       setLoading(false);
@@ -2921,16 +3628,14 @@ export default function Page() {
       id: string; user_a: string; user_b: string; listing_id: string | null; is_group: boolean; title: string; created_by: string | null; created_at: string;
     }[];
     const allMembers = (membersResult.data ?? []) as ConversationMember[];
-    const latestMessages = (latestMessagesResult.data ?? []) as Pick<Message, 'conversation_id' | 'sender' | 'content' | 'message_type' | 'created_at'>[];
-    const conversationsWithIncoming = [...new Set(latestMessages.filter(item => item.sender !== userId).map(item => item.conversation_id))];
-    if (conversationsWithIncoming.length) {
-      const receiptResults = await Promise.all(conversationsWithIncoming.map(conversationId =>
-        db.rpc('mark_conversation_delivered', { target_conversation: conversationId }),
-      ));
-      if (requestId !== workspaceGenerationRef.current) return;
-      const receiptError = receiptResults.find(result => result.error)?.error;
-      if (receiptError) setMessage(receiptError.message);
-    }
+    setConversationMembers(allMembers);
+    if (conversationSettingsResult.error) setMessage(`Some new chat controls need migration 036: ${conversationSettingsResult.error.message}`);
+    const userChatSettings = (conversationSettingsResult.data ?? []) as { conversation_id: string; muted_messages: boolean; muted_calls: boolean; theme: string; cleared_at: string | null; hidden_at: string | null }[];
+    const settingsByConversation = new Map(userChatSettings.map(item => [item.conversation_id, item]));
+    setConversationUserSettings(Object.fromEntries(userChatSettings.map(item => [item.conversation_id, {
+      muted_messages: item.muted_messages, muted_calls: item.muted_calls, theme: item.theme,
+      cleared_at: item.cleared_at, hidden_at: item.hidden_at,
+    }])));
     const otherIds = allMembers.map(member => member.user_id);
     const ids = [...new Set([
       userId,
@@ -3015,11 +3720,7 @@ export default function Page() {
       const ownMember = memberRows.find(member => member.conversation_id === conversation.id);
       const otherMembers = allMembers.filter(member => member.conversation_id === conversation.id && member.user_id !== userId && member.status !== 'declined');
       const otherId = otherMembers[0]?.user_id ?? (conversation.user_a === userId ? conversation.user_b : conversation.user_a);
-      const recent = latestMessages.filter(item => item.conversation_id === conversation.id);
-      const lastMessage = recent[0];
-      const unreadCount = ownMember?.last_read_at
-        ? recent.filter(item => item.sender !== userId && item.created_at > ownMember.last_read_at!).length
-        : recent.filter(item => item.sender !== userId).length;
+      const settings = settingsByConversation.get(conversation.id);
       return {
         id: conversation.id,
         other_id: otherId,
@@ -3035,19 +3736,57 @@ export default function Page() {
         title: conversation.title,
         status: ownMember?.status ?? 'accepted',
         inbox_category: ownMember?.inbox_category ?? 'primary',
-        last_message: lastMessage
-          ? lastMessage.message_type === 'text'
-            ? lastMessage.content
-            : lastMessage.message_type === 'voice'
-              ? 'Sent a voice message'
-              : `Sent a ${lastMessage.message_type}`
-          : '',
-        last_message_at: lastMessage?.created_at ?? conversation.created_at,
-        unread_count: unreadCount,
+        last_message: '',
+        last_message_at: conversation.created_at,
+        unread_count: 0,
+        hidden_at: settings?.hidden_at ?? null,
+        conversation_created_at: conversation.created_at,
       };
-    }).filter(conversation => conversation.status !== 'declined').sort((a, b) => b.last_message_at.localeCompare(a.last_message_at)));
+    }).filter(conversation => conversation.status !== 'declined' && (!conversation.hidden_at || conversation.last_message_at > conversation.hidden_at)).sort((a, b) => b.last_message_at.localeCompare(a.last_message_at)));
     setLoading(false);
   }, []);
+
+  // Inbox previews and unread counts are fetched only after the messaging view
+  // opens. The active conversation still loads its own newest 30 messages below.
+  const inboxPreviewLoadRef = useRef('');
+  useEffect(() => {
+    if (!db || !session || (currentPath !== '/messages' && !floatingMessagesOpen) || !conversations.length) return;
+    const key = `${session.user.id}:${conversations.map(item => item.id).join(',')}`;
+    if (inboxPreviewLoadRef.current === key) return;
+    inboxPreviewLoadRef.current = key;
+    let active = true;
+    void Promise.all(conversations.map(async conversation => {
+      const clearedAt = conversationUserSettings[conversation.id]?.cleared_at ?? '1970-01-01T00:00:00.000Z';
+      const ownMember = conversationMembers.find(member => member.conversation_id === conversation.id && member.user_id === session.user.id);
+      const [lastResult, unreadResult] = await Promise.all([
+        db.from('messages').select('id,conversation_id,sender,content,message_type,created_at')
+          .eq('conversation_id', conversation.id).gt('created_at', clearedAt)
+          .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(1).maybeSingle(),
+        db.from('messages').select('id', { count: 'exact', head: true })
+          .eq('conversation_id', conversation.id).neq('sender', session.user.id)
+          .gt('created_at', ownMember?.last_read_at ?? '1970-01-01T00:00:00.000Z').gt('created_at', clearedAt),
+      ]);
+      if (lastResult.error || unreadResult.error) return null;
+      const last = lastResult.data;
+      return {
+        id: conversation.id,
+        last_message: last ? last.message_type === 'text' ? last.content
+          : last.message_type === 'voice' ? 'Sent a voice message' : `Sent a ${last.message_type}` : '',
+        last_message_at: last?.created_at ?? conversation.last_message_at,
+        unread_count: unreadResult.count ?? 0,
+        incoming: Boolean(last && last.sender !== session.user.id),
+      };
+    })).then(async previews => {
+      if (!active) return;
+      const rows = previews.filter((item): item is NonNullable<typeof item> => Boolean(item));
+      setConversations(current => current.map(item => {
+        const preview = rows.find(row => row.id === item.id);
+        return preview ? { ...item, last_message: preview.last_message, last_message_at: preview.last_message_at, unread_count: preview.unread_count } : item;
+      }).sort((a, b) => b.last_message_at.localeCompare(a.last_message_at)));
+      await Promise.all(rows.filter(item => item.incoming).map(item => db.rpc('mark_conversation_delivered', { target_conversation: item.id })));
+    });
+    return () => { active = false; };
+  }, [currentPath, floatingMessagesOpen, session?.user.id, conversations, conversationUserSettings, conversationMembers]);
 
   useEffect(() => {
     if (!db || !session?.user.id) { setStories([]); return; }
@@ -3065,15 +3804,21 @@ export default function Page() {
     setLoadingMoreFeed(true);
     setFeedPageError('');
     try {
-      let query = db.from('posts').select('*')
-        .order('created_at', { ascending: false })
-        .order('id', { ascending: false })
-        .limit(20);
       const cursor = feedCursorRef.current ?? { created_at: current[current.length - 1].created_at, id: current[current.length - 1].id };
-      query = query.or(`created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.lt.${cursor.id})`);
-      const { data, error } = await query;
-      if (error) throw error;
-      const rows = (data ?? []) as Post[];
+      const { data, error } = await db.rpc('get_home_feed_page', {
+        p_before_created_at: cursor.created_at,
+        p_before_post_id: cursor.id,
+        p_page_limit: 20,
+      });
+      let rows = (data ?? []) as Post[];
+      if (error || !rows.length) {
+        let fallbackQuery = db.from('posts').select('id,owner,content,media_url,media_urls,thumbnail_url,media_type,created_at,like_count,view_count,visibility,allow_download,allow_comments,allow_sharing,allow_repost,hide_like_count,location,alt_text')
+          .or(`created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.lt.${cursor.id})`)
+          .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(20);
+        const fallbackResult = await fallbackQuery;
+        if (fallbackResult.error) throw error ?? fallbackResult.error;
+        rows = (fallbackResult.data ?? []) as Post[];
+      }
       if (!rows.length) {
         setHasMoreFeed(false);
         return;
@@ -3111,143 +3856,90 @@ export default function Page() {
     }
   }, [db, session?.user.id, hasMoreFeed]);
 
+  const loadMoreHomeFollowing = useCallback(async (reset = false) => {
+    if (!db || !session || loadingHomeFollowingRef.current) return;
+    if (reset) {
+      homeFollowingCursorRef.current = null;
+      setHomeFollowingPosts([]);
+      setHasMoreHomeFollowing(true);
+    }
+    const followedIds = [...following];
+    if (!followedIds.length) {
+      setHomeFollowingPosts([]);
+      setHasMoreHomeFollowing(false);
+      setHomeFollowingError('');
+      setLoadingHomeFollowing(false);
+      return;
+    }
+    loadingHomeFollowingRef.current = true;
+    setLoadingHomeFollowing(true);
+    setHomeFollowingError('');
+    try {
+      let query = db.from('posts').select('*').in('owner', followedIds)
+        .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(20);
+      const cursor = homeFollowingCursorRef.current;
+      if (cursor) query = query.or(`created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.lt.${cursor.id})`);
+      const { data, error } = await query;
+      if (error) throw error;
+      const rows = (data ?? []) as Post[];
+      if (!rows.length) {
+        setHasMoreHomeFollowing(false);
+        return;
+      }
+      const enriched = await enrichPostRows(rows);
+      const { data: ownLikes, error: ownLikeError } = await db.from('post_likes').select('post_id').eq('user_id', session.user.id).in('post_id', rows.map(post => post.id));
+      if (ownLikeError) throw ownLikeError;
+      setHomeFollowingPosts(current => {
+        const combined = reset ? enriched : [...current, ...enriched];
+        return Array.from(new Map(combined.map(post => [post.id, post] as const)).values())
+          .sort((left, right) => right.created_at.localeCompare(left.created_at) || right.id.localeCompare(left.id));
+      });
+      setLikedPosts(current => {
+        const next = new Set(current);
+        (ownLikes ?? []).forEach(item => next.add(item.post_id));
+        return next;
+      });
+      void loadCommentCounts(rows.map(post => post.id));
+      homeFollowingCursorRef.current = pageCursor(rows);
+      setHasMoreHomeFollowing(rows.length === 20);
+    } catch (error) {
+      setHomeFollowingError(error instanceof Error ? error.message : 'Could not load posts from followed accounts.');
+    } finally {
+      loadingHomeFollowingRef.current = false;
+      setLoadingHomeFollowing(false);
+    }
+  }, [db, session?.user.id, following]);
+
   const loadReelFeed = useCallback(async (reset = false) => {
     if (!db || !session || loadingReelsRef.current) return;
     if (reset) {
       setReelPosts([]);
       reelPostsRef.current = [];
       reelCursorRef.current = null;
+      reelOffsetRef.current = 0;
       setHasMoreReels(true);
       setRecommendationError('');
     }
     loadingReelsRef.current = true;
     setLoadingMoreReels(true);
     try {
-      let rows: Post[] = [];
-      let followingHasMore: boolean | null = null;
-      let followingCursor: { time: string; id: string } | null = null;
-      const [feedbackResult, interestsResult, visitsResult] = await Promise.all([
-        db.from('recommendation_feedback').select('post_id,creator_id,hashtag,feedback_type').eq('user_id', session.user.id),
-        db.from('user_interests').select('interest,score').eq('user_id', session.user.id).order('score', { ascending: false }).limit(40),
-        db.from('recommendation_events').select('event_context').eq('user_id', session.user.id).eq('event_type', 'profile_visit').order('created_at', { ascending: false }).limit(100),
-      ]);
-      if (feedbackResult.error || interestsResult.error || visitsResult.error) throw feedbackResult.error ?? interestsResult.error ?? visitsResult.error;
-      const feedbackRows = (feedbackResult.data ?? []) as { post_id: string | null; creator_id: string | null; hashtag: string | null; feedback_type: string }[];
-      const notInterestedIds = feedbackRows.filter(item => item.feedback_type === 'not_interested').flatMap(item => item.post_id ? [item.post_id] : []);
-      const lessLikeThisIds = feedbackRows.filter(item => item.feedback_type === 'less_like_this').flatMap(item => item.post_id ? [item.post_id] : []);
-      const moreLikeThisIds = feedbackRows.filter(item => item.feedback_type === 'more_like_this').flatMap(item => item.post_id ? [item.post_id] : []);
-      const hiddenCreatorIds = feedbackRows.filter(item => item.feedback_type === 'hide_creator').flatMap(item => item.creator_id ? [item.creator_id] : []);
-      const mutedHashtags = feedbackRows.filter(item => item.feedback_type === 'mute_hashtag').flatMap(item => item.hashtag ? [item.hashtag] : []);
-      const excludedIds = new Set(notInterestedIds);
-      const hiddenIds = new Set(hiddenCreatorIds);
-      const mutedTags = new Set(mutedHashtags.map(tag => tag.toLowerCase()));
-      const isAllowed = (post: Post) => !excludedIds.has(post.id) && !hiddenIds.has(post.owner)
-        && !extractHashtags(post.content).some(tag => mutedTags.has(tag.toLowerCase()));
-      if (reelMode === 'following') {
-        const followed = [...following];
-        if (!followed.length) {
-          setReelPosts([]);
-          reelPostsRef.current = [];
-          setHasMoreReels(false);
-          return;
-        }
-        let query = db.from('posts').select('*')
-          .eq('media_type', 'video')
-          .not('media_url', 'is', null)
-          .in('owner', followed)
-          .order('created_at', { ascending: false })
-          .order('id', { ascending: false })
-          .limit(10);
-        const cursor = reelCursorRef.current;
-        if (cursor) query = query.or(`created_at.lt.${cursor.time},and(created_at.eq.${cursor.time},id.lt.${cursor.id})`);
-        const { data, error } = await query;
-        if (error) throw error;
-        const pageRows = (data ?? []) as Post[];
-        followingHasMore = pageRows.length === 10;
-        const lastPageRow = pageRows[pageRows.length - 1];
-        followingCursor = lastPageRow ? { time: lastPageRow.created_at, id: lastPageRow.id } : null;
-        rows = pageRows.filter(isAllowed);
-        if (!rows.length) {
-          if (followingCursor) reelCursorRef.current = followingCursor;
-          setHasMoreReels(followingHasMore);
-          return;
-        }
-      } else {
-        const { data: candidateData, error } = await db.rpc('get_reel_candidates', { p_limit: 100 });
-        if (error) throw error;
-        const candidates = ((candidateData ?? []) as Post[]).filter(isAllowed);
-        const engagedIds = new Set([
-          ...likedPosts,
-          ...[...savedItems].filter(key => key.startsWith('post:')).map(key => key.slice(5)),
-          ...postReposts.filter(item => item.user_id === session.user.id).map(item => item.post_id),
-        ]);
-        const engagedInterests = Array.from(new Set(
-          postsRef.current
-            .filter(post => engagedIds.has(post.id))
-            .flatMap(post => extractHashtags(post.content)),
-        ));
-        const learnedInterests = ((interestsResult.data ?? []) as { interest: string; score: number }[])
-          .filter(item => Number(item.score) > 0)
-          .map(item => item.interest);
-        const interests = [...new Set([...learnedInterests, ...engagedInterests])].slice(0, 40);
-        const creatorEngagement = new Map<string, number>();
-        postsRef.current.filter(post => engagedIds.has(post.id)).forEach(post => {
-          creatorEngagement.set(post.owner, (creatorEngagement.get(post.owner) ?? 0) + 1);
-        });
-        ((visitsResult.data ?? []) as { event_context: string | null }[]).forEach(visit => {
-          if (visit.event_context) creatorEngagement.set(visit.event_context, (creatorEngagement.get(visit.event_context) ?? 0) + 1);
-        });
-        const maxCreatorEngagement = Math.max(1, ...creatorEngagement.values());
-        const creatorAffinity = Object.fromEntries([...creatorEngagement].map(([creatorId, count]) => [creatorId, count / maxCreatorEngagement]));
-        const ranked = await fetchRankedReels(candidates, {
-          user_id: session.user.id,
-          followed_ids: [...following],
-          exclude_ids: reelPostsRef.current.map(post => post.id),
-          interests,
-          not_interested_ids: notInterestedIds,
-          less_like_this_ids: lessLikeThisIds,
-          more_like_this_ids: moreLikeThisIds,
-          hidden_creator_ids: hiddenCreatorIds,
-          muted_hashtags: mutedHashtags,
-          creator_affinity: creatorAffinity,
-        });
-        const byId = new Map(candidates.map(candidate => [candidate.id, candidate]));
-        const rankedRows = ranked
-          ? ranked.map(id => byId.get(id)).filter((post): post is Post => Boolean(post))
-          : [];
-        rows = rankedRows.filter(post => !reelPostsRef.current.some(item => item.id === post.id)).slice(0, 10);
-        if (!rows.length) {
-          let feedQuery = db.rpc('get_reel_feed', { p_limit: 10, p_mode: 'for_you' });
-          const cursor = reelCursorRef.current;
-          if (cursor) feedQuery = db.rpc('get_reel_feed', {
-            p_limit: 10,
-            p_mode: 'for_you',
-            p_before: cursor.time,
-            p_before_id: cursor.id,
-          });
-          const { data, error: fallbackError } = await feedQuery;
-          if (fallbackError) throw fallbackError;
-          rows = ((data ?? []) as Post[]).filter(isAllowed);
-        }
-        rows = rows.filter(post => !reelPostsRef.current.some(item => item.id === post.id));
-        if (!rows.length) {
-          setHasMoreReels(false);
-          return;
-        }
+      const { data, error } = await db.rpc('get_reel_feed', {
+        p_limit: 10,
+        p_mode: reelMode === 'forYou' ? 'for_you' : reelMode,
+        p_offset: reelOffsetRef.current,
+      });
+      if (error) throw error;
+      const rows = (data ?? []) as Post[];
+      reelOffsetRef.current += rows.length;
+      setHasMoreReels(rows.length === 10);
+      const freshRows = rows.filter(post => !reelPostsRef.current.some(item => item.id === post.id));
+      if (!freshRows.length) {
+        return;
       }
-      const enriched = await enrichPostRows(rows);
-      // Keep the recommendation service's ordering. Sorting by creation time here
-      // silently discarded its ranking before the reels reached the viewer.
+      const enriched = await enrichPostRows(freshRows);
       const merged = mergePageById(reelPostsRef.current, enriched);
       setReelPosts(merged);
       reelPostsRef.current = merged;
-      const chronological = [...merged].sort((left, right) =>
-        right.created_at.localeCompare(left.created_at) || right.id.localeCompare(left.id));
-      const oldest = chronological[chronological.length - 1];
-      reelCursorRef.current = followingHasMore !== null
-        ? followingCursor
-        : oldest ? { time: oldest.created_at, id: oldest.id } : null;
-      setHasMoreReels(followingHasMore ?? true);
     } catch (error) {
       setRecommendationError(error instanceof Error ? error.message : 'Could not load more reels.');
       setHasMoreReels(false);
@@ -3255,8 +3947,7 @@ export default function Page() {
       loadingReelsRef.current = false;
       setLoadingMoreReels(false);
     }
-  }, [db, session?.user.id, following, likedPosts, savedItems, postReposts, reelMode]);
-
+  }, [db, session?.user.id, reelMode]);
   const loadMoreReels = useCallback(() => {
     void loadReelFeed(false);
   }, [loadReelFeed]);
@@ -3293,17 +3984,19 @@ export default function Page() {
     setReelPosts([]);
     reelPostsRef.current = [];
     reelCursorRef.current = null;
+    reelOffsetRef.current = 0;
     setHasMoreReels(true);
     setMessage('Recommendation preferences reset.');
     void loadReelFeed(true);
   }
 
-  const changeReelMode = useCallback((mode: 'forYou' | 'following') => {
+  const changeReelMode = useCallback((mode: 'forYou' | 'following' | 'trending' | 'newest') => {
     if (mode === reelMode) return;
     setReelMode(mode);
     setReelPosts([]);
     reelPostsRef.current = [];
     reelCursorRef.current = null;
+    reelOffsetRef.current = 0;
     setHasMoreReels(true);
     setRecommendationError('');
   }, [reelMode]);
@@ -3452,15 +4145,19 @@ export default function Page() {
 
   useEffect(() => {
     if (currentPath !== '/' && currentPath !== '/explore') return;
-    if (loadingFeedRef.current || !hasMoreFeed) return;
+    const followingHome = currentPath === '/' && homeFeedMode === 'following';
+    if (followingHome ? loadingHomeFollowingRef.current || !hasMoreHomeFollowing : loadingFeedRef.current || !hasMoreFeed) return;
     const node = feedSentinelRef.current;
     if (!node) return;
     const observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) void loadMorePosts();
+      if (entries.some(entry => entry.isIntersecting)) {
+        if (followingHome) void loadMoreHomeFollowing();
+        else void loadMorePosts();
+      }
     }, { rootMargin: '500px' });
     observer.observe(node);
     return () => observer.disconnect();
-  }, [currentPath, hasMoreFeed, loadMorePosts]);
+  }, [currentPath, homeFeedMode, hasMoreFeed, hasMoreHomeFollowing, loadMorePosts, loadMoreHomeFollowing]);
 
   const scheduleWorkspaceReload = useCallback((userId: string) => {
     if (workspaceReloadTimerRef.current) clearTimeout(workspaceReloadTimerRef.current);
@@ -3469,6 +4166,16 @@ export default function Page() {
       void loadWorkspace(userId);
     }, 350);
   }, [loadWorkspace]);
+
+  useEffect(() => {
+    if (!db || !session) return;
+    const channel = db.channel(`home-posts:${session.user.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, () => {
+        scheduleWorkspaceReload(session.user.id);
+      })
+      .subscribe();
+    return () => { void db.removeChannel(channel); };
+  }, [session?.user.id, scheduleWorkspaceReload]);
 
   useEffect(() => {
     if (!db) {
@@ -3514,6 +4221,14 @@ export default function Page() {
         setMessage('Choose a new password for your account.');
       }
       setSession(nextSession);
+      if (nextSession) {
+        setMfaCheckPending(true);
+        window.setTimeout(() => void checkSessionMfa(nextSession), 0);
+      } else {
+        setMfaCheckPending(false);
+        setMfaRequired(false);
+        setMfaFactorId('');
+      }
       finishAuthBootstrap();
       if (nextSession) {
         if (window.location.search.includes('code=')) {
@@ -3528,6 +4243,7 @@ export default function Page() {
       if (!active) return;
       if (error) setMessage(error.message);
       setSession(data.session);
+      if (data.session) void checkSessionMfa(data.session);
       finishAuthBootstrap();
       if (data.session) void rememberAccountSession(data.session);
     }).catch(error => {
@@ -3572,6 +4288,21 @@ export default function Page() {
     }
   }, [session?.user.id, loadWorkspace]);
 
+  useEffect(() => {
+    if (!db || !session || !isAdmin || !['/admin', '/admin/dashboard'].includes(currentPath)) return;
+    const verify = async () => {
+      const { data, error } = await db.rpc('is_admin');
+      if (error || !data) {
+        setIsAdmin(false);
+        navigate('/admin/login');
+        setMessage('Your Super Admin session expired. Sign in again.');
+      }
+    };
+    const timer = window.setInterval(() => void verify(), 25_000);
+    void verify();
+    return () => window.clearInterval(timer);
+  }, [currentPath, isAdmin, session?.user.id]);
+
   const loadTrelqoExtras = useCallback(async (userId: string) => {
     if (!db) return;
     const [notifRes, reqRes, sentReqRes, savedCatRes] = await Promise.all([
@@ -3580,7 +4311,15 @@ export default function Page() {
       db.from('follow_requests').select('target').eq('requester', userId).eq('status', 'pending'),
       db.from('saved_items').select('product_id,service_id,job_id').eq('user_id', userId),
     ]);
-    if (!notifRes.error) setNotifications((notifRes.data ?? []) as NotificationRecord[]);
+    if (!notifRes.error) {
+      const notificationRows = (notifRes.data ?? []) as NotificationRecord[];
+      setNotifications(notificationRows);
+      const actorIds = [...new Set(notificationRows.flatMap(item => item.actor_id ? [item.actor_id] : []))];
+      if (actorIds.length) {
+        const actorResult = await db.from('profiles').select('id,name,username,avatar_url').in('id', actorIds);
+        if (!actorResult.error) setProfilesById(current => ({ ...current, ...Object.fromEntries((actorResult.data ?? []).map(actor => [actor.id, actor])) }));
+      }
+    }
     if (!sentReqRes.error) setPendingFollowTargets(new Set(((sentReqRes.data ?? []) as { target: string }[]).map(r => r.target)));
     if (!reqRes.error) {
       const rawReqs = (reqRes.data ?? []) as FollowRequestRecord[];
@@ -3606,7 +4345,13 @@ export default function Page() {
     if (!db || !session?.user.id) return;
     const channel = db.channel(`trelqo-live-${session.user.id}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${session.user.id}` }, payload => {
-        setNotifications(curr => [payload.new as NotificationRecord, ...curr].slice(0, 80));
+        const incoming = payload.new as NotificationRecord;
+        setNotifications(curr => curr.some(item => item.id === incoming.id) ? curr : [incoming, ...curr].slice(0, 80));
+        if (incoming.actor_id) {
+          void db.from('profiles').select('id,name,username,avatar_url').eq('id', incoming.actor_id).maybeSingle().then(({ data }) => {
+            if (data) setProfilesById(current => ({ ...current, [data.id]: data }));
+          });
+        }
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'follow_requests', filter: `target=eq.${session.user.id}` }, () => {
         void loadTrelqoExtras(session.user.id);
@@ -3745,21 +4490,8 @@ export default function Page() {
     reportedUserId: string | null,
   ) {
     if (!db || !session) return;
-    const reasonInput = window.prompt(`Report this ${targetType}? Please describe the reason (3–500 chars):`, '');
-    if (reasonInput === null) return;
-    const reason = reasonInput.trim();
-    if (reason.length < 3 || reason.length > 500) {
-      setMessage('Report reason must be 3 to 500 characters.');
-      return;
-    }
-    const { error } = await db.from('reports').insert({
-      reporter_id: session.user.id,
-      target_type: targetType,
-      target_id: targetId,
-      reported_user_id: reportedUserId,
-      reason,
-    });
-    setMessage(error ? error.message : 'Report submitted for admin review.');
+    setReportRequest({ targetType, targetId, reportedUserId });
+    return;
   }
 
   async function blockUser(targetId: string) {
@@ -3980,6 +4712,17 @@ useEffect(() => {
   async function loadProfileItems(reset = false) {
     const targetId = profileTargetId || session?.user.id;
     if (!db || !session || !targetId || currentPath !== '/profile') return;
+    // Do not issue a posts query for a known private profile unless the current
+    // account is an approved follower. RLS correctly rejects that query.
+    const targetProfile = profilesById[targetId] ?? (profile?.id === targetId ? profile : null);
+    if (targetId !== session.user.id && targetProfile?.is_private && !following.has(targetId) && !isAdmin) {
+      profileLoadingRef.current = false;
+      setProfileItems([]);
+      setProfileHasMore(false);
+      setProfilePageError('');
+      setProfilePageLoading(false);
+      return;
+    }
     if (reset) {
       profileGenerationRef.current += 1;
       profileLoadingRef.current = false;
@@ -4075,8 +4818,17 @@ useEffect(() => {
 
   useEffect(() => {
     if (currentPath !== '/profile' || !session) return;
+    const targetId = profileTargetId || session.user.id;
+    // Wait for the public profile record before querying content. Private
+    // accounts are protected by RLS, so querying early would produce a 403.
+    if (targetId !== session.user.id && !profilesById[targetId] && profile?.id !== targetId) {
+      setProfileItems([]);
+      setProfileHasMore(false);
+      setProfilePageLoading(true);
+      return;
+    }
     void loadProfileItems(true);
-  }, [currentPath, profileTargetId, session?.user.id, profileTab]);
+  }, [currentPath, profileTargetId, session?.user.id, profileTab, profilesById, profile, following, isAdmin]);
 
   useEffect(() => {
     if (currentPath !== '/profile' || !profileHasMore || profilePageLoading) return;
@@ -4098,8 +4850,9 @@ useEffect(() => {
     olderMessagesLoadingRef.current = true;
     setLoadingOlderMessages(true);
     try {
-      const { data, error } = await db.from('messages').select('*')
+      const { data, error } = await db.from('messages').select('id,conversation_id,sender,content,message_type,attachment_path,attachment_mime,duration_seconds,reply_to,shared_post_id,shared_profile_id,forwarded_from,forwarded_from_name,edited_at,created_at')
         .eq('conversation_id', activeConversation)
+        .gt('created_at', conversationUserSettings[activeConversation]?.cleared_at ?? '1970-01-01T00:00:00.000Z')
         .or(`created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.lt.${cursor.id})`)
         .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(30);
       if (error) throw error;
@@ -4117,7 +4870,13 @@ useEffect(() => {
       const hydrated = rawRows.map(item => item.attachment_path && signedByPath.has(item.attachment_path)
         ? { ...item, attachment_url: signedByPath.get(item.attachment_path) }
         : item);
-      const older = hydrated.reverse();
+      const hiddenResult = rawRows.length
+        ? await db.from('message_user_hides').select('message_id').eq('user_id', session?.user.id ?? '').in('message_id', rawRows.map(item => item.id))
+        : { data: [], error: null };
+      if (hiddenResult.error) throw hiddenResult.error;
+      const hiddenIds = new Set(((hiddenResult.data ?? []) as { message_id: string }[]).map(row => row.message_id));
+      const older = hydrated.filter(item => !hiddenIds.has(item.id)).reverse();
+      setHiddenMessageIds(current => new Set([...current, ...hiddenIds]));
       setMessages(current => mergePageById(older, current).sort((left, right) =>
         left.created_at.localeCompare(right.created_at) || left.id.localeCompare(right.id)));
       messageCursorRef.current = pageCursor(rawRows);
@@ -4134,7 +4893,7 @@ useEffect(() => {
   }
 
   useEffect(() => {
-    if (!db || !session || !activeConversation || currentPath !== '/messages') {
+    if (!db || !session || !activeConversation || (currentPath !== '/messages' && !floatingChatConversationId)) {
       setMessages([]);
       setHasOlderMessages(false);
       messageCursorRef.current = null;
@@ -4164,6 +4923,8 @@ useEffect(() => {
           return;
         }
         const rawMessage = payload.new as Message;
+        const clearedAt = conversationUserSettings[activeConversation]?.cleared_at;
+        if (clearedAt && rawMessage.created_at <= clearedAt) return;
         if (payload.eventType === 'UPDATE') {
           setMessages(current => current.map(item => item.id === rawMessage.id ? { ...item, ...rawMessage } : item));
           return;
@@ -4218,7 +4979,8 @@ useEffect(() => {
 
     void (async () => {
       const [messagesResult, membersResult] = await Promise.all([
-        db.from('messages').select('*').eq('conversation_id', activeConversation)
+        db.from('messages').select('id,conversation_id,sender,content,message_type,attachment_path,attachment_mime,duration_seconds,reply_to,shared_post_id,shared_profile_id,forwarded_from,forwarded_from_name,edited_at,created_at').eq('conversation_id', activeConversation)
+          .gt('created_at', conversationUserSettings[activeConversation]?.cleared_at ?? '1970-01-01T00:00:00.000Z')
           .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(30),
         db.from('conversation_members').select('conversation_id,user_id,role,status,inbox_category,last_read_at')
           .eq('conversation_id', activeConversation),
@@ -4232,6 +4994,12 @@ useEffect(() => {
       setConversationMembers((membersResult.data ?? []) as ConversationMember[]);
       const newestFirst = (messagesResult.data ?? []) as Message[];
       const rows = newestFirst.slice().reverse();
+      const hiddenResult = rows.length
+        ? await db.from('message_user_hides').select('message_id').eq('user_id', session.user.id).in('message_id', rows.map(item => item.id))
+        : { data: [], error: null };
+      if (!active) return;
+      if (hiddenResult.error) { setMessage(`Hidden messages could not be filtered: ${hiddenResult.error.message}`); setMessagesReady(true); return; }
+      setHiddenMessageIds(new Set(((hiddenResult.data ?? []) as { message_id: string }[]).map(row => row.message_id)));
       messageCursorRef.current = pageCursor(newestFirst);
       setHasOlderMessages(hasNextPage(newestFirst, 30));
       setMessages(current => mergePageById(current, rows).sort((left, right) =>
@@ -4294,7 +5062,84 @@ useEffect(() => {
       if (typingChannelRef.current === channel) typingChannelRef.current = null;
       void db.removeChannel(channel);
     };
-  }, [activeConversation, chatReloadToken, currentPath, session?.user.id]);
+  }, [activeConversation, chatReloadToken, conversationUserSettings[activeConversation]?.cleared_at, currentPath, floatingChatConversationId, session?.user.id]);
+
+  useEffect(() => {
+    if (!db || !session) return;
+    const missingIds = [...new Set(messages.flatMap(item => item.shared_post_id && !sharedPostDetails[item.shared_post_id] ? [item.shared_post_id] : []))];
+    if (!missingIds.length) return;
+    let active = true;
+    void db.from('posts').select('*').in('id', missingIds).then(async ({ data, error }) => {
+      if (!active) return;
+      if (error) { setMessage(`Shared Reel preview could not load: ${error.message}`); return; }
+      try {
+        const enriched = await enrichPostRows((data ?? []) as Post[]);
+        if (active) setSharedPostDetails(current => ({ ...current, ...Object.fromEntries(enriched.map(post => [post.id, post])) }));
+      } catch (error) {
+        if (active) setMessage(error instanceof Error ? `Shared Reel preview could not load: ${error.message}` : 'Shared Reel preview could not load.');
+      }
+    });
+    return () => { active = false; };
+  }, [messages, session?.user.id]);
+
+  useEffect(() => {
+    if (!db || !session) return;
+    const missingIds = [...new Set(messages.flatMap(item => item.shared_profile_id && !profilesById[item.shared_profile_id] ? [item.shared_profile_id] : []))];
+    if (!missingIds.length) return;
+    let active = true;
+    void db.from('profiles').select('id,username,name,avatar_url,is_private,account_status').in('id', missingIds).eq('account_status', 'active').then(({ data, error }) => {
+      if (!active) return;
+      if (error) { setMessage(`Shared contact cards could not load: ${error.message}`); return; }
+      setProfilesById(current => ({ ...current, ...Object.fromEntries(((data ?? []) as Pick<Profile, 'id' | 'username' | 'name' | 'avatar_url' | 'is_private' | 'account_status'>[]).map(person => [person.id, { ...(current[person.id] ?? emptyProfile(person.id)), ...person }])) }));
+    });
+    return () => { active = false; };
+  }, [messages, profilesById, session?.user.id]);
+
+  useEffect(() => {
+    if (!db || !activeConversation || currentPath !== '/messages') return;
+    let active = true;
+    void db.from('conversation_nicknames').select('setter_user_id,target_user_id,nickname').eq('conversation_id', activeConversation)
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) { setConversationNicknames([]); if (!error.message.includes('conversation_nicknames')) setMessage(`Chat nicknames could not load: ${error.message}`); }
+        else setConversationNicknames((data ?? []) as { setter_user_id: string; target_user_id: string; nickname: string }[]);
+      });
+    return () => { active = false; };
+  }, [activeConversation, currentPath, session?.user.id]);
+
+  useEffect(() => {
+    const query = forwardSearch.trim();
+    if (!db || !session || !forwardMessageId || query.length < 2) { setForwardPeople([]); return; }
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      const [byName, byUsername] = await Promise.all([
+        db.from('profiles').select('id,username,name,avatar_url').ilike('name', `%${query}%`).eq('account_status', 'active').limit(12),
+        db.from('profiles').select('id,username,name,avatar_url').ilike('username', `%${query}%`).eq('account_status', 'active').limit(12),
+      ]);
+      if (!active) return;
+      const error = byName.error ?? byUsername.error;
+      if (error) { setForwardPeople([]); setMessage(`Recipient search failed: ${error.message}`); return; }
+      const unique = new Map<string, MessageProfile>();
+      for (const row of [...(byName.data ?? []), ...(byUsername.data ?? [])] as MessageProfile[]) {
+        if (row.id !== session.user.id && !searchBlockedUserIds.has(row.id)) unique.set(row.id, row);
+      }
+      setForwardPeople([...unique.values()].slice(0, 12));
+    }, 220);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [forwardMessageId, forwardSearch, searchBlockedUserIds, session?.user.id]);
+
+  useEffect(() => {
+    if (!chatMenuOpen && !chatDetailsOpen) return;
+    const closeOnOutside = (event: PointerEvent) => {
+      if (!(event.target as HTMLElement | null)?.closest('.chat-menu-wrap')) setChatMenuOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { setChatMenuOpen(false); setChatDetailsOpen(false); }
+    };
+    document.addEventListener('pointerdown', closeOnOutside);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => { document.removeEventListener('pointerdown', closeOnOutside); document.removeEventListener('keydown', closeOnEscape); };
+  }, [chatDetailsOpen, chatMenuOpen]);
 
   useEffect(() => {
     const query = messageSearch.trim()
@@ -4587,8 +5432,7 @@ useEffect(() => {
   const defaultCreateKind: CreateKind = currentPath === '/jobs' ? 'job'
     : currentPath === '/services' ? 'service'
       : currentPath === '/marketplace' ? 'product'
-        : currentPath === '/events' ? 'event'
-          : currentPath === '/communities' ? 'community'
+        : currentPath === '/communities' ? 'community'
             : currentPath === '/business' ? 'business'
               : currentPath === '/ads' ? 'ad'
                 : 'post';
@@ -4619,7 +5463,7 @@ useEffect(() => {
       ? await db.auth.signUp({
         email,
         password,
-        options: { data: { name: name.trim() }, emailRedirectTo: window.location.origin },
+        options: { data: { name: name.trim() }, emailRedirectTo: getAppRedirectUrl('/') },
       })
       : await db.auth.signInWithPassword({ email, password });
 
@@ -4628,7 +5472,7 @@ useEffect(() => {
       const { error } = await db.auth.resend({
         type: 'signup',
         email,
-        options: { emailRedirectTo: window.location.origin },
+        options: { emailRedirectTo: getAppRedirectUrl('/') },
       });
       setMessage(error
         ? `Email not confirmed. ${error.message}`
@@ -4645,13 +5489,32 @@ useEffect(() => {
     setBusy(false);
   }
 
+  async function verifyLoginMfa(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!db || !mfaFactorId || !mfaCode.trim()) return;
+    setMfaBusy(true);
+    setMfaError('');
+    const result = mfaFactorType === 'recovery_code'
+      ? await db.auth.mfa.recoveryCodes.verify({ code: mfaCode.trim() })
+      : await db.auth.mfa.challengeAndVerify({ factorId: mfaFactorId, code: mfaCode.trim() });
+    if (result.error) {
+      setMfaError(result.error.message);
+      setMfaBusy(false);
+      return;
+    }
+    setMfaRequired(false);
+    setMfaCode('');
+    setMfaError('');
+    setMfaBusy(false);
+  }
+
   async function resendConfirmation() {
     if (!db || !unconfirmedEmail) return;
     setBusy(true);
     const { error } = await db.auth.resend({
       type: 'signup',
       email: unconfirmedEmail,
-      options: { emailRedirectTo: window.location.origin },
+      options: { emailRedirectTo: getAppRedirectUrl('/') },
     });
     setMessage(error ? error.message : 'Confirmation email sent. Check your inbox and spam folder.');
     setBusy(false);
@@ -4666,7 +5529,7 @@ useEffect(() => {
     setBusy(true);
     setMessage('');
     const { error } = await db.auth.resetPasswordForEmail(email.trim(), {
-      redirectTo: window.location.origin,
+      redirectTo: getAppRedirectUrl('/'),
     });
     setMessage(error ? error.message : 'Password reset link sent. Check your inbox and spam folder.');
     setBusy(false);
@@ -4680,12 +5543,12 @@ useEffect(() => {
       const { error } = await db.auth.signInWithOAuth({
         provider: 'google',
         options: {
-          redirectTo: `${window.location.origin}/`,
+          redirectTo: getAppRedirectUrl('/'),
           queryParams: { prompt: 'select_account' },
         },
       });
       if (error) {
-        setMessage(`Google sign-in failed: ${error.message}. Ensure the Google provider and redirect URL (${window.location.origin}/) are enabled in Supabase Authentication.`);
+        setMessage(`Google sign-in failed: ${error.message}. Ensure the Google provider and redirect URL (${getAppRedirectUrl('/')}) are enabled in Supabase Authentication.`);
         setBusy(false);
       }
     } catch (error) {
@@ -4917,7 +5780,7 @@ useEffect(() => {
       let avatarUrl: string | null = null;
       let profileWarning = '';
       if (accountAvatarFile) {
-        const optimizedAvatar = await optimizePhotoForUpload(accountAvatarFile);
+        const optimizedAvatar = await optimizePhotoForUpload(accountAvatarFile, 256, true);
         const fileName = sanitizeFileName(optimizedAvatar.name);
         const path = `${userId}/${crypto.randomUUID()}-${fileName}`;
         try {
@@ -5166,22 +6029,43 @@ useEffect(() => {
         setBusy(false);
         return;
       }
-      if (audioFile && !audioFile.type.startsWith('audio/')) {
-        setMessage('Choose a supported audio file for story music.');
+      if (mediaFile instanceof File && mediaFile.size > (mediaFile.type.startsWith('video/') ? 50 : 15) * 1024 * 1024) {
+        setMessage(mediaFile.type.startsWith('video/') ? 'Story videos must be 50 MB or smaller.' : 'Story images must be 15 MB or smaller.');
+        setBusy(false);
+        return;
+      }
+      const allowedStoryAudio = ['audio/mpeg', 'audio/mp4', 'audio/aac', 'audio/ogg', 'audio/wav', 'audio/x-wav'];
+      if (audioFile && !allowedStoryAudio.includes(audioFile.type)) {
+        setMessage('Choose an MP3, M4A, AAC, OGG or WAV audio file for your story.');
+        setBusy(false);
+        return;
+      }
+      if (audioFile && audioFile.size > 20 * 1024 * 1024) {
+        setMessage('Story audio must be 20 MB or smaller.');
         setBusy(false);
         return;
       }
       const uploadedPaths: { bucket: MediaBucket; path: string }[] = [];
       const uploadStoryFile = async (file: File, label: string) => {
-        file = await optimizePhotoForUpload(file);
+        if (file.type.startsWith('image/')) file = await optimizePhotoForUpload(file);
         const bucket: MediaBucket = file.type.startsWith('video/') ? 'videos' : file.type.startsWith('image/') ? 'posts' : 'trelqo-media';
         const path = `${session.user.id}/stories/${crypto.randomUUID()}-${sanitizeFileName(file.name)}`;
         const { data: freshSessionData } = await db.auth.getSession();
-        await uploadStorageObject(db, bucket, path, file, freshSessionData.session?.access_token ?? session.access_token, percent => {
-          setMessage(`Uploading ${label}… ${percent}%`);
-        });
-        uploadedPaths.push({ bucket, path });
-        return db.storage.from(bucket).getPublicUrl(path).data.publicUrl;
+        const accessToken = freshSessionData.session?.access_token ?? session.access_token;
+        let deliveryPath = path;
+        if (file.type.startsWith('image/')) {
+          const result = await uploadResponsiveImage(db, bucket, path, file, accessToken, percent => {
+            setMessage(`Uploading ${label}… ${percent}%`);
+          });
+          deliveryPath = result.primaryPath;
+          uploadedPaths.push(...result.paths.map(uploadPath => ({ bucket, path: uploadPath })));
+        } else {
+          await uploadStorageObject(db, bucket, path, file, accessToken, percent => {
+            setMessage(`Uploading ${label}… ${percent}%`);
+          });
+          uploadedPaths.push({ bucket, path });
+        }
+        return db.storage.from(bucket).getPublicUrl(deliveryPath).data.publicUrl;
       };
       try {
         const mediaUrl = mediaFile instanceof File ? await uploadStoryFile(mediaFile, 'story media') : null;
@@ -5210,9 +6094,11 @@ useEffect(() => {
         throw error;
       }
     } else if (createKind === 'post') {
-      const { data: currentAuth, error: authError } = await db.auth.getSession();
+      // Confirm the active identity with Supabase Auth before building the
+      // owner field. The database policy remains the authority for ownership.
+      const { data: currentAuth, error: authError } = await db.auth.getUser();
       if (authError) throw authError;
-      const publisherId = currentAuth.session?.user.id;
+      const publisherId = currentAuth.user?.id;
       if (!publisherId) {
         setMessage('Your session expired. Sign in again before publishing.');
         setBusy(false);
@@ -5223,7 +6109,7 @@ useEffect(() => {
       let thumbnailUrl: string | null = null;
       let mediaType: 'image' | 'video' = 'image';
       const uploadedObjects: { bucket: MediaBucket; path: string }[] = [];
-      const mediaFiles = [...formData.getAll('media'), ...formData.getAll('camera_media')]
+      const mediaFiles = [...formData.getAll('media'), ...formData.getAll('video_media'), ...formData.getAll('camera_media')]
         .filter((value): value is File => value instanceof File && value.size > 0);
       const draftMedia = postDraftToEdit?.media ?? [];
       const currentMediaUrls = editingPost ? (editingPost.media_urls?.length ? editingPost.media_urls : editingPost.media_url ? [editingPost.media_url] : []) : [];
@@ -5246,7 +6132,7 @@ useEffect(() => {
           return;
         }
         mediaType = containsVideo ? 'video' : 'image';
-        const preparedFiles = mediaType === 'video' ? mediaFiles : await Promise.all(mediaFiles.map(optimizePhotoForUpload));
+        const preparedFiles = mediaType === 'video' ? mediaFiles : await Promise.all(mediaFiles.map(file => optimizePhotoForUpload(file)));
         if (preparedFiles.some(file => file.size > (mediaType === 'video' ? 50 : 15) * 1024 * 1024)
           || preparedFiles.reduce((total, file) => total + file.size, 0) > 40 * 1024 * 1024) {
           setMessage(mediaType === 'video' ? 'Videos must be 50 MB or smaller.' : 'Each image must be 15 MB or smaller and the full post must be 40 MB or smaller.');
@@ -5261,11 +6147,20 @@ useEffect(() => {
             const uploadMedia = preparedFiles[index];
             const path = `${publisherId}/${mediaType}/${crypto.randomUUID()}-${sanitizeFileName(uploadMedia.name)}`;
             setMessage(`Uploading ${mediaType === 'video' ? 'video' : `image ${index + 1} of ${preparedFiles.length}`}…`);
-            await uploadStorageObject(db, bucket, path, uploadMedia, accessToken, percent => {
-              setMessage(`Uploading ${mediaType === 'video' ? 'video' : `image ${index + 1} of ${preparedFiles.length}`}… ${percent}%`);
-            });
-            uploadedObjects.push({ bucket, path });
-            mediaUrls.push(db.storage.from(bucket).getPublicUrl(path).data.publicUrl);
+            let deliveryPath = path;
+            if (mediaType === 'image') {
+              const uploadedImage = await uploadResponsiveImage(db, bucket, path, uploadMedia, accessToken, percent => {
+                setMessage(`Uploading image ${index + 1} of ${preparedFiles.length}… ${percent}%`);
+              });
+              deliveryPath = uploadedImage.primaryPath;
+              uploadedObjects.push(...uploadedImage.paths.map(uploadPath => ({ bucket, path: uploadPath })));
+            } else {
+              await uploadStorageObject(db, bucket, path, uploadMedia, accessToken, percent => {
+                setMessage(`Uploading video… ${percent}%`);
+              });
+              uploadedObjects.push({ bucket, path });
+            }
+            mediaUrls.push(db.storage.from(bucket).getPublicUrl(deliveryPath).data.publicUrl);
           }
           if (mediaType === 'video') {
             const thumbnail = await createVideoThumbnail(preparedFiles[0]);
@@ -5356,9 +6251,10 @@ useEffect(() => {
         if (uploadedObjects.length) {
           const cleanupResults = await Promise.all(uploadedObjects.map(object => db.storage.from(object.bucket).remove([object.path])));
           const cleanupError = cleanupResults.find(result => result.error)?.error;
-          setMessage(cleanupError ? `${error.message} (media cleanup failed: ${cleanupError.message})` : error.message);
+          const failureMessage = publishErrorMessage(error);
+          setMessage(cleanupError ? `${failureMessage} (media cleanup failed: ${cleanupError.message})` : failureMessage);
         } else {
-          setMessage(error.message);
+          setMessage(publishErrorMessage(error));
         }
       } else {
         const post: Post = {
@@ -5436,7 +6332,6 @@ useEffect(() => {
     } else if (createKind) {
       const details: Record<string, string> = {};
       if (createKind === 'job') details.job_type = field('jobType');
-      if (createKind === 'event' && field('eventDate')) details.event_date = field('eventDate');
       const { error } = await db.from('listings').insert({
         owner: session.user.id,
         kind: createKind,
@@ -5455,7 +6350,7 @@ useEffect(() => {
     }
 
     if (created) {
-      if (createKind === 'post') window.dispatchEvent(new Event('trelqo:verified-activity-updated'));
+      if (createKind === 'post') { window.dispatchEvent(new Event('trelqo:verified-activity-updated')); setHomeComposerText(''); setPostUploadIntent(null); }
       setCreateKind(null);
       setStoryReelPost(null);
       await loadWorkspace(session.user.id);
@@ -5527,55 +6422,100 @@ useEffect(() => {
     });
   }
 
-  async function toggleFollow(otherId: string) {
-    if (!db || !session || otherId === session.user.id || followBusyIds.has(otherId)) return;
-    const isCurrentlyFollowing = following.has(otherId);
-    const isPending = pendingFollowTargets.has(otherId);
+  async function reconcileFollowStatus(otherId: string): Promise<'following' | 'requested' | 'none' | null> {
+    if (!db || !session) return null;
+    const [followResult, requestResult] = await Promise.all([
+      db.from('follows').select('follower').eq('follower', session.user.id).eq('followed', otherId).maybeSingle(),
+      db.from('follow_requests').select('status').eq('requester', session.user.id).eq('target', otherId).maybeSingle(),
+    ]);
+    if (followResult.error || requestResult.error) return null;
+    const state = followResult.data ? 'following' : requestResult.data?.status === 'pending' ? 'requested' : 'none';
+    setFollowing(current => { const next = new Set(current); if (state === 'following') next.add(otherId); else next.delete(otherId); return next; });
+    setPendingFollowTargets(current => { const next = new Set(current); if (state === 'requested') next.add(otherId); else next.delete(otherId); return next; });
+    return state;
+  }
+
+  async function toggleFollow(otherId: string, privateOverride?: boolean) {
+    if (!db || !session || otherId === session.user.id || followBusyRef.current.has(otherId)) return;
+    const wasFollowing = following.has(otherId);
+    const wasPending = pendingFollowTargets.has(otherId);
+    const targetIsPrivate = privateOverride ?? profilesById[otherId]?.is_private === true;
+    const optimisticFollow = !wasFollowing && !wasPending && !targetIsPrivate;
+    const optimisticDelta = wasFollowing ? -1 : optimisticFollow ? 1 : 0;
     followBusyRef.current.add(otherId);
     setFollowBusyIds(current => new Set(current).add(otherId));
+
+    if (wasFollowing) {
+      setFollowing(current => { const next = new Set(current); next.delete(otherId); return next; });
+      setPendingFollowTargets(current => { const next = new Set(current); next.delete(otherId); return next; });
+    } else if (wasPending) {
+      setPendingFollowTargets(current => { const next = new Set(current); next.delete(otherId); return next; });
+    } else if (targetIsPrivate) {
+      setPendingFollowTargets(current => new Set(current).add(otherId));
+    } else {
+      setFollowing(current => new Set(current).add(otherId));
+    }
+    const applyCountDelta = (delta: number) => {
+      if (!delta) return;
+      setProfileStats(current => {
+        return {
+          ...current,
+          ...(current[otherId] ? { [otherId]: { ...current[otherId], followers: Math.max(0, current[otherId].followers + delta) } } : {}),
+          ...(current[session.user.id] ? { [session.user.id]: { ...current[session.user.id], following: Math.max(0, current[session.user.id].following + delta) } } : {}),
+        };
+      });
+    };
+    applyCountDelta(optimisticDelta);
+
     try {
-      if (isCurrentlyFollowing) {
+      if (wasFollowing) {
         const { error } = await db.from('follows').delete().eq('follower', session.user.id).eq('followed', otherId);
-        if (error) { setMessage(error.message); return; }
-        setFollowing(curr => { const n = new Set(curr); n.delete(otherId); return n; });
-        setProfileStats(current => {
-          const otherStats = current[otherId] ?? { followers: 0, following: 0, posts: 0, reels: 0 };
-          const ownStats = current[session.user.id];
-          return {
-            ...current,
-            [otherId]: { ...otherStats, followers: Math.max(0, otherStats.followers - 1) },
-            ...(ownStats ? { [session.user.id]: { ...ownStats, following: Math.max(0, ownStats.following - 1) } } : {}),
-          };
-        });
-      } else if (isPending) {
+        if (error) throw error;
+      } else if (wasPending) {
         const { error } = await db.from('follow_requests').delete().eq('requester', session.user.id).eq('target', otherId);
-        if (error) { setMessage(error.message); return; }
-        setPendingFollowTargets(curr => { const n = new Set(curr); n.delete(otherId); return n; });
+        if (error) throw error;
         setMessage('Follow request cancelled.');
       } else {
         const { data: status, error } = await db.rpc('request_or_follow_user', { target_user: otherId });
-        if (error) {
-          setMessage(error.message);
-          return;
-        }
+        if (error) throw error;
         if (status === 'requested') {
+          setFollowing(current => { const next = new Set(current); next.delete(otherId); return next; });
           setPendingFollowTargets(curr => new Set(curr).add(otherId));
+          if (optimisticFollow) applyCountDelta(-1);
           setMessage('Follow request sent.');
         } else {
           setFollowing(curr => new Set(curr).add(otherId));
-          setProfileStats(current => {
-            const otherStats = current[otherId] ?? { followers: 0, following: 0, posts: 0, reels: 0 };
-            const ownStats = current[session.user.id];
-            return {
-              ...current,
-              [otherId]: { ...otherStats, followers: otherStats.followers + 1 },
-              ...(ownStats ? { [session.user.id]: { ...ownStats, following: ownStats.following + 1 } } : {}),
-            };
+          setPendingFollowTargets(current => { const next = new Set(current); next.delete(otherId); return next; });
+          if (!optimisticFollow) applyCountDelta(1);
+          void db.functions.invoke('dispatch-follow-push', { body: { recipient_id: otherId } }).then(({ error: pushError }) => {
+            if (pushError) console.warn('Follow push could not be dispatched:', pushError.message);
           });
         }
       }
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'The follow update could not be completed.');
+      const reconciled = await reconcileFollowStatus(otherId);
+      const serverFollowing = reconciled === null ? wasFollowing : reconciled === 'following';
+      const expectedCountDelta = (serverFollowing ? 1 : 0) - (wasFollowing ? 1 : 0);
+      applyCountDelta(expectedCountDelta - optimisticDelta);
+      if (reconciled === null) {
+        setFollowing(current => { const next = new Set(current); if (wasFollowing) next.add(otherId); else next.delete(otherId); return next; });
+        setPendingFollowTargets(current => { const next = new Set(current); if (wasPending) next.add(otherId); else next.delete(otherId); return next; });
+      }
+      const operationSucceeded = wasFollowing || wasPending
+        ? reconciled === 'none'
+        : reconciled === 'following' || reconciled === 'requested';
+      if (operationSucceeded) {
+        if (reconciled === 'requested') setMessage('Follow request sent.');
+        else setMessage(wasPending ? 'Follow request cancelled.' : wasFollowing ? '' : 'You are following this account.');
+        return;
+      }
+      const detail = error instanceof Error ? error.message : String(error);
+      const normalized = detail.toLowerCase();
+      setMessage(normalized.includes('request_or_follow_user') || normalized.includes('pgrst202')
+        ? 'Follow is not configured on this Supabase project yet. Apply migration 030_follow_request_rpc_repair.sql, then reload the app.'
+        : normalized.includes('unavailable for this account')
+          ? 'You cannot follow this account. One of the accounts may have blocked the other.'
+          : `Follow failed: ${detail}`);
     } finally {
       followBusyRef.current.delete(otherId);
       setFollowBusyIds(current => {
@@ -5873,7 +6813,9 @@ useEffect(() => {
       setMessage(error.message);
       return;
     }
-    const mediaUrls = [...new Set([post.media_url, ...(post.media_urls ?? []), post.thumbnail_url].filter((value): value is string => Boolean(value)))];
+    const mediaUrls = [...new Set([post.media_url, ...(post.media_urls ?? []), post.thumbnail_url]
+      .filter((value): value is string => Boolean(value))
+      .flatMap(value => [value, ...responsiveImageVariantUrls(value)]))];
     const cleanup = await Promise.all(mediaUrls.flatMap(mediaUrl => {
       const bucket = storageBucketFromUrl(mediaUrl);
       const path = bucket ? storagePathFromPublicUrl(mediaUrl, bucket) : null;
@@ -5913,6 +6855,23 @@ useEffect(() => {
       [postId]: (current[postId] ?? []).filter(item => item.id !== commentId),
     }));
     setCommentCounts(current => current[postId] === undefined ? current : { ...current, [postId]: Math.max(0, current[postId] - 1) });
+  }
+
+  async function editComment(postId: string, commentId: string, content: string): Promise<boolean> {
+    if (!db || !session) return false;
+    const normalizedContent = content.trim();
+    if (!normalizedContent || normalizedContent.length > 1000) return false;
+    const { error } = await db.from('post_comments').update({ content: normalizedContent })
+      .eq('id', commentId).eq('post_id', postId).eq('owner', session.user.id);
+    if (error) {
+      setMessage(error.message);
+      return false;
+    }
+    setComments(current => ({
+      ...current,
+      [postId]: (current[postId] ?? []).map(item => item.id === commentId ? { ...item, content: normalizedContent } : item),
+    }));
+    return true;
   }
 
   async function toggleListingAction(listing: Listing, action: 'apply' | 'attend' | 'join') {
@@ -6068,6 +7027,55 @@ useEffect(() => {
     }
   }
 
+  async function saveConversationSetting(patch: Partial<{ muted_messages: boolean; muted_calls: boolean; theme: string; cleared_at: string | null; hidden_at: string | null }>) {
+    if (!db || !session || !activeConversation) return false;
+    const current = conversationUserSettings[activeConversation] ?? { muted_messages: false, muted_calls: false, theme: 'default', cleared_at: null, hidden_at: null };
+    const next = { ...current, ...patch };
+    const { error } = await db.from('conversation_user_settings').upsert({ conversation_id: activeConversation, user_id: session.user.id, ...next, updated_at: new Date().toISOString() }, { onConflict: 'conversation_id,user_id' });
+    if (error) { setMessage(`Chat setting could not be saved: ${error.message}`); return false; }
+    setConversationUserSettings(value => ({ ...value, [activeConversation]: next }));
+    return true;
+  }
+
+  async function clearConversationForMe() {
+    if (!selectedConversation || !window.confirm('Clear this conversation from your chat history? Messages will remain visible to other participants, and new messages will still appear here.')) return;
+    const clearedAt = new Date().toISOString();
+    if (await saveConversationSetting({ cleared_at: clearedAt })) {
+      setMessages([]);
+      setMessageSearchResults([]);
+      setSelectedMessageIds(new Set());
+      setMessage('Conversation cleared from your history.');
+      setChatMenuOpen(false);
+    }
+  }
+
+  async function deleteConversationForMe() {
+    if (!selectedConversation || !window.confirm('Remove this chat from your inbox? The other participants will keep their conversation. A new message will bring this chat back.')) return;
+    if (await saveConversationSetting({ hidden_at: new Date().toISOString() })) {
+      setConversations(current => current.filter(item => item.id !== selectedConversation.id));
+      setActiveConversation('');
+      setMobileChatOpen(false);
+      setChatDetailsOpen(false);
+      setChatMenuOpen(false);
+      setMessage('Chat removed from your inbox.');
+    }
+  }
+
+  async function saveConversationNickname(targetUserId: string, nickname: string) {
+    if (!db || !session || !activeConversation) return;
+    const cleaned = nickname.trim();
+    const result = cleaned
+      ? await db.from('conversation_nicknames').upsert({ conversation_id: activeConversation, setter_user_id: session.user.id, target_user_id: targetUserId, nickname: cleaned, updated_at: new Date().toISOString() }, { onConflict: 'conversation_id,setter_user_id,target_user_id' })
+      : await db.from('conversation_nicknames').delete().eq('conversation_id', activeConversation).eq('setter_user_id', session.user.id).eq('target_user_id', targetUserId);
+    if (result.error) { setMessage(`Nickname could not be saved: ${result.error.message}`); return; }
+    setConversationNicknames(current => cleaned
+      ? [...current.filter(item => !(item.setter_user_id === session.user.id && item.target_user_id === targetUserId)), { setter_user_id: session.user.id, target_user_id: targetUserId, nickname: cleaned }]
+      : current.filter(item => !(item.setter_user_id === session.user.id && item.target_user_id === targetUserId)));
+    setNicknameEditorOpen(false);
+    setNicknameTargetId('');
+    setMessage(cleaned ? 'Nickname saved for this chat.' : 'Nickname removed.');
+  }
+
   async function reportMessage(message: Message) {
     if (!db || !session || message.sender === session.user.id) return;
     const reasonInput = window.prompt('Why are you reporting this message? Platform moderators may review this specific reported message. (3–500 characters)', 'Inappropriate message');
@@ -6146,13 +7154,18 @@ useEffect(() => {
 
   async function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!db || !session || !activeConversation) return;
+    if (!db || !session || !activeConversation || messageSendingRef.current) return;
     const content = messageDraft.trim();
     if (!content) return;
-    if (!await persistMessage({ content, replyTo: replyToMessage?.id })) return;
-    setMessageDraft('');
-    setReplyToMessage(null);
-    sendTyping(false);
+    messageSendingRef.current = true;
+    try {
+      if (!await persistMessage({ content, replyTo: replyToMessage?.id })) return;
+      setMessageDraft('');
+      setReplyToMessage(null);
+      sendTyping(false);
+    } finally {
+      messageSendingRef.current = false;
+    }
   }
 
   async function sendAttachment(file: File) {
@@ -6163,36 +7176,37 @@ useEffect(() => {
     }
     const messageType: Message['message_type'] = (ALLOWED_IMAGE_TYPES as readonly string[]).includes(file.type) ? 'image'
       : file.type === 'video/mp4' || file.type === 'video/webm' ? 'video'
-        : 'text';
+        : (ALLOWED_DM_DOCUMENT_TYPES as readonly string[]).includes(file.type) ? 'file' : 'text';
     if (messageType === 'text') {
-      setMessage('Choose a supported image, MP4 or WebM video.');
+      setMessage('Choose a supported image, MP4/WebM video, PDF, text, CSV, Word, Excel or PowerPoint file.');
       return;
     }
     setAttachmentUploading(true);
+    setAttachmentUploadProgress(0);
+    const abortController = new AbortController();
+    attachmentAbortRef.current = abortController;
     const extension = safeFileExtension(file.name, file.type);
     const path = `${activeConversation}/${session.user.id}/${crypto.randomUUID()}.${extension}`;
-    const { error: uploadError } = await db.storage.from('trelqo-dm').upload(path, file, {
-      contentType: file.type,
-      cacheControl: '3600',
-      upsert: false,
-    });
-    if (uploadError) {
-      setMessage(uploadError.message);
+    try {
+      await uploadResumableMedia(file, path, session.access_token, setAttachmentUploadProgress, 'trelqo-dm', abortController.signal);
+      const row = await persistMessage({
+        content: messageDraft.trim() || (messageType === 'image' ? file.name : messageType === 'video' ? 'Video' : file.name),
+        messageType,
+        attachmentPath: path,
+        attachmentMime: file.type,
+        replyTo: replyToMessage?.id,
+      });
+      if (row) {
+        setMessageDraft('');
+        setReplyToMessage(null);
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') setMessage('Upload cancelled.');
+      else setMessage(error instanceof Error ? `Attachment upload failed: ${error.message}` : 'Attachment upload failed.');
+    } finally {
+      if (attachmentAbortRef.current === abortController) attachmentAbortRef.current = null;
       setAttachmentUploading(false);
-      return;
     }
-    const row = await persistMessage({
-      content: messageDraft.trim() || (messageType === 'image' ? 'Photo' : 'Video'),
-      messageType,
-      attachmentPath: path,
-      attachmentMime: file.type,
-      replyTo: replyToMessage?.id,
-    });
-    if (row) {
-      setMessageDraft('');
-      setReplyToMessage(null);
-    }
-    setAttachmentUploading(false);
   }
 
   async function startVoiceRecording() {
@@ -6358,19 +7372,129 @@ useEffect(() => {
     else setMessageReactions((data ?? []) as MessageReaction[]);
   }
 
-  async function forwardMessage(message: Message, conversationId: string) {
-    const isSharedPost = (message.message_type === 'post' || message.message_type === 'reel') && Boolean(message.shared_post_id);
-    const original = message.content.trim() || `Shared ${message.message_type}`;
-    const forwarded = await persistMessage({
-      conversationId,
-      content: isSharedPost ? original : `Forwarded: ${original}`,
-      messageType: isSharedPost ? message.message_type : 'text',
-      sharedPostId: isSharedPost ? message.shared_post_id : null,
-      forwardedFrom: message.id,
-    });
-    if (forwarded) {
+  async function hideSelectedMessages() {
+    if (!db || !session || !selectedMessageIds.size) return;
+    const ids = [...selectedMessageIds];
+    const rows = ids.map(message_id => ({ message_id, user_id: session.user.id }));
+    const { error } = await db.from('message_user_hides').insert(rows);
+    if (error) { setMessage(`Messages could not be removed from your view: ${error.message}`); return; }
+    setHiddenMessageIds(current => new Set([...current, ...ids]));
+    setMessages(current => current.filter(item => !selectedMessageIds.has(item.id)));
+    setMessageSearchResults(current => current.filter(item => !selectedMessageIds.has(item.id)));
+    setSelectedMessageIds(new Set());
+    setMessageSelectionMode(false);
+    setMessage(`${ids.length} ${ids.length === 1 ? 'message' : 'messages'} removed from your view.`);
+  }
+
+  async function deleteSelectedMessagesForEveryone() {
+    if (!db || !session || !selectedMessageIds.size) return;
+    const ids = [...selectedMessageIds];
+    const selected = visibleMessages.filter(item => ids.includes(item.id));
+    if (!selected.length || selected.some(item => item.sender !== session.user.id)) {
+      setMessage('Delete for everyone is available only for messages you sent.');
+      return;
+    }
+    if (!window.confirm(`Delete ${ids.length} message${ids.length === 1 ? '' : 's'} for everyone? This cannot be undone.`)) return;
+    const { error } = await db.from('messages').delete().in('id', ids).eq('sender', session.user.id);
+    if (error) { setMessage(`Messages could not be deleted: ${error.message}`); return; }
+    setMessages(current => current.filter(item => !selectedMessageIds.has(item.id)));
+    setMessageSearchResults(current => current.filter(item => !selectedMessageIds.has(item.id)));
+    setSelectedMessageIds(new Set());
+    setMessageSelectionMode(false);
+    setMessage('Messages deleted for everyone.');
+  }
+
+  async function sendForwardSelection() {
+    if (!db || !session || !forwardRecipientIds.size || forwardingBusy) return;
+    const sourceIds = forwardMessageId && forwardMessageId !== '__contact__'
+      ? selectedMessageIds.size ? [...selectedMessageIds] : [forwardMessageId]
+      : [];
+    const sources = sourceIds.map(id => messages.find(item => item.id === id)).filter((item): item is Message => Boolean(item));
+    if (!forwardContactUserId && !sources.length) { setMessage('Select at least one message to forward.'); return; }
+    if (sources.length > 10) { setMessage('Forward up to 10 messages at a time.'); return; }
+    setForwardingBusy(true);
+    setMessage('');
+    const uploadedPaths: string[] = [];
+    try {
+      const destinationIds: string[] = [];
+      for (const recipient of forwardRecipientIds) {
+        if (recipient.startsWith('conversation:')) {
+          destinationIds.push(recipient.slice('conversation:'.length));
+          continue;
+        }
+        const userId = recipient.slice('user:'.length);
+        const existing = conversations.find(item => !item.is_group && item.other_id === userId && item.status !== 'declined');
+        if (existing?.status === 'accepted') { destinationIds.push(existing.id); continue; }
+        const { data, error } = await db.rpc('start_conversation', { other_user: userId, about_listing: null });
+        if (error) throw error;
+        if (typeof data !== 'string' || !data) throw new Error('Could not open a conversation with one selected account.');
+        const { data: member, error: memberError } = await db.from('conversation_members').select('status').eq('conversation_id', data).eq('user_id', session.user.id).maybeSingle();
+        if (memberError) throw memberError;
+        if (member?.status !== 'accepted') throw new Error('That account must accept your message request before receiving forwarded messages.');
+        destinationIds.push(data);
+      }
+      const uniqueDestinations = [...new Set(destinationIds)];
+      if (!uniqueDestinations.length) throw new Error('Choose at least one conversation or account.');
+      const allRows: Record<string, unknown>[] = [];
+      const activeDestinationIds = new Set(uniqueDestinations.filter(id => id === activeConversation));
+      for (const conversationId of uniqueDestinations) {
+        const rows: Record<string, unknown>[] = [];
+        if (forwardNote.trim()) rows.push({ conversation_id: conversationId, sender: session.user.id, content: forwardNote.trim(), message_type: 'text' });
+        if (forwardContactUserId) {
+          const person = profilesById[forwardContactUserId];
+          rows.push({ conversation_id: conversationId, sender: session.user.id, content: `Shared @${person?.username ?? 'member'}'s profile`, message_type: 'link', shared_profile_id: forwardContactUserId });
+        } else for (const source of sources) {
+          let attachmentPath: string | null = null;
+          if (source.attachment_path) {
+            let attachmentUrl = source.attachment_url;
+            if (!attachmentUrl) {
+              const { data, error } = await db.storage.from('trelqo-dm').createSignedUrl(source.attachment_path, 300);
+              if (error) throw error;
+              attachmentUrl = data.signedUrl;
+            }
+            const response = await fetch(attachmentUrl);
+            if (!response.ok) throw new Error('An attachment could not be prepared for forwarding.');
+            const blob = await response.blob();
+            const extension = source.attachment_path.split('.').pop()?.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'bin';
+            attachmentPath = `${conversationId}/${session.user.id}/${crypto.randomUUID()}.${extension}`;
+            const { error } = await db.storage.from('trelqo-dm').upload(attachmentPath, blob, { contentType: source.attachment_mime ?? blob.type ?? 'application/octet-stream', upsert: false });
+            if (error) throw error;
+            uploadedPaths.push(attachmentPath);
+          }
+          rows.push({
+            conversation_id: conversationId,
+            sender: session.user.id,
+            content: source.content || (source.message_type === 'voice' ? 'Voice message' : `Shared ${source.message_type}`),
+            message_type: source.message_type,
+            attachment_path: attachmentPath,
+            attachment_mime: source.attachment_mime,
+            duration_seconds: source.duration_seconds,
+            shared_post_id: source.shared_post_id,
+            shared_profile_id: source.shared_profile_id ?? null,
+            forwarded_from: source.id,
+            forwarded_from_name: source.forwarded_from_name ?? profilesById[source.sender]?.name ?? 'a TRELQO member',
+          });
+        }
+        allRows.push(...rows);
+      }
+      const { data: inserted, error: insertError } = await db.from('messages').insert(allRows).select('*');
+      if (insertError) throw insertError;
+      const sentToActive = ((inserted ?? []) as Message[]).filter(item => activeDestinationIds.has(item.conversation_id));
+      if (sentToActive.length) setMessages(current => [...current, ...sentToActive].sort((a, b) => a.created_at.localeCompare(b.created_at)));
       setForwardMessageId('');
-      setMessage(message.attachment_path ? 'Message text forwarded (media attachments cannot be re-copied across chats).' : 'Message forwarded.');
+      setForwardRecipientIds(new Set());
+      setForwardSearch('');
+      setForwardNote('');
+      setForwardContactUserId('');
+      setSelectedMessageIds(new Set());
+      setMessageSelectionMode(false);
+      setMessage(`Forwarded to ${uniqueDestinations.length} ${uniqueDestinations.length === 1 ? 'conversation' : 'conversations'}.`);
+      void loadWorkspace(session.user.id);
+    } catch (error) {
+      if (uploadedPaths.length) void db.storage.from('trelqo-dm').remove(uploadedPaths);
+      setMessage(error instanceof Error ? error.message : 'The selected items could not be forwarded.');
+    } finally {
+      setForwardingBusy(false);
     }
   }
 
@@ -6382,24 +7506,17 @@ useEffect(() => {
     try {
       const recipientIds = [...new Set([...shareRecipientIds].filter(id => following.has(id)))];
       if (!recipientIds.length) throw new Error('Select at least one account you follow.');
-      const conversationIds: string[] = [];
-      for (const recipientId of recipientIds) {
+      const conversationsByRecipient = await Promise.all(recipientIds.map(async recipientId => {
         const existing = conversations.find(item => !item.is_group && item.other_id === recipientId && item.status !== 'declined');
-        if (existing) {
-          conversationIds.push(existing.id);
-          continue;
-        }
-        const { data, error } = await db.rpc('start_conversation', {
-          other_user: recipientId,
-          about_listing: null,
-        });
+        if (existing) return existing.id;
+        const { data, error } = await db.rpc('start_conversation', { other_user: recipientId, about_listing: null });
         if (error) throw error;
         if (typeof data !== 'string' || !data) throw new Error('A conversation could not be opened for one of the selected accounts.');
-        conversationIds.push(data);
-      }
+        return data;
+      }));
 
-      const uniqueConversationIds = [...new Set(conversationIds)];
-      const { data, error } = await db.from('messages').insert(uniqueConversationIds.map(conversationId => ({
+      const uniqueConversationIds = [...new Set(conversationsByRecipient)];
+      const messageRows = uniqueConversationIds.map(conversationId => ({
         conversation_id: conversationId,
         sender: session.user.id,
         content: post.content || (post.media_type === 'video' ? 'Shared a reel' : 'Shared a post'),
@@ -6410,9 +7527,14 @@ useEffect(() => {
         reply_to: null,
         shared_post_id: post.id,
         forwarded_from: null,
-      }))).select('*');
-      if (error) throw error;
-      const sentMessages = (data ?? []) as Message[];
+      }));
+      const sentMessages: Message[] = [];
+      for (let index = 0; index < messageRows.length; index += 25) {
+        const { data, error } = await db.from('messages').insert(messageRows.slice(index, index + 25)).select('*');
+        if (error) throw error;
+        sentMessages.push(...((data ?? []) as Message[]));
+      }
+      setSharedPostDetails(current => ({ ...current, [post.id]: post }));
       setMessages(current => [
         ...current,
         ...sentMessages.filter(item => item.conversation_id === activeConversation && !current.some(existing => existing.id === item.id)),
@@ -6524,17 +7646,33 @@ useEffect(() => {
 
   async function openSharedPost(message: Message) {
     if (!db || !message.shared_post_id) return;
-    const { data, error } = await db.from('posts').select('id,owner,media_type').eq('id', message.shared_post_id).maybeSingle();
-    if (error) {
-      setMessage(error.message);
-      return;
+    let shared = sharedPostDetails[message.shared_post_id];
+    if (!shared) {
+      const { data, error } = await db.from('posts').select('*').eq('id', message.shared_post_id).maybeSingle();
+      if (error) { setMessage(error.message); return; }
+      if (!data) { setMessage('The shared post is no longer available.'); return; }
+      try {
+        const [enriched] = await enrichPostRows([data as Post]);
+        shared = enriched;
+        setSharedPostDetails(current => ({ ...current, [enriched.id]: enriched }));
+      } catch (error) {
+        setMessage(error instanceof Error ? error.message : 'The shared post could not be loaded.');
+        return;
+      }
     }
-    if (!data) {
+    if (!shared) {
       setMessage('The shared post is no longer available.');
       return;
     }
-    if (data.media_type === 'video') openReel(data.id);
-    else openProfile(data.owner);
+    if (shared.media_type === 'video') {
+      setSearchResultReelPost(shared);
+      setReelPosts(current => [shared!, ...current.filter(post => post.id !== shared!.id)]);
+      reelPostsRef.current = [shared, ...reelPostsRef.current.filter(post => post.id !== shared!.id)];
+      openReel(shared.id);
+    } else {
+      setPosts(current => [shared!, ...current.filter(post => post.id !== shared!.id)]);
+      openProfile(shared.owner);
+    }
   }
 
   async function copyMessage(content: string) {
@@ -6550,10 +7688,14 @@ useEffect(() => {
     }
   }
 
-  function handleMessageFile(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.currentTarget.files?.[0];
+  async function handleMessageFile(event: ChangeEvent<HTMLInputElement>) {
+    const files = [...(event.currentTarget.files ?? [])];
     event.currentTarget.value = '';
-    if (file) void sendAttachment(file);
+    for (const file of files) await sendAttachment(file);
+  }
+
+  function cancelAttachmentUpload() {
+    attachmentAbortRef.current?.abort();
   }
 
   async function deleteListing(listing: Listing) {
@@ -6637,7 +7779,7 @@ useEffect(() => {
       if (!(file instanceof File) || file.size === 0) return { url: existingUrl, error: '', replaced: false };
       if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) return { url: existingUrl, error: 'Profile photos must be JPG, PNG or WebP.', replaced: false };
       if (file.size > MAX_PROFILE_IMAGE_BYTES) return { url: existingUrl, error: 'Profile photos must be 10 MB or smaller.', replaced: false };
-      const optimizedFile = await optimizePhotoForUpload(file);
+      const optimizedFile = await optimizePhotoForUpload(file, fieldName === 'avatar' ? 256 : 1600, fieldName === 'avatar');
       const bucket: MediaBucket = fieldName === 'avatar' ? 'avatars' : 'trelqo-media';
       const path = `${session.user.id}/profile/${fieldName}-${crypto.randomUUID()}-${sanitizeFileName(optimizedFile.name)}`;
       try {
@@ -6721,8 +7863,15 @@ useEffect(() => {
 
   function navigate(path: string) {
     const nextUrl = new URL(window.location.href);
-    if (path === '/') nextUrl.searchParams.delete('view');
-    else nextUrl.searchParams.set('view', path);
+    const isAdminRoute = ['/admin/login', '/admin/dashboard'].includes(path);
+    if (isAdminRoute) {
+      nextUrl.pathname = `${path}/`;
+      nextUrl.searchParams.delete('view');
+    } else {
+      nextUrl.pathname = '/';
+      if (path === '/') nextUrl.searchParams.delete('view');
+      else nextUrl.searchParams.set('view', path);
+    }
     nextUrl.searchParams.delete('user');
     nextUrl.searchParams.delete('reel');
     nextUrl.searchParams.delete('reelTime');
@@ -6740,6 +7889,30 @@ useEffect(() => {
     setAccountMenuOpen(false);
     setSidebarOpen(false);
     setMobileChatOpen(false);
+  }
+
+  function submitGlobalSearch(value: string) {
+    const term = value.trim().slice(0, 80);
+    if (!term) return;
+    setSearch(term);
+    setRecentSearches(current => [term, ...current.filter(item => item.toLowerCase() !== term.toLowerCase())].slice(0, 10));
+    const nextUrl = new URL(window.location.href);
+    nextUrl.searchParams.set('view', '/search');
+    nextUrl.searchParams.set('q', term);
+    for (const key of ['user', 'reel', 'reelTime', 'post']) nextUrl.searchParams.delete(key);
+    window.history.pushState({}, '', nextUrl);
+    setCurrentPath('/search');
+    setSearchOpen(false);
+    setSidebarOpen(false);
+    setMobileChatOpen(false);
+    setProfileTargetId('');
+    setProfilePostId('');
+    setMessage('');
+  }
+
+  function openSearchReel(post: Post) {
+    setSearchResultReelPost(post);
+    openReel(post.id);
   }
 
   function openSidebarSearch() {
@@ -6934,6 +8107,10 @@ useEffect(() => {
 
   if (!authReady) return <main className="setup-page"><div className="auth-card"><Brand /><p className="muted">Loading your workspace…</p></div></main>;
 
+  if (mfaCheckPending) return <main className="setup-page"><div className="auth-card"><Brand /><p className="muted">Checking account security…</p></div></main>;
+
+  if (mfaRequired && session) return <main className="setup-page"><div className="auth-card"><Brand /><p className="eyebrow">ACCOUNT SECURITY</p><h1>Verify it’s you</h1><p className="muted">Enter a current authenticator code{mfaFactorType === 'recovery_code' ? ' or a one-time recovery code' : ''} to finish signing in.</p><form className="stack" onSubmit={event => void verifyLoginMfa(event)}><label className="field-label">{mfaFactorType === 'recovery_code' ? 'Authenticator or recovery code' : 'Authenticator code'}<input autoFocus autoComplete="one-time-code" inputMode="numeric" value={mfaCode} onChange={event => setMfaCode(event.target.value)} required /></label><button className="button button-full" disabled={mfaBusy || !mfaCode.trim()}>{mfaBusy ? 'Verifying…' : 'Verify and continue'}</button></form>{mfaRecoveryFactorId && mfaFactorType === 'totp' && <button className="text-button self-start" type="button" disabled={mfaBusy} onClick={() => { setMfaFactorId(mfaRecoveryFactorId); setMfaFactorType('recovery_code'); setMfaCode(''); setMfaError(''); }}>Use a recovery code</button>}{mfaFactorType === 'recovery_code' && mfaTotpFactorId && <button className="text-button self-start" type="button" disabled={mfaBusy} onClick={() => { setMfaFactorId(mfaTotpFactorId); setMfaFactorType('totp'); setMfaCode(''); setMfaError(''); }}>Use authenticator app instead</button>}{mfaError && <p className="status-message" role="alert">{mfaError}</p>}<button className="text-button self-start" disabled={mfaBusy} onClick={() => void db.auth.signOut()}>{mfaBusy ? 'Please wait…' : 'Cancel and log out'}</button></div></main>;
+
   if (passwordRecovery && session) {
 
   return (
@@ -6976,7 +8153,16 @@ useEffect(() => {
   }
 
   const filteredPosts = searchedPosts;
-  const visibleFeedPosts = currentPath === '/' || currentPath === '/explore'
+  const homeTrendingPosts = [...filteredPosts].sort((left, right) => {
+    const score = (post: Post) => post.like_count * 2 + (commentCounts[post.id] ?? 0) * 3
+      + postReposts.filter(repost => repost.post_id === post.id).length * 4 + Number(post.view_count || 0);
+    return score(right) - score(left) || right.created_at.localeCompare(left.created_at);
+  });
+  const visibleFeedPosts = currentPath === '/'
+    ? homeFeedMode === 'following'
+      ? homeFollowingPosts.filter(post => !search.trim() || `${post.content} ${post.owner_name}`.toLowerCase().includes(search.trim().toLowerCase()))
+      : homeFeedMode === 'trending' ? homeTrendingPosts : filteredPosts
+    : currentPath === '/explore'
     ? (exploreFeedMode === 'following'
       ? filteredPosts.filter(post => following.has(post.owner))
       : exploreFeedMode === 'trending'
@@ -6988,9 +8174,10 @@ useEffect(() => {
   const services = filteredListings.filter(item => item.kind === 'service');
   const jobs = filteredListings.filter(item => item.kind === 'job');
   const communities = filteredListings.filter(item => item.kind === 'community');
-  const events = filteredListings.filter(item => item.kind === 'event');
   const businesses = filteredListings.filter(item => item.kind === 'business' && item.owner === session.user.id);
   const selectedConversation = conversations.find(item => item.id === activeConversation);
+  const getChatName = (userId: string, fallback: string) => conversationNicknames.find(item => item.setter_user_id === session.user.id && item.target_user_id === userId)?.nickname ?? fallback;
+  const activeChatSettings = conversationUserSettings[activeConversation] ?? { muted_messages: false, muted_calls: false, theme: 'default', cleared_at: null, hidden_at: null };
   const conversationQuery = normalizeSearchText(conversationSearch);
   const conversationSearchWords = conversationQuery.split(/\s+/).filter(Boolean);
   const visibleConversations = conversations.filter(conversation => {
@@ -7009,8 +8196,9 @@ useEffect(() => {
     return matchesTab && matchesSearch;
   });
   const unreadConversationCount = conversations.reduce((total, conversation) => total + conversation.unread_count, 0);
+  const floatingConversationRows = conversations.filter(conversation => normalizeSearchText(`${conversation.other_name} ${conversation.other_username} ${conversation.last_message}`).includes(normalizeSearchText(floatingMessagesSearch))).slice(0, 8);
   const messageRequestCount = conversations.filter(conversation => conversation.status === 'pending').length;
-  const visibleMessages = messageSearch.trim().length >= 2 ? messageSearchResults : messages;
+  const visibleMessages = (messageSearch.trim().length >= 2 ? messageSearchResults : messages).filter(item => !hiddenMessageIds.has(item.id));
   const otherConversationMembers = conversationMembers.filter(member => member.user_id !== session.user.id && member.status === 'accepted');
   const viewedProfileId = profileTargetId || session.user.id;
   const viewedProfile = profilesById[viewedProfileId] ?? (profile?.id === viewedProfileId ? profile : null);
@@ -7018,13 +8206,13 @@ useEffect(() => {
   const viewedListings = listings.filter(listing => listing.owner === viewedProfileId);
   const viewedStats = profileStats[viewedProfileId] ?? { followers: 0, following: 0, posts: 0, reels: 0 };
   const profileGridPosts = profileItems;
-  const selectedProfilePost = [...posts, ...profileItems].find(post => post.id === profilePostId);
+  const selectedProfilePost = [...posts, ...profileItems, ...(searchResultPost ? [searchResultPost] : [])].find(post => post.id === profilePostId);
   const viewedProfileLinks: [string, string][] = viewedProfile ? [
     ['Website', viewedProfile.website],
     ['Instagram', viewedProfile.instagram_url],
     ['LinkedIn', viewedProfile.linkedin_url],
     ['YouTube', viewedProfile.youtube_url],
-    ...viewedProfile.links.map((link, index) => [`Link ${index + 1}`, link] as [string, string]),
+    ...(Array.isArray(viewedProfile.links) ? viewedProfile.links : []).map((link, index) => [`Link ${index + 1}`, link] as [string, string]),
   ].flatMap(([label, value]) => {
     const normalized = normalizeLink(value);
     return normalized ? [[label, normalized] as [string, string]] : [];
@@ -7033,21 +8221,24 @@ useEffect(() => {
   const activeStory = stories[storyViewerIndex];
 
   const unreadNotificationCount = notifications.filter(n => !n.is_read).length + followRequests.length;
+  const canSeeAdminLogin = session.user.email?.trim().toLowerCase() === 'trelqotechcontact@gmail.com' && Boolean(session.user.email_confirmed_at);
   const visibleNav = navigation.filter(item => item.path !== '/admin' || isAdmin);
 
   return (
     <div className={`app-shell ${currentPath === '/profile' ? 'profile-view-mode' : ''} ${currentPath === '/' ? 'home-view-mode' : ''} ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+      <ScreenTimeTracker db={db} userId={session.user.id} section={screenTimeSectionForPath(currentPath)} onActiveChange={setScreenTimeLiveStart} />
       <header className={searchOpen ? 'topbar search-expanded' : 'topbar'} ref={topbarRef}>
         <button className="mobile-menu icon-button" aria-label={sidebarOpen ? 'Close menu' : 'Open menu'} aria-expanded={sidebarOpen} onClick={() => setSidebarOpen(open => !open)}><Icon name={sidebarOpen ? 'close' : 'menu'} /></button>
         <button className="brand-button" onClick={() => navigate('/')}><Brand /></button>
         <div className="global-search-wrap" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setSearchOpen(false); }}>
           <button type="button" className="mobile-search-trigger" aria-label="Open search" onClick={() => { setSearchOpen(true); window.setTimeout(() => searchInputRef.current?.focus(), 0); }}><Icon name="search"/></button>
           <div className="global-search-entry">
-            <label className="search-box"><span aria-hidden="true"><Icon name="search" /></span><input ref={searchInputRef} value={search} onFocus={() => setSearchOpen(true)} onKeyDown={event => { if (event.key === 'Escape') setSearchOpen(false); }} onChange={event => setSearch(event.target.value)} placeholder="Search people, products, services…" aria-label="Search TRELQO people, products and services" /></label>
+            <label className="search-box"><span aria-hidden="true"><Icon name="search" /></span><input ref={searchInputRef} value={search} onFocus={() => setSearchOpen(true)} onKeyDown={event => { if (event.key === 'Escape') setSearchOpen(false); if (event.key === 'Enter') { event.preventDefault(); submitGlobalSearch(search); } }} onChange={event => setSearch(event.target.value)} placeholder="Search people, posts, products, services…" aria-label="Search TRELQO" /><button type="button" className="global-search-submit" aria-label="Search" onMouseDown={event => event.preventDefault()} onClick={() => submitGlobalSearch(search)}><Icon name="arrow-right" size={17}/></button></label>
             {searchOpen && <button type="button" className="search-close" aria-label="Close search" onMouseDown={event => event.preventDefault()} onClick={() => { setSearchOpen(false); setSearch(''); }}><Icon name="close" /></button>}
           </div>
           {searchOpen && <div className="global-search-panel card" role="listbox" aria-label="TRELQO search results">
-            {search.trim().length < 2 ? <><p className="global-search-hint">Search by a person’s name or @username, or find location-matched products and services.</p><button className="global-search-person search-location-link" onClick={() => { setCatalogSearch(''); setSearchOpen(false); navigate('/marketplace'); }}>Browse products and set your location</button></> : <>
+            {search.trim().length < 2 ? <><p className="global-search-hint">Search people, posts, reels, hashtags, communities, jobs and listings.</p>{recentSearches.length > 0 && <><p className="global-search-hint">Recent searches</p>{recentSearches.slice(0, 5).map(item => <button type="button" className="global-search-person" key={item} onMouseDown={event => event.preventDefault()} onClick={() => submitGlobalSearch(item)}><Icon name="search"/><span>{item}</span></button>)}<button type="button" className="text-button" onMouseDown={event => event.preventDefault()} onClick={() => setRecentSearches([])}>Clear recent searches</button></>}</> : <>
+              <button type="button" className="global-search-person search-submit-suggestion" onMouseDown={event => event.preventDefault()} onClick={() => submitGlobalSearch(search)}><Icon name="search"/><span>Search all for “{search.trim()}”</span><small>Press Enter</small></button>
               <p className="global-search-hint">People</p>
               {searchPeopleLoading && <p className="muted small">Searching names and usernames…</p>}
               {searchPeopleError && <p className="status-message" role="status">People search failed: {searchPeopleError}</p>}
@@ -7068,17 +8259,20 @@ useEffect(() => {
         </div>
         <div className="top-actions">
           <button className="button button-outline button-small invite-button" onClick={() => void inviteFriends()}>↗ <span>Invite</span></button>
-          <button className="button create-button" onClick={() => { setAccountMenuOpen(false); setMenuOpen(open => !open); }}><Icon name="plus" /> <span>Create</span></button>
+        <button className="button create-button" onClick={() => { setAccountMenuOpen(false); setMenuOpen(open => !open); }}><Icon name="plus" /> <span>Create</span></button>
+        <button type="button" className="icon-button top-message-button" aria-label="Open inbox" title="Inbox" onClick={() => navigate('/messages')}><Icon name="message" />{unreadConversationCount > 0 && <span className="top-action-badge">{unreadConversationCount}</span>}</button>
+        <button type="button" className="icon-button top-notification-button" aria-label="Open notifications" title="Notifications" onClick={() => navigate('/notifications')}><Icon name="bell" />{unreadNotificationCount > 0 && <span className="top-action-badge">{unreadNotificationCount}</span>}</button>
           <button className="icon-button theme-button" aria-label="Toggle color theme" onClick={() => setDarkMode(!darkMode)}><Icon name={darkMode ? 'sun' : 'moon'} /></button>
           <button className="profile-trigger" aria-label="Open account menu" aria-expanded={accountMenuOpen} onClick={() => { setMenuOpen(false); setAccountMenuOpen(open => !open); }}><Avatar name={profile?.name ?? 'Member'} src={profile?.avatar_url} /></button>
         </div>
         {menuOpen && <div className="create-menu card">{createOptions.map(option => <button key={option.kind} onClick={() => { setMenuOpen(false); if (option.kind === 'job') navigate('/jobs'); else setCreateKind(option.kind); }}>{option.label}</button>)}</div>}
         {accountMenuOpen && <div className="account-menu card">
-          <div className="account-menu-current"><Avatar name={profile?.name ?? 'Member'} src={profile?.avatar_url} /><span><strong>{profile?.name ?? 'Your account'}</strong><small>@{profile?.username || 'member'} · Active</small></span></div>
+          <button type="button" className="account-menu-current" aria-label="Visit your profile" onClick={() => { setAccountMenuOpen(false); navigate('/profile'); }}><Avatar name={profile?.name ?? 'Member'} src={profile?.avatar_url} /><span><strong>{profile?.name ?? 'Your account'}</strong><small>@{profile?.username || 'member'} · Active</small></span></button>
           <button onClick={() => openAccountManager('login')}>Switch accounts{deviceAccounts.length ? ` (${deviceAccounts.length})` : ''}</button>
           <button onClick={() => openAccountManager('login')}>Add existing account</button>
           <button onClick={() => openAccountManager('create')}>Create new account</button>
           <button onClick={() => { setAccountMenuOpen(false); navigate('/settings'); }}>Settings</button>
+          {canSeeAdminLogin && <button type="button" className="account-menu-admin" onClick={() => { setAccountMenuOpen(false); navigate(isAdmin ? '/admin/dashboard' : '/admin/login'); }}>{isAdmin ? 'Super Admin dashboard' : 'Admin login'}</button>}
           <button className="account-menu-danger" onClick={() => void signOut()}>Log out of this account</button>
           <button className="account-menu-danger" onClick={() => void removeDeviceAccount(session.user.id, true)}>Log out of all accounts</button>
         </div>}
@@ -7096,20 +8290,23 @@ useEffect(() => {
               return groupItems.length ? <div className="sidebar-nav-group" key={group.title}>
                 <p className="sidebar-group-label">{group.title}</p>
                 {groupItems.map(item => {
-                  const active = item.path ? currentPath === item.path && item.label !== 'Content preferences' : item.action === 'search' && searchOpen;
+                  const active = item.path ? currentPath === item.path && item.label !== 'Content preferences' : (item.action === 'search' && searchOpen) || (item.action === 'more' && sidebarMoreOpen);
                   const click = () => {
                     if (item.path) { setSidebarOpen(false); navigate(item.path); }
                     else if (item.action === 'search') openSidebarSearch();
                     else if (item.action === 'create') { if (sidebarCollapsed) setSidebarCollapsed(false); setSidebarCreateOpen(open => !open); setMenuOpen(false); }
+                    else if (item.action === 'more') { setSidebarMoreOpen(open => !open); setSidebarCreateOpen(false); }
                     else if (item.action === 'upload-post') openSidebarCreate('post');
                     else if (item.action === 'upload-reel') openSidebarCreate('post');
                     else if (item.action === 'story') openSidebarCreate('story');
                   };
-                  return <button key={`${item.label}:${item.path ?? item.action}`} type="button" title={sidebarCollapsed ? item.label : undefined} aria-label={item.label} className={`nav-link ${active ? 'nav-active' : ''} ${item.action === 'create' ? 'nav-link-create' : ''} ${['/reels', '/communities'].includes(item.path ?? '') ? 'mobile-sidebar-hidden' : ''}`} onClick={click}>
+                  const navKey = `${item.label}:${item.path ?? item.action}`;
+                  const navButton = <button key={navKey} type="button" title={sidebarCollapsed ? item.label : undefined} aria-label={item.label} className={`nav-link ${active ? 'nav-active' : ''} ${item.action === 'create' ? 'nav-link-create' : ''} ${['/reels', '/communities'].includes(item.path ?? '') ? 'mobile-sidebar-hidden' : ''}`} onClick={click}>
                     <span className="nav-icon"><Icon name={item.icon} /></span><span className="nav-label">{item.label}</span>
                     {item.path === '/messages' && unreadConversationCount > 0 && <span className="unread-badge">{unreadConversationCount}</span>}
                     {item.path === '/notifications' && unreadNotificationCount > 0 && <span className="unread-badge">{unreadNotificationCount}</span>}
                   </button>;
+                  return sidebarCollapsed ? <Tooltip key={navKey} label={item.label}>{navButton}</Tooltip> : navButton;
                 })}
                 {group.title === 'MAIN' && sidebarCreateOpen && <div className="sidebar-create-menu" aria-label="Create menu">
                   <button type="button" onClick={() => openSidebarCreate('post')}><Icon name="plus" /><span>Create post</span></button>
@@ -7121,6 +8318,15 @@ useEffect(() => {
               </div> : null;
             })}
           </nav>
+          {sidebarMoreOpen && <div className="sidebar-more-menu card" role="menu" aria-label="More navigation options">
+            <button type="button" role="menuitem" onClick={() => { setSidebarMoreOpen(false); navigate('/settings'); }}><Icon name="settings"/><span>Settings</span></button>
+            <button type="button" role="menuitem" onClick={() => { setSidebarMoreOpen(false); navigate('/saved'); }}><Icon name="bookmark"/><span>Saved</span></button>
+            <button type="button" role="menuitem" onClick={() => { setSidebarMoreOpen(false); setSettingsActiveCategory('settings-screen-time'); navigate('/settings'); }}><Icon name="trophy"/><span>Your activity · Screen time</span></button>
+            <button type="button" role="menuitem" onClick={() => { setSidebarMoreOpen(false); openAccountManager('login'); }}><Icon name="users"/><span>Switch accounts</span></button>
+            <button type="button" role="menuitem" onClick={() => { setSidebarMoreOpen(false); setDarkMode(value => !value); }}><Icon name={darkMode ? 'sun' : 'moon'}/><span>Theme: {darkMode ? 'Dark' : 'Light'}</span></button>
+            <button type="button" role="menuitem" onClick={() => { setSidebarMoreOpen(false); navigate('/support'); }}><Icon name="life-buoy"/><span>Report a problem / Help</span></button>
+            <button type="button" role="menuitem" onClick={() => { setSidebarMoreOpen(false); void signOut(); }}><Icon name="close"/><span>Log out</span></button>
+          </div>}
           <div className="sidebar-footer">
             <button className="sidebar-profile" title={sidebarCollapsed ? profile?.name ?? 'My profile' : undefined} aria-label="Open your profile" onClick={() => { setSidebarOpen(false); navigate('/profile'); }}>
               <Avatar name={profile?.name ?? 'Member'} src={profile?.avatar_url} />
@@ -7131,21 +8337,41 @@ useEffect(() => {
         </aside>
         {sidebarOpen && <button type="button" className="sidebar-scrim" aria-label="Close navigation menu" onClick={() => setSidebarOpen(false)} />}
 
-        <main className="main-content">
+        <main className="main-content" key={currentPath}>
           <div className="page-heading">
             <div><p className="eyebrow">TRELQO TECH</p><h1>{currentSection}</h1></div>
-            {!['/settings', '/messages', '/marketplace', '/services', '/jobs', '/notifications', '/admin'].includes(currentPath) && <button className="button" onClick={() => setCreateKind(defaultCreateKind)}>＋ Create</button>}
+            {!['/settings', '/messages', '/marketplace', '/services', '/jobs', '/notifications', '/verified', '/admin'].includes(currentPath) && <button className="button" onClick={() => setCreateKind(defaultCreateKind)}>＋ Create</button>}
           </div>
           {message && !createKind && <p role="status" className="status-message">{message}</p>}
           {loading && <p className="muted loading-message">Syncing your workspace…</p>}
+          {loading && currentPath === '/' && posts.length === 0 && <div className="feed-initial-skeleton" role="status" aria-label="Loading home feed">
+            {[0, 1, 2].map(item => <article className="feed-skeleton-card" key={item} aria-hidden="true"><div className="feed-skeleton-author"><span/><i/><i/></div><div className="feed-skeleton-copy"/><div className="feed-skeleton-media"/><div className="feed-skeleton-actions"/></article>)}
+          </div>}
 
           {currentPath === '/leaderboard' ? (
             <GlobalLeaderboard db={db} currentUserId={session.user.id} following={following} onProfile={openProfile} onFollow={id => void toggleFollow(id)} />
+          ) : currentPath === '/verified' ? (
+            <VerificationHub db={db} userId={session.user.id} name={profile?.name ?? ''} username={profile?.username ?? ''} />
+          ) : currentPath === '/analytics' ? (
+            <CreatorAnalytics db={db} />
           ) : currentPath === '/support' ? (
             <SupportCenter db={db} userId={session.user.id} isAdmin={isAdmin} />
+          ) : currentPath === '/search' ? (
+            <SearchResultsSection
+              db={db} query={search} currentUserId={session.user.id} blockedUserIds={searchBlockedUserIds}
+              recentSearches={recentSearches} onClearHistory={() => setRecentSearches([])} onSearch={submitGlobalSearch}
+              likedPosts={likedPosts} savedItems={savedItems} following={following} pendingFollowTargets={pendingFollowTargets}
+              comments={comments} commentCounts={commentCounts} commentsLoaded={commentsLoaded} commentsLoading={commentsLoading} commentsHaveMore={commentsHaveMore}
+              onLoadComments={(id, reset) => void loadPostComments(id, reset)} onLike={post => void toggleLike(post)} onSave={id => void toggleSaved('post', id)} onFollow={id => void toggleFollow(id)}
+              onComment={(id, content, parentId) => addComment(id, content, parentId)} onDeleteComment={(id, commentId) => void deleteComment(id, commentId)} onEditComment={editComment} onDeletePost={post => void deletePost(post)}
+              onOpenProfile={openProfile} onOpenPost={post => { setSearchResultPost(post); setProfilePostId(post.id); }} onOpenReel={openSearchReel}
+              onShare={post => void shareReel(post)} onReport={post => void reportEntity('post', post.id, post.owner)}
+              onOpenProduct={product => { setCatalogSearch(product.name); setSearchResultProductId(product.id); navigate('/marketplace'); }} onOpenService={service => { setCatalogSearch(service.title); setSearchResultServiceId(service.id); navigate('/services'); }}
+              onOpenJob={job => { setJobTargetId(job.id); navigate('/jobs'); }} onOpenCommunity={community => { setCatalogSearch(community.title); navigate('/communities'); }} onHashtag={tag => submitGlobalSearch(`#${tag}`)} enrichPosts={enrichPostRows}
+            />
           ) : currentPath === '/reels' ? (
             <ReelsViewer
-              posts={reelPosts}
+              posts={searchResultReelPost && !reelPosts.some(post => post.id === searchResultReelPost.id) ? [...reelPosts, ...posts.filter(post => post.media_type === 'image'), searchResultReelPost] : [...reelPosts, ...posts.filter(post => post.media_type === 'image')]}
               promotedJobs={reelJobs}
               sponsoredAds={sponsoredAds}
               onOpenJob={openJobFromReel}
@@ -7156,6 +8382,7 @@ useEffect(() => {
               likedPosts={likedPosts}
               savedItems={savedItems}
               following={following}
+              pendingFollowTargets={pendingFollowTargets}
               reposts={postReposts}
               currentUserId={session.user.id}
               startPostId={reelTargetId}
@@ -7171,19 +8398,22 @@ useEffect(() => {
               loadingMoreReels={loadingMoreReels}
               onReelModeChange={changeReelMode}
               onLoadMoreReels={loadMoreReels}
-              onClose={() => navigate('/')}
+              onClose={() => { setSearchResultReelPost(null); navigate('/'); }}
               onLike={toggleLike}
               onSave={postId => void toggleSaved('post', postId)}
               onFollow={userId => void toggleFollow(userId)}
               onRepost={postId => void toggleRepost(postId)}
               onShare={post => void shareReel(post)}
               onComment={addComment}
+              onDeleteComment={(postId, commentId) => void deleteComment(postId, commentId)}
               onProfile={openProfileFromReel}
               onView={recordReelView}
               onError={reportReelError}
               onReport={post => void reportEntity('reel', post.id, post.owner)}
               onCopyLink={copyReelLink}
               onMessage={setMessage}
+              onOpenContentPreferences={() => { setSettingsActiveCategory('settings-content'); navigate('/settings'); }}
+              onOpenPost={post => { setSearchResultPost(post); setProfilePostId(post.id); }}
               onShareToStory={post => { setStoryReelPost(post); setCreateKind('story'); setMessage(''); }}
               onBlock={userId => void blockUser(userId)}
               isAdmin={isAdmin}
@@ -7230,7 +8460,7 @@ useEffect(() => {
                       </div>
                       {viewedProfile.location && <p className="muted small profile-location">{viewedProfile.location}</p>}
                       {viewedProfile.bio && <p className="profile-bio">{viewedProfile.bio}</p>}
-                      {viewedProfile.skills && <div className="profile-skills">{viewedProfile.skills.split(',').map(skill => <span className="tag" key={skill}>{skill.trim()}</span>)}</div>}
+                      {typeof viewedProfile.skills === 'string' && viewedProfile.skills.trim() && <div className="profile-skills">{viewedProfile.skills.split(',').map(skill => <span className="tag" key={skill}>{skill.trim()}</span>)}</div>}
                       {!!viewedProfileLinks.length && <div className="profile-links">{viewedProfileLinks.map(([label, link]) => (
                         <a key={`${label}-${link}`} href={safeLink(link) ?? undefined} target="_blank" rel="noopener noreferrer">{label} ↗</a>
                       ))}</div>}
@@ -7293,7 +8523,7 @@ useEffect(() => {
                 : <EmptyState title="Profile unavailable" text="This profile could not be found. If this is your account, run the latest platform.sql migration and sign in again." />}
             </section>
           ) : currentPath === '/settings' ? (
-            <section className="card settings-card">
+            <section className="settings-card">
               <header className="settings-hub-header"><button type="button" className="settings-mobile-back" onClick={() => window.history.length > 1 ? window.history.back() : navigate('/')}>‹ Back</button><p className="eyebrow">TRELQO ACCOUNT CENTER</p><h1>Settings and privacy</h1><p className="muted small">Manage your profile, privacy, account access and app preferences.</p></header>
               <div className="settings-layout">
                 <aside className="settings-sidebar" aria-label="Settings navigation">
@@ -7316,7 +8546,10 @@ useEffect(() => {
                   </nav>
                 </aside>
                 <div className="settings-main">
+              <div id="settings-security" className="settings-anchor" hidden={settingsActiveCategory !== 'settings-security'}><AccountSecurityCenter db={db} userId={session.user.id} email={session.user.email ?? ''} accountStatus={profile?.account_status ?? 'active'} /></div>
               <div id="settings-rewards" className="settings-anchor" hidden={settingsActiveCategory !== 'settings-rewards'}><RewardsPanel db={db} userId={session.user.id} /></div>
+              <div id="settings-screen-time" className="settings-anchor" hidden={settingsActiveCategory !== 'settings-screen-time'}><ScreenTimeDashboard db={db} userId={session.user.id} liveStartedAt={screenTimeLiveStart} /></div>
+              <div id="settings-push" className="settings-anchor" hidden={settingsActiveCategory !== 'settings-push'}><WebPushSettings db={db} userId={session.user.id} /></div>
               <section id="settings-privacy" className="account-privacy-card settings-anchor" hidden={settingsActiveCategory !== 'settings-privacy'} aria-labelledby="account-privacy-title">
                 <div className="account-privacy-icon" aria-hidden="true"><Icon name="shield" /></div>
                 <div className="account-privacy-copy">
@@ -7339,7 +8572,7 @@ useEffect(() => {
                   <button type="button" className="button button-outline button-small" onClick={() => openAccountManager('login')}>Switch / add</button>
                 </div>
                 <p className="muted small">Signed in as <strong>{session.user.email ?? 'Email not provided'}</strong></p>
-                {session.user.email && <button type="button" className="text-button self-start" disabled={busy} onClick={async () => { setBusy(true); const { error } = await db.auth.resetPasswordForEmail(session.user.email!, { redirectTo: window.location.origin }); setMessage(error ? `Password reset could not be sent: ${error.message}` : 'Password reset link sent. Check your email inbox and spam folder.'); setBusy(false); }}>{busy ? 'Sending password reset…' : 'Change password'}</button>}
+                {session.user.email && <button type="button" className="text-button self-start" disabled={busy} onClick={async () => { setBusy(true); const { error } = await db.auth.resetPasswordForEmail(session.user.email!, { redirectTo: getAppRedirectUrl('/') }); setMessage(error ? `Password reset could not be sent: ${error.message}` : 'Password reset link sent. Check your email inbox and spam folder.'); setBusy(false); }}>{busy ? 'Sending password reset…' : 'Change password'}</button>}
                 <div className="device-account-list">
                   {deviceAccounts.map(account => <div className={`device-account-row ${account.id === session.user.id ? 'device-account-active' : ''}`} key={account.id}>
                     <Avatar name={account.name} src={account.avatar_url} />
@@ -7480,10 +8713,12 @@ useEffect(() => {
                   </button>
                 ))}
               </div>
-              <div className={`card chat-panel ${inboxTab === 'activity' ? 'inbox-activity-panel' : ''}`}>
+              <div className={`card chat-panel chat-theme-${activeChatSettings.theme} ${inboxTab === 'activity' ? 'inbox-activity-panel' : ''}`}>
                 {inboxTab === 'activity' ? (
                   <NotificationsSection
+                    db={db}
                     notifications={notifications}
+                    profilesById={profilesById}
                     followRequests={followRequests}
                     onMarkRead={id => void markNotificationRead(id)}
                     onMarkAllRead={() => void markAllNotificationsRead()}
@@ -7495,13 +8730,45 @@ useEffect(() => {
                     <div className="chat-heading">
                       <button className="mobile-chat-back" onClick={() => setMobileChatOpen(false)} aria-label="Back to inbox">‹ Inbox</button>
                       {selectedConversation && !selectedConversation.is_group ? <button type="button" className="chat-profile-link" aria-label={`Visit ${selectedConversation.other_name}'s profile`} onClick={() => openProfile(selectedConversation.other_id)}><Avatar name={selectedConversation.other_name} src={selectedConversation.other_avatar_url} /></button> : <Avatar name={selectedConversation?.other_name ?? 'Member'} src={selectedConversation?.other_avatar_url} />}
-                      <button type="button" className="chat-title chat-profile-link" disabled={!selectedConversation || selectedConversation.is_group} onClick={() => selectedConversation && !selectedConversation.is_group && openProfile(selectedConversation.other_id)}><strong>{selectedConversation?.other_name ?? 'Conversation'}</strong><small className="muted">
+                      <button type="button" className="chat-title chat-profile-link" disabled={!selectedConversation || selectedConversation.is_group} onClick={() => selectedConversation && !selectedConversation.is_group && openProfile(selectedConversation.other_id)}><strong>{selectedConversation ? selectedConversation.is_group ? selectedConversation.title || selectedConversation.other_name : getChatName(selectedConversation.other_id, selectedConversation.other_name) : 'Conversation'}</strong><small className="muted">
                         {selectedConversation?.is_group ? `${conversationMembers.filter(member => member.status === 'accepted').length} members`
                           : onlineUserIds.has(selectedConversation?.other_id ?? '') ? 'Online' : 'Offline'}
                       </small></button>
                       {selectedConversation?.is_group && <button className="button button-outline button-small" onClick={() => { setNewGroupTitle(selectedConversation.title); setGroupMembersOpen(!groupMembersOpen); }}>Members</button>}
-                      {selectedConversation?.status === 'accepted' && !selectedConversation.is_group && <button className="text-button danger chat-block-button" onClick={() => void blockConversationUser(selectedConversation)}>Block</button>}
+                      <div className="chat-heading-actions">
+                        <button type="button" className="chat-info-button" aria-label="Chat details" title="Chat details" aria-expanded={chatDetailsOpen} onClick={() => { setChatDetailsOpen(value => !value); setChatMenuOpen(false); }}>i</button>
+                        <div className="chat-menu-wrap"><button type="button" className="icon-button chat-menu-trigger" aria-label="More chat actions" title="More chat actions" aria-expanded={chatMenuOpen} onClick={() => { setChatMenuOpen(value => !value); setChatDetailsOpen(false); }}><Icon name="more"/></button>
+                          {chatMenuOpen && <div className="chat-action-menu" role="menu">
+                            <button role="menuitem" onClick={() => { if (selectedConversation && !selectedConversation.is_group) openProfile(selectedConversation.other_id); else setChatDetailsOpen(true); setChatMenuOpen(false); }}><Icon name="user"/>View Profile</button>
+                            <button role="menuitem" onClick={() => { setChatDetailsOpen(true); setChatMenuOpen(false); }}>Chat Details</button>
+                            <button role="menuitem" onClick={() => { void saveConversationSetting({ muted_messages: !activeChatSettings.muted_messages }); setChatMenuOpen(false); }}>{activeChatSettings.muted_messages ? 'Unmute' : 'Mute'} Notifications</button>
+                            <button role="menuitem" onClick={() => { document.querySelector<HTMLInputElement>('.chat-search-row input')?.focus(); setChatMenuOpen(false); }}>Search in Conversation</button>
+                            <button role="menuitem" onClick={() => { setMessageSelectionMode(true); setSelectedMessageIds(new Set()); setForwardContactUserId(''); setForwardNote(''); setChatMenuOpen(false); }}>Select Messages</button>
+                            <button role="menuitem" onClick={() => { setForwardMessageId('__contact__'); setForwardContactUserId(selectedConversation?.other_id ?? ''); setForwardNote(''); setForwardRecipientIds(new Set()); setForwardSearch(''); setChatMenuOpen(false); }}>Share Contact</button>
+                            <button role="menuitem" onClick={() => { setSelectedMessageIds(new Set(visibleMessages.slice(-10).map(item => item.id))); setMessageSelectionMode(false); setForwardContactUserId(''); setForwardNote(''); setForwardMessageId('__selection__'); setForwardRecipientIds(new Set()); setForwardSearch(''); setChatMenuOpen(false); }}>Forward Chat (recent messages)</button>
+                            <button role="menuitem" onClick={() => void clearConversationForMe()}>Clear Chat</button>
+                            {!selectedConversation?.is_group && selectedConversation?.status === 'accepted' && <button role="menuitem" className="danger" onClick={() => { void blockConversationUser(selectedConversation); setChatMenuOpen(false); }}>Block User</button>}
+                            {!selectedConversation?.is_group && <button role="menuitem" onClick={() => { setReportTarget({ userId: selectedConversation?.other_id ?? '' }); setChatMenuOpen(false); }}>Report User</button>}
+                            <button role="menuitem" className="danger" onClick={() => void deleteConversationForMe()}>Delete Chat</button>
+                          </div>}
+                        </div>
+                      </div>
                     </div>
+                    {chatDetailsOpen && selectedConversation && <aside className="chat-details-panel" aria-label="Chat details">
+                      <header><div><p className="eyebrow">CONVERSATION</p><h2>Chat details</h2></div><button type="button" className="icon-button" aria-label="Close chat details" onClick={() => setChatDetailsOpen(false)}><Icon name="close"/></button></header>
+                      <div className="chat-details-content">
+                      <div className="chat-details-profile">
+                        <Avatar name={selectedConversation.is_group ? selectedConversation.title || selectedConversation.other_name : selectedConversation.other_name} src={selectedConversation.other_avatar_url} size="large"/>
+                        <strong>{selectedConversation.is_group ? selectedConversation.title || selectedConversation.other_name : getChatName(selectedConversation.other_id, selectedConversation.other_name)}</strong>
+                        {!selectedConversation.is_group && <small>@{selectedConversation.other_username} Â· {onlineUserIds.has(selectedConversation.other_id) ? 'Online' : 'Offline'}</small>}
+                        {!selectedConversation.is_group && <button type="button" className="button button-outline button-small" onClick={() => openProfile(selectedConversation.other_id)}>View profile</button>}
+                      </div>
+                      <section className="chat-detail-section"><h3>Notifications</h3><label className="chat-setting-row"><span>Mute messages</span><input type="checkbox" checked={activeChatSettings.muted_messages} onChange={event => void saveConversationSetting({ muted_messages: event.target.checked })}/></label><label className="chat-setting-row"><span>Mute calls</span><input type="checkbox" checked={activeChatSettings.muted_calls} onChange={event => void saveConversationSetting({ muted_calls: event.target.checked })}/></label></section>
+                      <section className="chat-detail-section"><h3>Members · {conversationMembers.filter(member => member.status === 'accepted').length}</h3>{conversationMembers.filter(member => member.status === 'accepted').map(member => { const person = profilesById[member.user_id]; const personName = getChatName(member.user_id, person?.name ?? 'Member'); const ownNickname = conversationNicknames.find(item => item.setter_user_id === session.user.id && item.target_user_id === member.user_id)?.nickname ?? ''; return <div className="chat-details-member" key={member.user_id}><button type="button" className="identity-button" onClick={() => member.user_id !== session.user.id && openProfile(member.user_id)}><Avatar name={personName} src={person?.avatar_url}/><span><strong>{member.user_id === session.user.id ? `${personName} (you)` : personName}</strong><small>@{person?.username ?? 'member'}{member.role === 'admin' ? ' · Admin' : ''}</small></span></button><button type="button" className="text-button" onClick={() => { setNicknameTargetId(member.user_id); setNicknameDraft(ownNickname); setNicknameEditorOpen(true); }}>Nickname</button></div>; })}</section>
+                      <section className="chat-detail-section"><h3>Chat theme</h3><div className="chat-theme-options">{(['default', 'dark', 'light', 'ocean', 'forest', 'rose', 'violet'] as const).map(theme => <button type="button" key={theme} className={activeChatSettings.theme === theme ? 'active' : ''} aria-pressed={activeChatSettings.theme === theme} onClick={() => void saveConversationSetting({ theme })}>{theme[0].toUpperCase() + theme.slice(1)}</button>)}</div></section>
+                      <section className="chat-detail-section"><h3>Privacy &amp; management</h3>{!selectedConversation.is_group && <><button type="button" className="chat-detail-action danger" onClick={() => void blockConversationUser(selectedConversation)}>Block user</button><button type="button" className="chat-detail-action" onClick={() => setReportTarget({ userId: selectedConversation.other_id })}>Report user</button></>}<button type="button" className="chat-detail-action" onClick={() => void clearConversationForMe()}>Clear chat for me</button><button type="button" className="chat-detail-action danger" onClick={() => void deleteConversationForMe()}>Delete chat from inbox</button></section>
+                      </div>
+                    </aside>}
                     {groupMembersOpen && selectedConversation?.is_group && <section className="group-members-panel">
                       {conversationMembers.some(member => member.user_id === session.user.id && member.role === 'admin') && (
                         <div className="group-title-edit"><input aria-label="Group name" value={newGroupTitle} onChange={event => setNewGroupTitle(event.target.value)} maxLength={80} placeholder="Group name" /><button className="button button-small" disabled={!newGroupTitle.trim()} onClick={() => void updateGroupTitle()}>Save name</button></div>
@@ -7528,6 +8795,7 @@ useEffect(() => {
                             ? 'Searching message history…'
                             : `Showing up to ${visibleMessages.length} matching messages.`}
                     </p>}
+                    {messageSelectionMode && <div className="message-selection-toolbar" role="toolbar" aria-label="Selected message actions"><strong>{selectedMessageIds.size} selected</strong><button type="button" className="button button-small" disabled={!selectedMessageIds.size} onClick={() => { setForwardMessageId('__selection__'); setForwardRecipientIds(new Set()); setForwardSearch(''); }}>Forward</button><button type="button" className="button button-outline button-small" disabled={!selectedMessageIds.size} onClick={() => void copyMessage(visibleMessages.filter(item => selectedMessageIds.has(item.id)).map(item => item.content).join('\n'))}>Copy</button><button type="button" className="button button-outline button-small" disabled={!selectedMessageIds.size} onClick={() => void hideSelectedMessages()}>Delete for me</button>{selectedMessageIds.size > 0 && visibleMessages.filter(item => selectedMessageIds.has(item.id)).every(item => item.sender === session.user.id) && <button type="button" className="button button-outline button-small danger" onClick={() => void deleteSelectedMessagesForEveryone()}>Delete for everyone</button>}<button type="button" className="text-button" onClick={() => { setMessageSelectionMode(false); setSelectedMessageIds(new Set()); }}>Cancel</button></div>}
                     {selectedConversation?.status === 'pending' && <div className="request-review" role="status">
                       <strong>{selectedConversation.is_group ? 'Group invitation' : 'Message request'}</strong>
                       <span>Accept to reply and move this conversation into your inbox.</span>
@@ -7542,26 +8810,36 @@ useEffect(() => {
                     }}>
                       {loadingOlderMessages && <p className="muted small center-copy">Loading older messages…</p>}
                       {!hasOlderMessages && messagesReady && messages.length >= 30 && <p className="muted tiny center-copy">Beginning of conversation</p>}
-                      {messagesReady ? visibleMessages.map(item => {
+                      {messagesReady ? visibleMessages.map((item, messageIndex) => {
                         const mine = item.sender === session.user.id;
+                        const previousMessage = visibleMessages[messageIndex - 1];
                         const parentMessage = item.reply_to ? messages.find(parent => parent.id === item.reply_to) : null;
                         const myReaction = messageReactions.find(reaction => reaction.message_id === item.id && reaction.user_id === session.user.id)?.reaction;
                         const itemReactions = messageReactions.filter(reaction => reaction.message_id === item.id);
                         const receiptRows = messageReceipts.filter(receipt => receipt.message_id === item.id && receipt.user_id !== session.user.id);
-                        return <article key={item.id} className={`chat-message-row ${mine ? 'chat-message-mine' : ''}`}>
+                        return <Fragment key={item.id}>
+                          {(!previousMessage || new Date(previousMessage.created_at).toDateString() !== new Date(item.created_at).toDateString()) && <div className="chat-day-separator"><span>{formatMessageDay(item.created_at)}</span></div>}
+                          <article className={`chat-message-row ${mine ? 'chat-message-mine' : ''} ${selectedMessageIds.has(item.id) ? 'chat-message-selected' : ''}`}>
+                          {messageSelectionMode && <button type="button" className="message-select-indicator" aria-label={`${selectedMessageIds.has(item.id) ? 'Deselect' : 'Select'} message`} aria-pressed={selectedMessageIds.has(item.id)} onClick={() => setSelectedMessageIds(current => { const next = new Set(current); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next; })}>{selectedMessageIds.has(item.id) ? '✓' : ''}</button>}
                           {!mine && <Avatar name={profilesById[item.sender]?.name ?? 'Member'} src={profilesById[item.sender]?.avatar_url} />}
                           <div className={`chat-message-content ${mine ? 'chat-bubble chat-mine' : 'chat-bubble'}`}>
-                            {!mine && selectedConversation?.is_group && <strong className="message-sender-name">{profilesById[item.sender]?.name ?? 'Member'}</strong>}
+                            {item.forwarded_from && <small className="message-forwarded-label">Forwarded from {item.forwarded_from_name || profilesById[item.sender]?.name || 'a TRELQO member'}</small>}
+                            {!mine && selectedConversation?.is_group && <strong className="message-sender-name">{getChatName(item.sender, profilesById[item.sender]?.name ?? 'Member')}</strong>}
                             {item.reply_to && <div className="reply-preview">{parentMessage?.content ?? 'Replied to a message'}</div>}
                             {editingMessageId === item.id ? <form className="message-edit-form" onSubmit={event => { event.preventDefault(); void editMessage(item.id); }}>
                               <input autoFocus value={editMessageDraft} onChange={event => setEditMessageDraft(event.target.value)} maxLength={4000} />
                               <button className="button button-small">Save</button><button type="button" className="text-button" onClick={() => setEditingMessageId('')}>Cancel</button>
                             </form> : <>
-                              {item.message_type === 'image' && (item.attachment_url ? <img className="chat-attachment-image" src={item.attachment_url} alt="Shared image" /> : <span>Image unavailable</span>)}
-                              {item.message_type === 'video' && (item.attachment_url ? <video className="chat-attachment-video" src={item.attachment_url} controls playsInline /> : <span>Video unavailable</span>)}
+                              {item.message_type === 'image' && (item.attachment_url ? <img className="chat-attachment-image" src={item.attachment_url} alt="Shared image" loading="lazy" decoding="async" /> : <span>Image unavailable</span>)}
+                              {item.message_type === 'video' && (item.attachment_url ? <video className="chat-attachment-video" src={item.attachment_url} controls playsInline preload="none" /> : <span>Video unavailable</span>)}
+                              {item.message_type === 'file' && (item.attachment_url ? <a className="chat-file-attachment" href={item.attachment_url} target="_blank" rel="noopener noreferrer" download={item.content}><Icon name="link" size={18}/><span><strong>{item.content || 'Download file'}</strong><small>{item.attachment_mime ?? 'Document attachment'}</small></span></a> : <span>File unavailable</span>)}
                               {item.message_type === 'voice' && (item.attachment_url ? <div className="voice-message-player"><audio controls preload="metadata" src={item.attachment_url} onPlay={event => { setActiveVoiceId(item.id); event.currentTarget.playbackRate = voicePlaybackRate; }} onRateChange={event => { if (activeVoiceId === item.id) setVoicePlaybackRate(event.currentTarget.playbackRate); }} /><select aria-label="Voice note playback speed" value={activeVoiceId === item.id ? voicePlaybackRate : 1} onChange={event => { const rate = Number(event.target.value); setVoicePlaybackRate(rate); const audio = event.currentTarget.parentElement?.querySelector('audio'); if (audio) audio.playbackRate = rate; }}><option value="1">1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select><small>{item.duration_seconds ?? 0}s</small></div> : <span>Voice note unavailable</span>)}
                               {(item.message_type === 'text' || item.message_type === 'link' || item.message_type === 'post' || item.message_type === 'reel') && <p className="chat-message-text">{item.content}</p>}
-                              {item.shared_post_id && <button className="shared-post-link" onClick={() => void openSharedPost(item)}>{item.message_type === 'reel' ? '▶ Open shared reel' : 'View shared post'}</button>}
+                              {item.shared_post_id && <button type="button" className="shared-post-link shared-post-preview" onClick={() => void openSharedPost(item)}>
+                                {sharedPostDetails[item.shared_post_id]?.thumbnail_url && <SignedImage src={sharedPostDetails[item.shared_post_id].thumbnail_url!} alt=""/>}
+                                <span><strong>{item.message_type === 'reel' ? 'Shared a Reel' : 'Shared a post'}</strong><small>{sharedPostDetails[item.shared_post_id]?.owner_name ?? 'Tap to open'}{sharedPostDetails[item.shared_post_id]?.content ? ` · ${sharedPostDetails[item.shared_post_id].content}` : ''}</small></span><Icon name="arrow-up-right" size={16}/>
+                              </button>}
+                              {item.shared_profile_id && <button type="button" className="shared-contact-card" onClick={() => openProfile(item.shared_profile_id!)}><Avatar name={profilesById[item.shared_profile_id]?.name ?? item.content} src={profilesById[item.shared_profile_id]?.avatar_url}/><span><strong>{profilesById[item.shared_profile_id]?.name ?? 'TRELQO member'}</strong><small>@{profilesById[item.shared_profile_id]?.username ?? 'member'}</small></span><span className="shared-contact-open">View profile</span></button>}
                               {item.edited_at && <small className="message-edited">Edited</small>}
                             </>}
                             <div className="message-reactions">
@@ -7569,16 +8847,17 @@ useEffect(() => {
                               <div className="message-quick-reactions">{reactionOptions.map(reaction => <button key={reaction} className={myReaction === reaction ? 'quick-reaction active' : 'quick-reaction'} onClick={() => void toggleMessageReaction(item.id, reaction)} aria-label={`React ${reaction}`}>{reaction}</button>)}</div>
                             </div>
                             <div className="message-footer"><time>{formatMessageTime(item.created_at)}</time>{mine && <small className={receiptRows.some(receipt => receipt.read_at) ? 'message-seen' : 'message-unseen'}>{receiptRows.some(receipt => receipt.read_at) ? 'Seen' : 'Unseen'}</small>}</div>
-                            <div className="message-actions">
+                            {!messageSelectionMode && <div className="message-actions">
                               <button onClick={() => setReplyToMessage(item)}>Reply</button>
                               <button onClick={() => void copyMessage(item.content)}>Copy</button>
-                              <button onClick={() => setForwardMessageId(item.id)}>Forward</button>
+                              <button onClick={() => { setSelectedMessageIds(new Set()); setForwardContactUserId(''); setForwardNote(''); setForwardMessageId(item.id); setForwardRecipientIds(new Set()); setForwardSearch(''); }}>Forward</button>
                               {mine && item.message_type === 'text' && <button onClick={() => { setEditingMessageId(item.id); setEditMessageDraft(item.content); }}>Edit</button>}
                               {mine && <button className="danger" onClick={() => void deleteMessage(item.id)}>Delete</button>}
-                              {!mine && <button className="danger" onClick={() => void reportMessage(item)}>Report</button>}
-                            </div>
+                              {!mine && <button className="danger" onClick={() => setReportTarget({ userId: item.sender, messageId: item.id })}>Report</button>}
+                            </div>}
                           </div>
-                        </article>;
+                          </article>
+                        </Fragment>;
                       }) : <p className="muted">Loading conversation…</p>}
                       {messagesReady && !visibleMessages.length && !messageSearchLoading && <p className="muted">{messageSearch ? messageSearch.trim().length < 2 ? 'Enter at least 2 characters to search.' : messageSearchError ? 'Message search could not be completed.' : 'No messages match your search.' : 'Start the conversation.'}</p>}
                       {typingMember && <p className="typing-indicator">{typingMember} is typing…</p>}
@@ -7656,6 +8935,7 @@ useEffect(() => {
               onToggleSaveProduct={id => toggleCatalogSaved('product', id)}
               onNotify={setMessage}
               initialSearch={catalogSearch}
+              initialProductId={searchResultProductId}
             />
           ) : currentPath === '/services' ? (
             <ServicesSection
@@ -7673,6 +8953,7 @@ useEffect(() => {
               onOpenConversation={openMarketplaceOrderConversation}
               onNotify={setMessage}
               initialSearch={catalogSearch}
+              initialServiceId={searchResultServiceId}
             />
           ) : currentPath === '/jobs' ? (
             <JobsSection
@@ -7688,15 +8969,20 @@ useEffect(() => {
             />
           ) : currentPath === '/notifications' ? (
             <NotificationsSection
+              db={db}
               notifications={notifications}
+              profilesById={profilesById}
               followRequests={followRequests}
               onMarkRead={id => void markNotificationRead(id)}
               onMarkAllRead={() => void markAllNotificationsRead()}
               onRespondFollowRequest={(reqId, accept) => void respondFollowRequest(reqId, accept)}
               onOpenTarget={openNotificationTarget}
             />
-          ) : currentPath === '/admin' ? (
-            <AdminDashboard db={db} onNotify={setMessage} />
+          ) : currentPath === '/admin/login' ? (
+            <SuperAdminAccess db={db} userId={session.user.id} email={session.user.email ?? ''} isAdmin={isAdmin} onGranted={() => { setIsAdmin(true); navigate('/admin/dashboard'); }} onReturn={() => navigate('/')} onLogout={() => { setIsAdmin(false); navigate('/admin/login'); }} />
+          ) : currentPath === '/admin' || currentPath === '/admin/dashboard' ? (
+            isAdmin ? <section className="admin-protected-view"><div className="admin-session-strip"><span><strong>Super Admin</strong><small>Session expires automatically after 30 minutes</small></span><button type="button" className="button button-outline button-small" onClick={async () => { const { error } = await db.rpc('logout_super_admin'); if (error) setMessage(`Secure admin logout failed: ${error.message}`); else { setIsAdmin(false); navigate('/admin/login'); } }}>Admin logout</button></div><AdminDashboard db={db} onNotify={setMessage} onOpenProfile={openProfile} /></section>
+              : <SuperAdminAccess db={db} userId={session.user.id} email={session.user.email ?? ''} onGranted={() => { setIsAdmin(true); navigate('/admin/dashboard'); }} onReturn={() => navigate('/')} />
           ) : currentPath === '/saved' ? (
             <SavedSection
               db={db}
@@ -7712,7 +8998,7 @@ useEffect(() => {
                   {posts.filter(post => savedItems.has(`post:${post.id}`) && post.media_type !== 'video').map(post => (
                     <PostCard key={post.id} post={post} comments={comments[post.id] ?? []} commentCount={commentCounts[post.id] ?? null} commentsLoaded={commentsLoaded.has(post.id)} commentsLoading={commentsLoading.has(post.id)} hasMoreComments={commentsHaveMore[post.id] ?? false} onLoadComments={() => void loadPostComments(post.id)} liked={likedPosts.has(post.id)} saved following={following.has(post.owner)} canFollow={post.owner !== session.user.id} isOwner={post.owner === session.user.id} currentUserId={session.user.id}
                       onLike={() => void toggleLike(post)} onSave={() => void toggleSaved('post', post.id)}
-                      onFollow={() => void toggleFollow(post.owner)} onComment={(content, parentId) => addComment(post.id, content, parentId)} onDeletePost={() => void deletePost(post)} onDeleteComment={commentId => void deleteComment(post.id, commentId)} onProfile={openProfile} onOpenReel={openReel} onShare={() => shareReel(post)} onShowLikes={() => void showPostLikes(post.id)} onReport={() => void reportEntity('post', post.id, post.owner)} onHashtag={tag => searchForHashtag(tag, true)} {...postCardMenuProps(post)} />
+                      onFollow={() => void toggleFollow(post.owner)} onComment={(content, parentId) => addComment(post.id, content, parentId)} onDeletePost={() => void deletePost(post)} onDeleteComment={commentId => void deleteComment(post.id, commentId)} onEditComment={(commentId, content) => editComment(post.id, commentId, content)} onProfile={openProfile} onOpenReel={openReel} onShare={() => shareReel(post)} onShowLikes={() => void showPostLikes(post.id)} onReport={() => void reportEntity('post', post.id, post.owner)} onHashtag={tag => searchForHashtag(tag, true)} {...postCardMenuProps(post)} />
                   ))}
                   {!posts.some(post => savedItems.has(`post:${post.id}`) && post.media_type !== 'video') && <EmptyState title="No saved posts" text="Save posts from the feed to view them here." />}
                 </div>
@@ -7722,7 +9008,7 @@ useEffect(() => {
                   {posts.filter(post => savedItems.has(`post:${post.id}`) && post.media_type === 'video').map(post => (
                     <PostCard key={post.id} post={post} comments={comments[post.id] ?? []} commentCount={commentCounts[post.id] ?? null} commentsLoaded={commentsLoaded.has(post.id)} commentsLoading={commentsLoading.has(post.id)} hasMoreComments={commentsHaveMore[post.id] ?? false} onLoadComments={() => void loadPostComments(post.id)} liked={likedPosts.has(post.id)} saved following={following.has(post.owner)} canFollow={post.owner !== session.user.id} isOwner={post.owner === session.user.id} currentUserId={session.user.id}
                       onLike={() => void toggleLike(post)} onSave={() => void toggleSaved('post', post.id)}
-                      onFollow={() => void toggleFollow(post.owner)} onComment={(content, parentId) => addComment(post.id, content, parentId)} onDeletePost={() => void deletePost(post)} onDeleteComment={commentId => void deleteComment(post.id, commentId)} onProfile={openProfile} onOpenReel={openReel} onShare={() => shareReel(post)} onShowLikes={() => void showPostLikes(post.id)} onReport={() => void reportEntity('reel', post.id, post.owner)} onHashtag={tag => searchForHashtag(tag, true)} {...postCardMenuProps(post)} />
+                      onFollow={() => void toggleFollow(post.owner)} onComment={(content, parentId) => addComment(post.id, content, parentId)} onDeletePost={() => void deletePost(post)} onDeleteComment={commentId => void deleteComment(post.id, commentId)} onEditComment={(commentId, content) => editComment(post.id, commentId, content)} onProfile={openProfile} onOpenReel={openReel} onShare={() => shareReel(post)} onShowLikes={() => void showPostLikes(post.id)} onReport={() => void reportEntity('reel', post.id, post.owner)} onHashtag={tag => searchForHashtag(tag, true)} {...postCardMenuProps(post)} />
                   ))}
                   {!posts.some(post => savedItems.has(`post:${post.id}`) && post.media_type === 'video') && <EmptyState title="No saved reels" text="Save reels while watching to find them here." />}
                 </div>
@@ -7737,25 +9023,36 @@ useEffect(() => {
                 <div className="post-draft-actions"><button type="button" className="button button-small" onClick={() => { setPostDraftToEdit(draft); setEditingPost(null); setCreateKind('post'); }}>Continue editing</button><button type="button" className="text-button danger" onClick={() => void deletePostDraft(draft)}>Delete</button></div>
               </article>)}</div> : <div className="card post-drafts-empty"><EmptyState title="No drafts yet" text="Your saved post drafts will appear here."/><button type="button" className="button button-small" onClick={() => { setPostDraftToEdit(null); setCreateKind('post'); }}>Create a post</button></div>}
             </section>
-          ) : currentPath === '/communities' || currentPath === '/events' || currentPath === '/business' ? (
+          ) : currentPath === '/communities' || currentPath === '/business' ? (
             <section className="stack">
               {currentPath === '/business' && <div className="card info-card"><strong>Your business presence</strong><p className="muted small">Create a business page to describe what you do and help customers find you.</p><button className="button button-small self-start" onClick={() => setCreateKind('business')}>Create business page</button></div>}
               <div className="listing-grid">
-                {(currentPath === '/communities' ? communities
-                  : currentPath === '/events' ? events
-                    : businesses).map(listing => listingCard(listing))}
+                {(currentPath === '/communities' ? communities : businesses).map(listing => listingCard(listing))}
               </div>
-              {!(currentPath === '/communities' ? communities
-                : currentPath === '/events' ? events
-                  : businesses).length &&
+              {!(currentPath === '/communities' ? communities : businesses).length &&
                 <EmptyState title="Nothing here yet" text="Be the first to publish something in this section." />}
             </section>
           ) : (
             <section className="feed-layout">
               <div className="feed-column">
-                {currentPath === '/' && <button className="card composer" onClick={() => setCreateKind('post')}>
-                  <Avatar name={profile?.name ?? 'Member'} src={profile?.avatar_url} /><span className="muted">Share an update with your community…</span><span className="composer-plus">＋</span>
-                </button>}
+                {currentPath === '/' && <nav className="home-feed-tabs" aria-label="Home feed" role="tablist">
+                  {(['newest', 'trending', 'following'] as const).map(mode => <button key={mode} type="button" role="tab" aria-selected={homeFeedMode === mode} className={homeFeedMode === mode ? 'active' : ''} onClick={() => {
+                    setHomeFeedMode(mode);
+                    if (mode === 'following' && !homeFollowingPosts.length) void loadMoreHomeFollowing(true);
+                  }}>{mode[0].toUpperCase() + mode.slice(1)}</button>)}
+                  <span className="home-feed-tab-indicator" style={{ transform: `translateX(${(['newest', 'trending', 'following'] as const).indexOf(homeFeedMode) * 100}%)` }} aria-hidden="true" />
+                </nav>}
+                {currentPath === '/' && <form className="card home-post-composer" onSubmit={event => { event.preventDefault(); setPostUploadIntent(null); setCreateKind('post'); }}>
+                  <Avatar name={profile?.name ?? 'Member'} src={profile?.avatar_url} size="large" />
+                  <div className="home-composer-main"><textarea value={homeComposerText} onChange={event => setHomeComposerText(event.target.value)} maxLength={3000} rows={2} placeholder="What are you working on today?" aria-label="Post caption" />
+                    <div className="home-composer-actions"><div className="home-composer-tools"><button type="button" className="home-composer-tool" onClick={() => { setPostUploadIntent('image'); setCreateKind('post'); }}><Icon name="camera" size={18} />Image</button><button type="button" className="home-composer-tool" onClick={() => { setPostUploadIntent('video'); setCreateKind('post'); }}><Icon name="clapperboard" size={18} />Video</button><div className="home-emoji-wrap"><button type="button" className="home-composer-tool" aria-expanded={homeEmojiOpen} onClick={() => setHomeEmojiOpen(open => !open)}>☺ Emoji</button>{homeEmojiOpen && <div className="home-emoji-menu" role="group" aria-label="Choose an emoji">{['🙂', '❤️', '🎉', '🔥', '💡', '🙌'].map(emoji => <button type="button" key={emoji} onClick={() => { setHomeComposerText(current => `${current}${current && !current.endsWith(' ') ? ' ' : ''}${emoji}`); setHomeEmojiOpen(false); }}>{emoji}</button>)}</div>}</div></div><button type="submit" className="button home-post-button">Post</button></div>
+                  </div>
+                </form>}
+                {currentPath === '/' && db && <RecentJoineesRail db={db} userId={session.user.id} following={following} pending={pendingFollowTargets} busyIds={followBusyIds} onProfile={openProfile} onFollow={person => {
+                  setProfilesById(current => ({ ...current, [person.id]: { ...(current[person.id] ?? emptyProfile(person.id)), id: person.id, username: person.username, name: person.name, avatar_url: person.avatar_url, is_private: person.is_private } }));
+                  setProfileStats(current => ({ ...current, [person.id]: current[person.id] ?? { followers: person.follower_count, following: 0, posts: 0, reels: 0 } }));
+                  void toggleFollow(person.id, person.is_private);
+                }} />}
                 {currentPath === '/' && <div className="card story-rail" aria-label="Stories and statuses">
                   <button type="button" className="story-add" onClick={() => setCreateKind('story')} aria-label="Add a story or status">
                     <span className="story-avatar"><Avatar name={profile?.name ?? 'You'} src={profile?.avatar_url} /><span className="story-add-plus">＋</span></span>
@@ -7775,7 +9072,7 @@ useEffect(() => {
                   <button type="button" className="explore-search-trigger" onClick={() => { setExploreSearchOpen(true); window.setTimeout(() => exploreSearchInputRef.current?.focus(), 0); }}><Icon name="search"/><span>{search || 'Search reels, people or topics'}</span></button>
                   <div className="explore-reel-grid">
                     {visibleFeedPosts.filter(post => post.media_type === 'video' && post.media_url).map(post => <button type="button" className="explore-reel-tile" key={post.id} onClick={() => openReel(post.id)} aria-label={`Watch reel by ${post.owner_name}: ${post.content || 'Video'}`}>
-                      <video src={post.media_url ?? undefined} poster={post.thumbnail_url ?? undefined} muted playsInline preload="metadata"/>
+                      <video src={post.media_url ?? undefined} poster={post.thumbnail_url ?? undefined} muted playsInline preload="none"/>
                       <span className="explore-reel-meta"><strong>{post.owner_name}</strong><small>◉ {Number(post.view_count || 0).toLocaleString()}</small></span>
                     </button>)}
                     {!visibleFeedPosts.some(post => post.media_type === 'video' && post.media_url) && <p className="muted small explore-no-reels">{search.trim() ? 'No reels match your search.' : 'No reels to show yet.'}</p>}
@@ -7792,14 +9089,14 @@ useEffect(() => {
                   <div className="explore-search-results" role="listbox" aria-label="Search results">
                     {search.trim().length < 2 ? <>
                       <h2>Discover</h2><p className="muted small">Search people, reel captions and hashtags.</p>
-                      {posts.filter(post => post.media_type === 'video' && post.media_url).slice(0, 8).map(post => <button type="button" role="option" aria-selected="false" className="explore-search-reel-result" key={post.id} onClick={() => { setExploreSearchOpen(false); setSearch(''); openReel(post.id); }}><video src={post.media_url ?? undefined} poster={post.thumbnail_url ?? undefined} muted playsInline preload="metadata"/><span><strong>{post.owner_name}</strong><small>{post.content || 'Reel'}</small></span></button>)}
+                      {posts.filter(post => post.media_type === 'video' && post.media_url).slice(0, 8).map(post => <button type="button" role="option" aria-selected="false" className="explore-search-reel-result" key={post.id} onClick={() => { setExploreSearchOpen(false); setSearch(''); openReel(post.id); }}><video src={post.media_url ?? undefined} poster={post.thumbnail_url ?? undefined} muted playsInline preload="none"/><span><strong>{post.owner_name}</strong><small>{post.content || 'Reel'}</small></span></button>)}
                     </> : <>
                       <p className="explore-search-section-label">Accounts</p>
                       {searchPeopleLoading && <p className="muted small">Searching accounts…</p>}
                       {searchPeopleError && <p className="status-message" role="status">Account search failed: {searchPeopleError}</p>}
                       {searchPeople.map(person => <button type="button" role="option" aria-selected="false" className="explore-search-person-result" key={person.id} onClick={() => { setExploreSearchOpen(false); setSearch(''); openProfile(person.id); }}><Avatar name={person.name} src={person.avatar_url}/><span><strong>{person.name}</strong><small>@{person.username}</small></span></button>)}
                       <p className="explore-search-section-label">Reels</p>
-                      {posts.filter(post => post.media_type === 'video' && post.media_url && normalizeSearchText(`${post.content} ${post.owner_name}`).includes(normalizeSearchText(search))).slice(0, 20).map(post => <button type="button" role="option" aria-selected="false" className="explore-search-reel-result" key={post.id} onClick={() => { setExploreSearchOpen(false); setSearch(''); openReel(post.id); }}><video src={post.media_url ?? undefined} poster={post.thumbnail_url ?? undefined} muted playsInline preload="metadata"/><span><strong>{post.owner_name}</strong><small>{post.content || 'Reel'}</small></span></button>)}
+                      {posts.filter(post => post.media_type === 'video' && post.media_url && normalizeSearchText(`${post.content} ${post.owner_name}`).includes(normalizeSearchText(search))).slice(0, 20).map(post => <button type="button" role="option" aria-selected="false" className="explore-search-reel-result" key={post.id} onClick={() => { setExploreSearchOpen(false); setSearch(''); openReel(post.id); }}><video src={post.media_url ?? undefined} poster={post.thumbnail_url ?? undefined} muted playsInline preload="none"/><span><strong>{post.owner_name}</strong><small>{post.content || 'Reel'}</small></span></button>)}
                       {!searchPeopleLoading && !searchPeople.length && !posts.some(post => post.media_type === 'video' && post.media_url && normalizeSearchText(`${post.content} ${post.owner_name}`).includes(normalizeSearchText(search))) && <p className="muted small">No accounts or reels found for “{search}”.</p>}
                     </>}
                   </div>
@@ -7814,13 +9111,13 @@ useEffect(() => {
                           <PostCard post={post} comments={comments[post.id] ?? []} commentCount={commentCounts[post.id] ?? null} commentsLoaded={commentsLoaded.has(post.id)} commentsLoading={commentsLoading.has(post.id)} hasMoreComments={commentsHaveMore[post.id] ?? false} onLoadComments={() => void loadPostComments(post.id)} liked={likedPosts.has(post.id)}
                             saved={savedItems.has(`post:${post.id}`)} following={following.has(post.owner)} canFollow={post.owner !== session.user.id} isOwner={post.owner === session.user.id} currentUserId={session.user.id}
                             onLike={() => void toggleLike(post)} onSave={() => void toggleSaved('post', post.id)}
-                            onFollow={() => void toggleFollow(post.owner)} onComment={(content, parentId) => addComment(post.id, content, parentId)} onDeletePost={() => void deletePost(post)} onDeleteComment={commentId => void deleteComment(post.id, commentId)} onProfile={openProfile} onOpenReel={openReel} onShare={() => shareReel(post)} onShowLikes={() => void showPostLikes(post.id)} onReport={() => void reportEntity(post.media_type === 'video' ? 'reel' : 'post', post.id, post.owner)} onHashtag={tag => searchForHashtag(tag)} {...postCardMenuProps(post)} />
+                            onFollow={() => void toggleFollow(post.owner)} onComment={(content, parentId) => addComment(post.id, content, parentId)} onDeletePost={() => void deletePost(post)} onDeleteComment={commentId => void deleteComment(post.id, commentId)} onEditComment={(commentId, content) => editComment(post.id, commentId, content)} onProfile={openProfile} onOpenReel={openReel} onShare={() => shareReel(post)} onShowLikes={() => void showPostLikes(post.id)} onReport={() => void reportEntity(post.media_type === 'video' ? 'reel' : 'post', post.id, post.owner)} onHashtag={tag => searchForHashtag(tag)} {...postCardMenuProps(post)} />
                           {ad && <SponsoredAdCard key={`post-ad-${index}-${ad.id}`} ad={ad} placement="feed" />}
                           {index === 1 && reelPosts.length > 0 && <section className="suggested-reels" aria-label="Suggested reels">
                             <div className="suggested-reels-heading"><strong>Suggested reels</strong><button type="button" onClick={() => navigate('/reels')}>See all</button></div>
                             <div className="suggested-reels-track">
                               {reelPosts.slice(0, 8).map(reel => <button type="button" className="suggested-reel-tile" key={reel.id} onClick={() => openReel(reel.id)} aria-label={`Watch reel by ${reel.owner_name}`}>
-                                <video src={reel.media_url ?? undefined} poster={reel.thumbnail_url ?? undefined} muted playsInline preload="metadata" />
+                                <video src={reel.media_url ?? undefined} poster={reel.thumbnail_url ?? undefined} muted playsInline preload="none" />
                                 <span className="suggested-reel-play"><Icon name="play" /></span>
                               </button>)}
                             </div>
@@ -7830,11 +9127,18 @@ useEffect(() => {
                       );
                     })}
                     {!visibleFeedPosts.length && sponsoredAds.slice(0, 1).map(ad => <SponsoredAdCard key={`ad-${ad.id}`} ad={ad} placement="feed" />)}
-                    {loadingMoreFeed && <p className="muted small center-copy">Loading more posts…</p>}
-                    {feedPageError && <p className="muted small center-copy" role="status">{feedPageError} <button className="text-button" onClick={() => void loadMorePosts()}>Retry</button></p>}
-                    {!hasMoreFeed ? <p className="muted small center-copy">You're all caught up.</p> : !feedPageError && <div ref={feedSentinelRef} className="feed-sentinel" aria-hidden="true" />}
-                    {!visibleFeedPosts.length && !sponsoredAds.length &&
-                      <EmptyState title={normalizedSearch ? 'No results found' : 'Your feed is ready'} text={normalizedSearch ? 'Try a different search.' : 'Create the first post or explore listings shared by the community.'} />}
+                    {homeFeedMode === 'following' ? <>
+                      {loadingHomeFollowing && <p className="muted small center-copy">Loading posts from people you follow…</p>}
+                      {homeFollowingError && <p className="status-message center-copy" role="status">{homeFollowingError} <button className="text-button" onClick={() => void loadMoreHomeFollowing()}>Retry</button></p>}
+                      {!loadingHomeFollowing && !homeFollowingError && !visibleFeedPosts.length && <EmptyState title={following.size ? 'No posts from followed accounts yet' : 'Your Following feed is empty'} text={following.size ? 'New posts from people you follow will show up here.' : 'Follow people to see their posts in this feed.'} />}
+                      {hasMoreHomeFollowing && !homeFollowingError && <div ref={feedSentinelRef} className="feed-sentinel" aria-hidden="true" />}
+                      {!hasMoreHomeFollowing && visibleFeedPosts.length > 0 && <p className="muted small center-copy">You're all caught up.</p>}
+                    </> : <>
+                      {loadingMoreFeed && <p className="muted small center-copy">Loading more posts…</p>}
+                      {feedPageError && <p className="muted small center-copy" role="status">{feedPageError} <button className="text-button" onClick={() => void loadMorePosts()}>Retry</button></p>}
+                      {!hasMoreFeed ? <p className="muted small center-copy">You're all caught up.</p> : !feedPageError && <div ref={feedSentinelRef} className="feed-sentinel" aria-hidden="true" />}
+                      {!visibleFeedPosts.length && !sponsoredAds.length && <EmptyState title={normalizedSearch ? 'No results found' : 'Your feed is ready'} text={normalizedSearch ? 'Try a different search.' : 'Create the first post or explore listings shared by the community.'} />}
+                    </>}
                   </>
                 ) : null}
               </div>
@@ -7852,6 +9156,43 @@ useEffect(() => {
           )}
         </main>
       </div>
+
+      {currentPath !== '/messages' && !createKind && <div className="floating-messages-widget">
+        {floatingMessagesOpen && <section className={`floating-messages-panel card ${floatingChatConversationId ? 'chat-open' : ''}`} aria-label="Recent messages">
+          {floatingChatConversationId && selectedConversation ? <>
+            <header className="floating-chat-header"><button type="button" aria-label="Back to conversations" onClick={() => setFloatingChatConversationId('')}><Icon name="arrow-left" size={17}/></button><button type="button" className="floating-chat-person" onClick={() => { setFloatingMessagesOpen(false); openProfile(selectedConversation.other_id); }}><Avatar name={selectedConversation.other_name} src={selectedConversation.other_avatar_url}/><span><strong>{selectedConversation.is_group ? selectedConversation.title || selectedConversation.other_name : selectedConversation.other_name}</strong><small>{onlineUserIds.has(selectedConversation.other_id) ? 'Online' : 'Conversation'}</small></span></button><div className="floating-message-tools"><button type="button" aria-label="Expand to full Inbox" title="Expand to full Inbox" onClick={() => { setInboxTab(selectedConversation.status === 'pending' ? 'requests' : selectedConversation.is_group ? 'groups' : 'messages'); setMobileChatOpen(true); setFloatingMessagesOpen(false); navigate('/messages'); }}><Icon name="arrow-up-right" size={16}/></button><button type="button" aria-label="Close messages" onClick={() => setFloatingMessagesOpen(false)}><Icon name="close" size={16}/></button></div></header>
+            {selectedConversation.status === 'pending' && <div className="floating-message-request"><strong>Message request</strong><div><button type="button" className="button button-small" onClick={() => void respondToRequest(selectedConversation.id, true)}>Accept</button><button type="button" className="button button-outline button-small" onClick={() => void respondToRequest(selectedConversation.id, false)}>Decline</button></div></div>}
+            <div className="floating-chat-messages" aria-live="polite">
+              {!messagesReady && <p className="muted small center-copy">Loading conversation…</p>}
+              {messagesReady && !messages.length && <p className="muted small center-copy">Start the conversation.</p>}
+              {messages.slice(-30).map(item => <article className={`floating-chat-bubble ${item.sender === session.user.id ? 'own' : ''}`} key={item.id}>
+                {item.shared_post_id && <button type="button" className="floating-shared-reel" onClick={() => void openSharedPost(item)}>{sharedPostDetails[item.shared_post_id]?.thumbnail_url && <SignedImage src={sharedPostDetails[item.shared_post_id].thumbnail_url!} alt=""/>}<span><strong>{item.message_type === 'reel' ? 'Shared Reel' : 'Shared post'}</strong><small>{sharedPostDetails[item.shared_post_id]?.owner_name ?? 'Tap to open'}</small></span><Icon name="arrow-up-right" size={15}/></button>}
+                {!item.shared_post_id && item.message_type === 'image' && item.attachment_url && <img src={item.attachment_url} alt="Shared image" loading="lazy" decoding="async"/>}
+                {!item.shared_post_id && item.message_type === 'video' && item.attachment_url && <video src={item.attachment_url} controls playsInline preload="none"/>}
+                {!item.shared_post_id && item.message_type !== 'image' && item.message_type !== 'video' && <p>{item.content}</p>}
+                <time>{formatMessageTime(item.created_at)}</time>
+              </article>)}
+            </div>
+            {selectedConversation.status === 'accepted' && <form className="floating-chat-composer" onSubmit={sendMessage}><button type="button" aria-label="Add emoji" onClick={() => setMessageDraft(value => `${value}🙂`)}>☺</button><input aria-label="Write a message" value={messageDraft} onChange={event => setMessageDraft(event.target.value)} placeholder="Write a message…" maxLength={4000}/><button type="submit" aria-label="Send message" disabled={!messageDraft.trim()}><Icon name="send" size={17}/></button></form>}
+          </> : <>
+            <header><div><strong>Messages</strong><small>{unreadConversationCount ? `${unreadConversationCount} unread` : 'Your recent conversations'}</small></div><div className="floating-message-tools"><button type="button" aria-label="Open full Inbox" title="Open full Inbox" onClick={() => { setFloatingMessagesOpen(false); setNewMessageOpen(false); navigate('/messages'); }}><Icon name="arrow-up-right" size={16}/></button><button type="button" aria-label="Close messages" onClick={() => setFloatingMessagesOpen(false)}><Icon name="close" size={16}/></button></div></header>
+            <label className="floating-message-search"><Icon name="search" size={16}/><input value={floatingMessagesSearch} onChange={event => setFloatingMessagesSearch(event.target.value)} placeholder="Search conversations" aria-label="Search conversations"/></label>
+            <div className="floating-message-list">
+              {floatingConversationRows.map(conversation => <button type="button" className="floating-message-row" key={conversation.id} onClick={() => { setFloatingChatConversationId(conversation.id); setActiveConversation(conversation.id); setMessages([]); setMessagesReady(false); setFloatingMessagesOpen(true); }}>
+                <Avatar name={conversation.other_name} src={conversation.other_avatar_url}/><span className="floating-message-copy"><strong>{conversation.other_name}</strong><small>{conversation.last_message || (conversation.is_group ? 'Group conversation' : `@${conversation.other_username}`)}</small></span><time>{conversation.last_message_at ? formatMessageTime(conversation.last_message_at) : ''}</time>{conversation.unread_count > 0 && <i aria-label={`${conversation.unread_count} unread messages`}>{conversation.unread_count > 9 ? '9+' : conversation.unread_count}</i>}
+              </button>)}
+              {!conversations.length && <div className="floating-message-empty"><Icon name="message"/><strong>No conversations yet</strong><small>Messages from your TRELQO community will appear here.</small></div>}
+              {!!conversations.length && !floatingConversationRows.length && <p className="muted small center-copy">No conversations match that search.</p>}
+            </div>
+            <button type="button" className="floating-message-compose" onClick={() => { setNewMessageOpen(true); setFloatingMessagesOpen(false); navigate('/messages'); }}>New message</button>
+          </>}
+        </section>}
+        <button type="button" className={`floating-messages-trigger ${floatingMessagesOpen ? 'open' : ''}`} aria-expanded={floatingMessagesOpen} onClick={() => setFloatingMessagesOpen(open => !open)}>
+          <span className="floating-message-icon"><Icon name="message"/></span><strong>Messages</strong>
+          {conversations.slice(0, 3).map(conversation => <span className="floating-message-avatar" key={conversation.id}><Avatar name={conversation.other_name} src={conversation.other_avatar_url}/></span>)}
+          {unreadConversationCount > 0 && <b>{unreadConversationCount > 99 ? '99+' : unreadConversationCount}</b>}
+        </button>
+      </div>}
 
       {activeStory && <div className="modal-backdrop story-backdrop" role="presentation" onClick={() => setStoryViewerIndex(-1)}>
         <section className="modal card story-viewer" role="dialog" aria-modal="true" aria-label={`${activeStory.owner_name}'s story`} onClick={event => event.stopPropagation()}>
@@ -7906,15 +9247,20 @@ useEffect(() => {
           {!groupInviteMode && <button className="button self-start" disabled={messageBusy || !newGroupTitle.trim() || !selectedGroupMembers.length} onClick={() => void createGroupConversation()}>{messageBusy ? 'Creating…' : `Create group (${selectedGroupMembers.length})`}</button>}
         </section>
       </div>}
-      {!!forwardMessageId && <div className="modal-backdrop" role="presentation" onClick={() => setForwardMessageId('')}>
-        <section className="modal card dm-picker" role="dialog" aria-modal="true" aria-label="Forward message" onClick={event => event.stopPropagation()}>
-          <div className="profile-section-heading"><h2>Forward message</h2><button className="text-button" onClick={() => setForwardMessageId('')}>Close</button></div>
-          {conversations.filter(item => item.status === 'accepted').map(conversation => <button className="dm-person-option" key={conversation.id} onClick={() => { const source = messages.find(item => item.id === forwardMessageId); if (source) void forwardMessage(source, conversation.id); }}>
-            <Avatar name={conversation.other_name} src={conversation.other_avatar_url} /><span><strong>{conversation.other_name}</strong><small>{conversation.is_group ? 'Group chat' : 'Direct message'}</small></span><span>Forward</span>
-          </button>)}
-          {!conversations.some(item => item.status === 'accepted') && <p className="muted">No accepted conversations to forward to.</p>}
+      {!!forwardMessageId && <div className="modal-backdrop" role="presentation" onClick={() => { setForwardMessageId(''); setForwardRecipientIds(new Set()); }}>
+        <section className="modal card dm-picker forward-dialog" role="dialog" aria-modal="true" aria-label={forwardContactUserId ? 'Share contact' : 'Forward messages'} onClick={event => event.stopPropagation()}>
+          <div className="profile-section-heading"><div><h2>{forwardContactUserId ? 'Share contact' : 'Forward messages'}</h2><p className="muted small">{forwardContactUserId ? 'Only public profile details are shared.' : `${selectedMessageIds.size || (forwardMessageId !== '__contact__' ? 1 : 0)} selected · attachments stay in the private chat storage`}</p></div><button type="button" className="text-button" onClick={() => { setForwardMessageId(''); setForwardRecipientIds(new Set()); }}>Close</button></div>
+          {!forwardContactUserId && <div className="forward-message-preview">{(selectedMessageIds.size ? visibleMessages.filter(item => selectedMessageIds.has(item.id)) : messages.filter(item => item.id === forwardMessageId)).slice(0, 10).map(item => <div key={item.id}><strong>{profilesById[item.sender]?.name ?? 'Member'}</strong><small>{item.content || (item.message_type === 'voice' ? 'Voice message' : `Shared ${item.message_type}`)}</small></div>)}</div>}
+          <label className="field-label">Add a note (optional)<input value={forwardNote} maxLength={500} onChange={event => setForwardNote(event.target.value)} placeholder="Add a message" /></label>
+          <label className="field-label">Search people by name or username<input value={forwardSearch} onChange={event => setForwardSearch(event.target.value)} placeholder="Search members" /></label>
+          {forwardSearch.trim().length >= 2 && <div className="forward-recipient-list">{forwardPeople.map(person => <label className="dm-person-option" key={`user:${person.id}`}><Avatar name={person.name} src={person.avatar_url}/><span><strong>{person.name}</strong><small>@{person.username}</small></span><input type="checkbox" checked={forwardRecipientIds.has(`user:${person.id}`)} onChange={event => setForwardRecipientIds(current => { const next = new Set(current); const key = `user:${person.id}`; if (event.target.checked) next.add(key); else next.delete(key); return next; })}/></label>)}{!forwardPeople.length && <p className="muted small">No matching members.</p>}</div>}
+          <h3 className="forward-section-label">Recent conversations</h3>
+          <div className="forward-recipient-list">{conversations.filter(item => item.status === 'accepted').slice(0, 20).map(conversation => { const key = `conversation:${conversation.id}`; return <label className="dm-person-option" key={key}><Avatar name={conversation.other_name} src={conversation.other_avatar_url}/><span><strong>{conversation.is_group ? conversation.title || conversation.other_name : conversation.other_name}</strong><small>{conversation.is_group ? 'Group chat' : `@${conversation.other_username}`}</small></span><input type="checkbox" checked={forwardRecipientIds.has(key)} onChange={event => setForwardRecipientIds(current => { const next = new Set(current); if (event.target.checked) next.add(key); else next.delete(key); return next; })}/></label>; })}{!conversations.some(item => item.status === 'accepted') && <p className="muted small">No accepted conversations yet.</p>}</div>
+          <div className="row end"><button type="button" className="button button-outline" onClick={() => { setForwardMessageId(''); setForwardRecipientIds(new Set()); }}>Cancel</button><button type="button" className="button" disabled={!forwardRecipientIds.size || forwardingBusy} onClick={() => void sendForwardSelection()}>{forwardingBusy ? 'Forwarding…' : `Forward${forwardRecipientIds.size ? ` (${forwardRecipientIds.size})` : ''}`}</button></div>
         </section>
       </div>}
+      {nicknameEditorOpen && <div className="modal-backdrop" role="presentation" onClick={() => setNicknameEditorOpen(false)}><section className="modal card nickname-dialog" role="dialog" aria-modal="true" aria-labelledby="nickname-title" onClick={event => event.stopPropagation()}><div className="profile-section-heading"><h2 id="nickname-title">Set chat nickname</h2><button type="button" className="text-button" onClick={() => setNicknameEditorOpen(false)}>Close</button></div><p className="muted small">Only you see this nickname. Their profile name and username remain unchanged.</p><label className="field-label">Nickname<input autoFocus value={nicknameDraft} maxLength={40} onChange={event => setNicknameDraft(event.target.value)} placeholder="Enter a nickname"/></label><div className="row end"><button type="button" className="button button-outline" onClick={() => void saveConversationNickname(nicknameTargetId, '')}>Remove</button><button type="button" className="button" disabled={!nicknameDraft.trim()} onClick={() => void saveConversationNickname(nicknameTargetId, nicknameDraft)}>Save nickname</button></div></section></div>}
+      {reportTarget && <ReportDialog targetType={reportTarget.messageId ? 'message' : 'account'} onClose={() => setReportTarget(null)} onSubmit={async (category, subcategory, explanation) => { if (!db || !session) throw new Error('Sign in to submit this report.'); const reason = `${category}: ${subcategory}${explanation ? ` — ${explanation}` : ''}`.slice(0, 500); const { error } = await db.from('message_reports').insert({ reporter_id: session.user.id, reported_user_id: reportTarget.userId, message_id: reportTarget.messageId ?? null, reason }); if (error) throw error; setReportTarget(null); setMessage('Report submitted to TRELQO moderation.'); }}/ >}
       {profileShareTarget && <div className="modal-backdrop dm-modal-backdrop" role="presentation" onClick={() => setProfileShareTarget(null)}>
         <section className="modal card profile-share-dialog" role="dialog" aria-modal="true" aria-label={`Share ${profileShareTarget.name}'s profile`} onClick={event => event.stopPropagation()}>
           <div className="profile-section-heading"><div><h2>Share profile</h2><p className="muted small">{profileShareTarget.name}</p></div><button type="button" className="text-button" onClick={() => setProfileShareTarget(null)}>Close</button></div>
@@ -7954,7 +9300,22 @@ useEffect(() => {
           </button>
         </section>
       </div>}
-      {createKind && <CreateDialog kind={createKind} busy={busy} message={message} sharedReel={storyReelPost} editingPost={editingPost} initialDraft={postDraftToEdit} initialStep={postEditorStep} onSavePostDraft={savePostDraft} onClearMessage={clearMessage} onClose={() => { setCreateKind(null); setStoryReelPost(null); setEditingPost(null); setPostDraftToEdit(null); setPostEditorStep(0); }} onSubmit={event => void submitCreate(event)} />}
+      {createKind && <CreateDialog kind={createKind} busy={busy} message={message} sharedReel={storyReelPost} editingPost={editingPost} initialDraft={postDraftToEdit} initialStep={postEditorStep} initialContent={homeComposerText} uploadIntent={postUploadIntent} onSavePostDraft={savePostDraft} onClearMessage={clearMessage} onClose={() => { setCreateKind(null); setPostUploadIntent(null); setStoryReelPost(null); setEditingPost(null); setPostDraftToEdit(null); setPostEditorStep(0); }} onSubmit={event => void submitCreate(event)} />}
+      {reportRequest && <ReportDialog targetType={reportRequest.targetType} onClose={() => setReportRequest(null)} onSubmit={async (category, subcategory, explanation) => {
+        if (!db || !session) return;
+        const duplicate = await db.from('reports').select('id').eq('reporter_id', session.user.id).eq('target_type', reportRequest.targetType).eq('target_id', reportRequest.targetId).eq('status', 'open').limit(1).maybeSingle();
+        if (duplicate.error) throw duplicate.error;
+        if (duplicate.data) {
+          setReportRequest(null);
+          setMessage('You already have an open report for this item. The moderation team can review it.');
+          return;
+        }
+        const reason = `${category}: ${subcategory}. ${explanation}`.trim().slice(0, 500);
+        const { error } = await db.from('reports').insert({ reporter_id: session.user.id, target_type: reportRequest.targetType, target_id: reportRequest.targetId, reported_user_id: reportRequest.reportedUserId, category, subcategory, explanation: explanation.trim(), reason });
+        if (error) throw error;
+        setReportRequest(null);
+        setMessage('Report submitted for admin review. Your identity is not shown to the reported account.');
+      }} />}
       {accountManagerOpen && <div className="modal-backdrop" role="presentation" onClick={closeAccountManager}>
         <section className="modal card account-manager-modal" role="dialog" aria-modal="true" aria-label="Manage accounts" onClick={event => event.stopPropagation()}>
           <div className="profile-section-heading">
@@ -7989,19 +9350,19 @@ useEffect(() => {
           <button type="button" className="text-button danger self-start" disabled={accountBusy} onClick={() => void removeDeviceAccount(session.user.id, true)}>Log out of all accounts</button>
         </section>
       </div>}
-      {selectedProfilePost && <div className="modal-backdrop" role="presentation" onClick={() => setProfilePostId('')}>
+      {selectedProfilePost && <div className="modal-backdrop" role="presentation" onClick={() => { setProfilePostId(''); setSearchResultPost(null); }}>
         <section className="profile-post-dialog" role="dialog" aria-modal="true" aria-label="Post details" onClick={event => event.stopPropagation()}>
-          <button className="profile-dialog-close" aria-label="Close post details" onClick={() => setProfilePostId('')}>×</button>
+          <button className="profile-dialog-close" aria-label="Close post details" onClick={() => { setProfilePostId(''); setSearchResultPost(null); }}>×</button>
           <PostCard post={selectedProfilePost} comments={comments[selectedProfilePost.id] ?? []} commentCount={commentCounts[selectedProfilePost.id] ?? null} commentsLoaded={commentsLoaded.has(selectedProfilePost.id)} commentsLoading={commentsLoading.has(selectedProfilePost.id)} hasMoreComments={commentsHaveMore[selectedProfilePost.id] ?? false} onLoadComments={() => void loadPostComments(selectedProfilePost.id)} liked={likedPosts.has(selectedProfilePost.id)}
             saved={savedItems.has(`post:${selectedProfilePost.id}`)} following={following.has(selectedProfilePost.owner)} canFollow={selectedProfilePost.owner !== session.user.id} isOwner={selectedProfilePost.owner === session.user.id} currentUserId={session.user.id}
             onLike={() => void toggleLike(selectedProfilePost)} onSave={() => void toggleSaved('post', selectedProfilePost.id)}
-            onFollow={() => void toggleFollow(selectedProfilePost.owner)} onComment={content => addComment(selectedProfilePost.id, content)} onDeletePost={() => void deletePost(selectedProfilePost)} onDeleteComment={commentId => void deleteComment(selectedProfilePost.id, commentId)} onProfile={openProfile} onOpenReel={openReel} onShare={() => shareReel(selectedProfilePost)} {...postCardMenuProps(selectedProfilePost)} />
+            onFollow={() => void toggleFollow(selectedProfilePost.owner)} onComment={content => addComment(selectedProfilePost.id, content)} onDeletePost={() => void deletePost(selectedProfilePost)} onDeleteComment={commentId => void deleteComment(selectedProfilePost.id, commentId)} onEditComment={(commentId, content) => editComment(selectedProfilePost.id, commentId, content)} onProfile={openProfile} onOpenReel={openReel} onShare={() => shareReel(selectedProfilePost)} {...postCardMenuProps(selectedProfilePost)} />
           <div className="profile-detail-actions">
             <button className="button button-outline button-small" onClick={() => void toggleRepost(selectedProfilePost.id)}>
               {postReposts.some(item => item.post_id === selectedProfilePost.id && item.user_id === session.user.id) ? 'Remove repost' : 'Repost'}
             </button>
             <button className="button button-outline button-small" onClick={() => setMessageToShare(selectedProfilePost)}>Send in DM</button>
-            {selectedProfilePost.media_type === 'video' && <button className="button button-outline button-small" onClick={() => { setProfilePostId(''); openReel(selectedProfilePost.id); }}>Watch in Reels</button>}
+            {selectedProfilePost.media_type === 'video' && <button className="button button-outline button-small" onClick={() => { setProfilePostId(''); setSearchResultPost(selectedProfilePost); openSearchReel(selectedProfilePost); }}>Watch in Reels</button>}
           </div>
         </section>
       </div>}
@@ -8043,16 +9404,447 @@ useEffect(() => {
         </section>
       </div>}
       <nav className="mobile-nav" aria-label="Mobile navigation">
-        {navigation.filter(item => ['/', '/explore'].includes(item.path)).map(item => <button key={item.path} className={currentPath === item.path ? 'mobile-nav-active' : ''} onClick={() => navigate(item.path)}><span className="mobile-nav-icon-wrap"><Icon name={navigationIcons[item.path]} /></span>{item.path === '/explore' ? 'Search' : item.label}</button>)}
+        <button type="button" className={currentPath === '/' ? 'mobile-nav-active' : ''} onClick={() => navigate('/')}><span className="mobile-nav-icon-wrap"><Icon name="home" /></span>Home</button>
+        <button type="button" className={currentPath === '/explore' ? 'mobile-nav-active' : ''} onClick={() => navigate('/explore')}><span className="mobile-nav-icon-wrap"><Icon name="search" /></span>Explore</button>
         <button type="button" className="mobile-nav-create" onClick={() => setCreateKind('post')}><span className="mobile-nav-icon-wrap"><Icon name="plus" /></span>Create</button>
-        {navigation.filter(item => ['/reels', '/communities', '/profile'].includes(item.path)).map(item => <button key={item.path} className={currentPath === item.path ? 'mobile-nav-active' : ''} onClick={() => navigate(item.path)}><span className="mobile-nav-icon-wrap"><Icon name={navigationIcons[item.path]} /></span>{item.path === '/communities' ? 'Community' : item.label}</button>)}
+        <button type="button" className={currentPath === '/reels' ? 'mobile-nav-active' : ''} onClick={() => navigate('/reels')}><span className="mobile-nav-icon-wrap"><Icon name="clapperboard" /></span>Reels</button>
+        <button type="button" className={currentPath === '/profile' ? 'mobile-nav-active' : ''} onClick={() => navigate('/profile')}><span className="mobile-nav-icon-wrap"><Icon name="user" /></span>Profile</button>
       </nav>
     </div>
   );
 }
 
 function Brand() {
-  return <span className="brand-mark">TRELQO TECH<span>.</span></span>;
+  return <span className="brand-mark">TRELQO</span>;
+}
+
+function SearchResultsSection({
+  db, query, currentUserId, blockedUserIds, recentSearches, onClearHistory, onSearch,
+  likedPosts, savedItems, following, pendingFollowTargets, comments, commentCounts, commentsLoaded, commentsLoading, commentsHaveMore,
+  onLoadComments, onLike, onSave, onFollow, onComment, onDeleteComment, onEditComment, onDeletePost, onOpenProfile, onOpenPost, onOpenReel,
+  onShare, onReport, onOpenProduct, onOpenService, onOpenJob, onOpenCommunity, onHashtag, enrichPosts,
+}: {
+  db: SupabaseClient | null;
+  query: string;
+  currentUserId: string;
+  blockedUserIds: Set<string>;
+  recentSearches: string[];
+  onClearHistory: () => void;
+  onSearch: (value: string) => void;
+  likedPosts: Set<string>;
+  savedItems: Set<string>;
+  following: Set<string>;
+  pendingFollowTargets: Set<string>;
+  comments: Record<string, Comment[]>;
+  commentCounts: Record<string, number>;
+  commentsLoaded: Set<string>;
+  commentsLoading: Set<string>;
+  commentsHaveMore: Record<string, boolean>;
+  onLoadComments: (postId: string, reset?: boolean) => void;
+  onLike: (post: Post) => void | Promise<void>;
+  onSave: (postId: string) => void;
+  onFollow: (userId: string) => void;
+  onComment: (postId: string, content: string, parentId?: string | null) => Promise<boolean>;
+  onDeleteComment: (postId: string, commentId: string) => void;
+  onEditComment: (postId: string, commentId: string, content: string) => Promise<boolean>;
+  onDeletePost: (post: Post) => void;
+  onOpenProfile: (userId: string) => void;
+  onOpenPost: (post: Post) => void;
+  onOpenReel: (post: Post) => void;
+  onShare: (post: Post) => void;
+  onReport: (post: Post) => void;
+  onOpenProduct: (product: ProductRecord) => void;
+  onOpenService: (service: ServiceCatalogRecord) => void;
+  onOpenJob: (job: JobRecord) => void;
+  onOpenCommunity: (community: SearchCommunityResult) => void;
+  onHashtag: (tag: string) => void;
+  enrichPosts: (rows: Post[]) => Promise<Post[]>;
+}) {
+  const tabs: { id: SearchTab; label: string }[] = [
+    { id: 'top', label: 'Top' }, { id: 'people', label: 'People' }, { id: 'posts', label: 'Posts' },
+    { id: 'reels', label: 'Reels' }, { id: 'hashtags', label: 'Hashtags' }, { id: 'communities', label: 'Communities' },
+    { id: 'marketplace', label: 'Marketplace' }, { id: 'services', label: 'Services' },
+  ];
+  const [tab, setTab] = useState<SearchTab>('top');
+  const [page, setPage] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [hasMore, setHasMore] = useState(false);
+  const [retryToken, setRetryToken] = useState(0);
+  const [people, setPeople] = useState<SearchPersonResult[]>([]);
+  const [postResults, setPostResults] = useState<Post[]>([]);
+  const [reelResults, setReelResults] = useState<Post[]>([]);
+  const [hashtags, setHashtags] = useState<SearchHashtagResult[]>([]);
+  const [trendingTags, setTrendingTags] = useState<SearchHashtagResult[]>([]);
+  const [communityResults, setCommunityResults] = useState<SearchCommunityResult[]>([]);
+  const [productResults, setProductResults] = useState<ProductRecord[]>([]);
+  const [serviceResults, setServiceResults] = useState<ServiceCatalogRecord[]>([]);
+  const [jobResults, setJobResults] = useState<JobRecord[]>([]);
+  const [verifiedOnly, setVerifiedOnly] = useState(false);
+  const [peopleFollowerRange, setPeopleFollowerRange] = useState('any');
+  const [recentlyJoined, setRecentlyJoined] = useState(false);
+  const [postSort, setPostSort] = useState('recent');
+  const [postDateRange, setPostDateRange] = useState('any');
+  const [postMediaType, setPostMediaType] = useState('any');
+  const [reelSort, setReelSort] = useState('recent');
+  const [reelCategory, setReelCategory] = useState('');
+  const [hashtagSort, setHashtagSort] = useState('popular');
+  const [country, setCountry] = useState('');
+  const [city, setCity] = useState('');
+  const [category, setCategory] = useState('');
+  const [minimumPrice, setMinimumPrice] = useState('');
+  const [maximumPrice, setMaximumPrice] = useState('');
+  const requestRef = useRef(0);
+  const enrichRef = useRef(enrichPosts);
+  useEffect(() => { enrichRef.current = enrichPosts; }, [enrichPosts]);
+  const normalizedQuery = query.trim().replace(/^#/, '').slice(0, 80);
+  const safeQuery = escapeIlikePattern(normalizedQuery);
+  const pageSize = 20;
+
+  useEffect(() => {
+    if (!db) return;
+    let active = true;
+    void db.from('posts').select('content,created_at').order('created_at', { ascending: false }).limit(300).then(({ data }) => {
+      if (!active) return;
+      const counts = new Map<string, SearchHashtagResult>();
+      (data ?? []).forEach(row => extractHashtags(row.content).forEach(tag => {
+        const key = tag.toLowerCase();
+        const existing = counts.get(key);
+        if (existing) existing.posts += 1;
+        else counts.set(key, { tag, posts: 1, recentAt: row.created_at });
+      }));
+      setTrendingTags([...counts.values()].sort((a, b) => b.posts - a.posts || b.recentAt.localeCompare(a.recentAt)).slice(0, 8));
+    });
+    return () => { active = false; };
+  }, [db]);
+
+  useEffect(() => {
+    const requestId = ++requestRef.current;
+    if (!db || normalizedQuery.length < 1) {
+      setPeople([]); setPostResults([]); setReelResults([]); setHashtags([]); setCommunityResults([]);
+      setProductResults([]); setServiceResults([]); setJobResults([]); setHasMore(false); setLoading(false); setError('');
+      return;
+    }
+    setLoading(true);
+    setError('');
+    const from = page * pageSize;
+    const to = from + pageSize - 1;
+    const active = () => requestRef.current === requestId;
+
+    async function runSearch() {
+      try {
+        if (tab === 'people') {
+          let request = db!.from('profiles').select('id,username,name,avatar_url,bio,is_private,verification_badge,created_at')
+            .or(`username.ilike.%${safeQuery}%,name.ilike.%${safeQuery}%,bio.ilike.%${safeQuery}%`)
+            .order('created_at', { ascending: false }).range(from, to);
+          if (verifiedOnly) request = request.not('verification_badge', 'is', null);
+          if (recentlyJoined) request = request.gte('created_at', new Date(Date.now() - 90 * 86400000).toISOString());
+          const { data, error: queryError } = await request;
+          if (queryError) throw queryError;
+          const rows = ((data ?? []) as (ConnectionPerson & { bio: string; is_private: boolean; created_at: string })[])
+            .filter(person => person.id !== currentUserId && !blockedUserIds.has(person.id));
+          const counts = await Promise.all(rows.map(person => db!.rpc('get_profile_counts', { target_user: person.id })));
+          if (counts.some(result => result.error)) throw counts.find(result => result.error)!.error!;
+          const resolved = rows.map((person, index) => ({
+            ...person,
+            followers: Number((counts[index].data as { followers?: number }[] | null)?.[0]?.followers ?? 0),
+          })).filter(person => {
+            if (peopleFollowerRange === '100+') return person.followers >= 100;
+            if (peopleFollowerRange === '1000+') return person.followers >= 1000;
+            if (peopleFollowerRange === 'under-100') return person.followers < 100;
+            return true;
+          });
+          if (!active()) return;
+          setPeople(current => page ? [...current, ...resolved] : resolved);
+          setHasMore((data ?? []).length === pageSize);
+        } else if (tab === 'posts' || tab === 'reels') {
+          let request = db!.from('posts').select('*').ilike('content', `%${safeQuery}%`).order('created_at', { ascending: false }).range(from, to);
+          if (tab === 'reels') request = request.eq('media_type', 'video').not('media_url', 'is', null);
+          else if (postMediaType !== 'any') request = request.eq('media_type', postMediaType);
+          if (tab === 'posts' && postDateRange !== 'any') {
+            const days = Number(postDateRange);
+            request = request.gte('created_at', new Date(Date.now() - days * 86400000).toISOString());
+          }
+          if (tab === 'reels' && reelCategory) request = request.ilike('content', `%#${escapeIlikePattern(reelCategory)}%`);
+          const { data, error: queryError } = await request;
+          if (queryError) throw queryError;
+          const enriched = await enrichRef.current((data ?? []) as Post[]);
+          if (tab === 'posts') {
+            if (postSort === 'likes') enriched.sort((a, b) => b.like_count - a.like_count);
+            if (postSort === 'comments') {
+              const ids = enriched.map(post => post.id);
+              const countsResult = ids.length ? await db!.from('post_comments').select('post_id').in('post_id', ids) : { data: [], error: null };
+              if (countsResult.error) throw countsResult.error;
+              const counts = new Map<string, number>();
+              (countsResult.data ?? []).forEach(row => counts.set(row.post_id, (counts.get(row.post_id) ?? 0) + 1));
+              enriched.sort((a, b) => (counts.get(b.id) ?? 0) - (counts.get(a.id) ?? 0));
+            }
+            if (!active()) return;
+            setPostResults(current => page ? [...current, ...enriched] : enriched);
+          } else {
+            if (reelSort === 'views') enriched.sort((a, b) => b.view_count - a.view_count);
+            if (reelSort === 'likes') enriched.sort((a, b) => b.like_count - a.like_count);
+            if (!active()) return;
+            setReelResults(current => page ? [...current, ...enriched] : enriched);
+          }
+          setHasMore((data ?? []).length === pageSize);
+        } else if (tab === 'hashtags') {
+          const { data, error: queryError } = await db!.from('posts').select('content,created_at')
+            .ilike('content', `%${safeQuery}%`).order('created_at', { ascending: false }).limit(300);
+          if (queryError) throw queryError;
+          const aggregates = new Map<string, SearchHashtagResult>();
+          (data ?? []).forEach(row => extractHashtags(row.content).forEach(tag => {
+            if (!tag.toLowerCase().includes(normalizedQuery.toLowerCase())) return;
+            const key = tag.toLowerCase();
+            const current = aggregates.get(key);
+            if (current) current.posts += 1;
+            else aggregates.set(key, { tag, posts: 1, recentAt: row.created_at });
+          }));
+          const sorted = [...aggregates.values()].sort((a, b) => hashtagSort === 'recent'
+            ? b.recentAt.localeCompare(a.recentAt) : b.posts - a.posts || b.recentAt.localeCompare(a.recentAt));
+          if (hashtagSort === 'trending') sorted.sort((a, b) => b.posts - a.posts || b.recentAt.localeCompare(a.recentAt));
+          if (!active()) return;
+          setHashtags(sorted);
+          setHasMore(false);
+        } else if (tab === 'marketplace') {
+          let request = db!.from('products').select('*').or(`name.ilike.%${safeQuery}%,brand.ilike.%${safeQuery}%,description.ilike.%${safeQuery}%,category.ilike.%${safeQuery}%`).order('created_at', { ascending: false }).range(from, to);
+          if (country) request = request.eq('country', country);
+          if (city.trim()) request = request.ilike('city', `%${escapeIlikePattern(city.trim())}%`);
+          if (category) request = request.eq('category', category);
+          if (minimumPrice) request = request.gte('price', Number(minimumPrice));
+          if (maximumPrice) request = request.lte('price', Number(maximumPrice));
+          const { data, error: queryError } = await request;
+          if (queryError) throw queryError;
+          if (!active()) return;
+          setProductResults(current => page ? [...current, ...(data as ProductRecord[] ?? [])] : (data ?? []) as ProductRecord[]);
+          setHasMore((data ?? []).length === pageSize);
+        } else if (tab === 'services') {
+          let request = db!.from('services_catalog').select('*').or(`title.ilike.%${safeQuery}%,description.ilike.%${safeQuery}%,category.ilike.%${safeQuery}%`).eq('availability_status', 'available').order('created_at', { ascending: false }).range(from, to);
+          if (country) request = request.eq('country', country);
+          if (city.trim()) request = request.ilike('city', `%${escapeIlikePattern(city.trim())}%`);
+          if (category) request = request.eq('category', category);
+          if (minimumPrice) request = request.gte('price', Number(minimumPrice));
+          if (maximumPrice) request = request.lte('price', Number(maximumPrice));
+          const { data, error: queryError } = await request;
+          if (queryError) throw queryError;
+          if (!active()) return;
+          setServiceResults(current => page ? [...current, ...(data as ServiceCatalogRecord[] ?? [])] : (data ?? []) as ServiceCatalogRecord[]);
+          setHasMore((data ?? []).length === pageSize);
+        } else if (tab === 'communities') {
+          const { data, error: queryError } = await db!.from('listings').select('*').eq('kind', 'community')
+            .or(`title.ilike.%${safeQuery}%,description.ilike.%${safeQuery}%,category.ilike.%${safeQuery}%`)
+            .order('created_at', { ascending: false }).range(from, to);
+          if (queryError) throw queryError;
+          if (!active()) return;
+          setCommunityResults(current => page ? [...current, ...(data as SearchCommunityResult[] ?? [])] : (data ?? []) as SearchCommunityResult[]);
+          setHasMore((data ?? []).length === pageSize);
+        } else {
+          const [peopleResult, postsResult, reelsResult, productsResult, servicesResult, jobsResult, communitiesResult] = await Promise.all([
+            db!.from('profiles').select('id,username,name,avatar_url,bio,is_private,verification_badge,created_at').or(`username.ilike.%${safeQuery}%,name.ilike.%${safeQuery}%,bio.ilike.%${safeQuery}%`).limit(5),
+            db!.from('posts').select('*').ilike('content', `%${safeQuery}%`).order('created_at', { ascending: false }).limit(5),
+            db!.from('posts').select('*').ilike('content', `%${safeQuery}%`).eq('media_type', 'video').not('media_url', 'is', null).order('created_at', { ascending: false }).limit(3),
+            db!.from('products').select('*').or(`name.ilike.%${safeQuery}%,brand.ilike.%${safeQuery}%,description.ilike.%${safeQuery}%`).order('created_at', { ascending: false }).limit(4),
+            db!.from('services_catalog').select('*').or(`title.ilike.%${safeQuery}%,description.ilike.%${safeQuery}%`).eq('availability_status', 'available').order('created_at', { ascending: false }).limit(4),
+            db!.from('jobs').select('*').or(`title.ilike.%${safeQuery}%,company_name.ilike.%${safeQuery}%,description.ilike.%${safeQuery}%`).eq('status', 'open').order('created_at', { ascending: false }).limit(4),
+            db!.from('listings').select('*').eq('kind', 'community').or(`title.ilike.%${safeQuery}%,description.ilike.%${safeQuery}%`).order('created_at', { ascending: false }).limit(4),
+          ]);
+          const failure = [peopleResult, postsResult, reelsResult, productsResult, servicesResult, jobsResult, communitiesResult].find(result => result.error);
+          if (failure?.error) throw failure.error;
+          const peopleRows = ((peopleResult.data ?? []) as (ConnectionPerson & { bio: string; is_private: boolean; created_at: string })[]).filter(person => person.id !== currentUserId && !blockedUserIds.has(person.id));
+          const topCounts = await Promise.all(peopleRows.map(person => db!.rpc('get_profile_counts', { target_user: person.id })));
+          if (topCounts.some(result => result.error)) throw topCounts.find(result => result.error)!.error!;
+          setPeople(peopleRows.map((person, index) => ({ ...person, followers: Number((topCounts[index].data as { followers?: number }[] | null)?.[0]?.followers ?? 0) })));
+          setPostResults(await enrichRef.current((postsResult.data ?? []) as Post[]));
+          setReelResults(await enrichRef.current((reelsResult.data ?? []) as Post[]));
+          setProductResults((productsResult.data ?? []) as ProductRecord[]);
+          setServiceResults((servicesResult.data ?? []) as ServiceCatalogRecord[]);
+          setJobResults((jobsResult.data ?? []) as JobRecord[]);
+          setCommunityResults((communitiesResult.data ?? []) as SearchCommunityResult[]);
+          const tags = new Map<string, SearchHashtagResult>();
+          (postsResult.data ?? []).forEach(row => extractHashtags(row.content).forEach(tag => {
+            const key = tag.toLowerCase(); const current = tags.get(key);
+            if (current) current.posts += 1; else tags.set(key, { tag, posts: 1, recentAt: row.created_at });
+          }));
+          setHashtags([...tags.values()].sort((a, b) => b.posts - a.posts).slice(0, 8));
+          setHasMore(false);
+        }
+        if (active()) setLoading(false);
+      } catch (caught) {
+        if (!active()) return;
+        setError(caught instanceof Error ? caught.message : 'Search could not be completed.');
+        setLoading(false);
+      }
+    }
+    const timer = window.setTimeout(() => void runSearch(), 140);
+    return () => { window.clearTimeout(timer); };
+  }, [db, safeQuery, normalizedQuery, tab, page, currentUserId, blockedUserIds, verifiedOnly, recentlyJoined, peopleFollowerRange, postSort, postDateRange, postMediaType, reelSort, reelCategory, hashtagSort, country, city, category, minimumPrice, maximumPrice, retryToken]);
+
+  function chooseTab(nextTab: SearchTab) { setTab(nextTab); setPage(0); setError(''); }
+  const visibleReelCategories = [...new Set(reelResults.flatMap(post => extractHashtags(post.content)))].slice(0, 12);
+  const filterCategories = tab === 'marketplace'
+    ? [...new Set(productResults.map(item => item.category).filter(Boolean))]
+    : [...new Set(serviceResults.map(item => item.category).filter(Boolean))];
+  const showFilters = tab !== 'top' && tab !== 'communities';
+
+  function renderFilters() {
+    if (!showFilters) return null;
+    if (tab === 'people') return <div className="search-filter-row">
+      <select value={peopleFollowerRange} onChange={event => { setPeopleFollowerRange(event.target.value); setPage(0); }} aria-label="Filter by follower count"><option value="any">Any followers</option><option value="under-100">Under 100</option><option value="100+">100+ followers</option><option value="1000+">1,000+ followers</option></select>
+      <label className="search-filter-check"><input type="checkbox" checked={verifiedOnly} onChange={event => { setVerifiedOnly(event.target.checked); setPage(0); }} /> Verified</label>
+      <label className="search-filter-check"><input type="checkbox" checked={recentlyJoined} onChange={event => { setRecentlyJoined(event.target.checked); setPage(0); }} /> Joined in last 90 days</label>
+    </div>;
+    if (tab === 'posts') return <div className="search-filter-row"><select value={postSort} onChange={event => { setPostSort(event.target.value); setPage(0); }} aria-label="Sort posts"><option value="recent">Most recent</option><option value="likes">Most liked</option><option value="comments">Most commented</option></select><select value={postDateRange} onChange={event => { setPostDateRange(event.target.value); setPage(0); }} aria-label="Post date range"><option value="any">Any date</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="365">Last year</option></select><select value={postMediaType} onChange={event => { setPostMediaType(event.target.value); setPage(0); }} aria-label="Post media type"><option value="any">All media</option><option value="image">Photos</option><option value="video">Videos</option></select></div>;
+    if (tab === 'reels') return <div className="search-filter-row"><select value={reelSort} onChange={event => { setReelSort(event.target.value); setPage(0); }} aria-label="Sort reels"><option value="recent">Most recent</option><option value="views">Most viewed</option><option value="likes">Most liked</option></select><select value={reelCategory} onChange={event => { setReelCategory(event.target.value); setPage(0); }} aria-label="Filter reels by hashtag"><option value="">Any video topic</option>{visibleReelCategories.map(tag => <option key={tag} value={tag}>{tag}</option>)}</select></div>;
+    if (tab === 'hashtags') return <div className="search-filter-row"><select value={hashtagSort} onChange={event => { setHashtagSort(event.target.value); setPage(0); }} aria-label="Sort hashtags"><option value="popular">Popular</option><option value="trending">Trending</option><option value="recent">Recent</option></select></div>;
+    return <div className="search-filter-row search-catalog-filters"><select value={country} onChange={event => { setCountry(event.target.value); setPage(0); }} aria-label="Filter country"><option value="">All countries</option>{COUNTRIES.map(item => <option key={item.code} value={item.name}>{item.name}</option>)}</select><input value={city} onChange={event => { setCity(event.target.value); setPage(0); }} placeholder="City" aria-label="Filter city"/><select value={category} onChange={event => { setCategory(event.target.value); setPage(0); }} aria-label="Filter category"><option value="">All categories</option>{filterCategories.map(item => <option key={item} value={item}>{item}</option>)}</select><input type="number" min="0" value={minimumPrice} onChange={event => { setMinimumPrice(event.target.value); setPage(0); }} placeholder="Min price" aria-label="Minimum price"/><input type="number" min="0" value={maximumPrice} onChange={event => { setMaximumPrice(event.target.value); setPage(0); }} placeholder="Max price" aria-label="Maximum price"/></div>;
+  }
+
+  const activeResultsCount = tab === 'people' ? people.length : tab === 'posts' ? postResults.length : tab === 'reels' ? reelResults.length : tab === 'hashtags' ? hashtags.length : tab === 'communities' ? communityResults.length : tab === 'marketplace' ? productResults.length : tab === 'services' ? serviceResults.length : people.length + postResults.length + reelResults.length + hashtags.length + productResults.length + serviceResults.length + jobResults.length + communityResults.length;
+  return <section className="search-results-page">
+    <header className="search-results-heading"><div><p className="eyebrow">SEARCH TRELQO</p><h2>Results for <span>“{query}”</span></h2><p className="muted small">Searches only include content visible to your account.</p></div><button type="button" className="button button-outline" onClick={() => onSearch(query)}>Edit search</button></header>
+    <div className="search-tabs" role="tablist" aria-label="Search result categories">{tabs.map(item => <button type="button" key={item.id} role="tab" aria-selected={tab === item.id} className={tab === item.id ? 'active' : ''} onClick={() => chooseTab(item.id)}>{item.label}</button>)}</div>
+    {renderFilters()}
+    {loading && <div className="search-skeleton-grid" aria-label="Loading search results">{Array.from({ length: tab === 'posts' || tab === 'top' ? 3 : 6 }, (_, index) => <div className="search-result-skeleton" key={index}/>)}</div>}
+    {error && <div className="card search-error"><p role="alert">Search failed: {error}</p><button type="button" className="button button-outline button-small" onClick={() => setRetryToken(value => value + 1)}>Retry</button></div>}
+    {!loading && !error && normalizedQuery.length < 1 && <div className="card search-history-panel"><div className="row"><h3>Recent searches</h3>{recentSearches.length > 0 && <button className="text-button" onClick={onClearHistory}>Clear history</button>}</div>{recentSearches.length ? <div className="search-history-list">{recentSearches.map(item => <button type="button" key={item} onClick={() => onSearch(item)}><Icon name="search" size={17}/>{item}</button>)}</div> : <p className="muted">Your searches will appear here.</p>}{trendingTags.length > 0 && <><h3 className="search-trending-heading">Popular searches</h3><div className="search-history-list">{trendingTags.map(tag => <button type="button" key={tag.tag} onClick={() => onSearch(`#${tag.tag}`)}><Icon name="megaphone" size={17}/>#{tag.tag}</button>)}</div></>}</div>}
+    {!loading && !error && activeResultsCount === 0 && normalizedQuery && <div className="card search-empty"><span className="empty-icon"><Icon name="search"/></span><h3>No results found</h3><p className="muted">Try another name, caption, hashtag, product, service or community.</p>{recentSearches.length > 0 && <div className="search-history-list">{recentSearches.slice(0, 5).map(item => <button key={item} onClick={() => onSearch(item)}>{item}</button>)}</div>}</div>}
+    {!loading && !error && tab === 'top' && people.length > 0 && <section className="search-result-section"><div className="search-result-section-heading"><h3>People</h3><button className="text-button" onClick={() => chooseTab('people')}>See all people</button></div><div className="search-people-list">{people.slice(0, 3).map(person => <article className="card search-person-card" key={person.id}><button className="search-person-identity" onClick={() => onOpenProfile(person.id)}><Avatar name={person.name} src={person.avatar_url} size="large"/><span><strong>{person.name} <VerifiedMark badge={person.verification_badge}/></strong><small>@{person.username}</small><small className="search-person-bio">{person.bio || 'TRELQO member'}</small><small>{person.followers.toLocaleString()} followers</small></span></button><div className="search-person-actions"><button className={`button button-small ${following.has(person.id) ? 'button-outline' : ''}`} onClick={() => onFollow(person.id)}>{following.has(person.id) ? 'Following' : pendingFollowTargets.has(person.id) ? 'Requested' : 'Follow'}</button><button className="button button-outline button-small" onClick={() => onOpenProfile(person.id)}>View profile</button></div></article>)}</div></section>}
+    {!loading && !error && tab === 'people' && people.length > 0 && <div className="search-people-list">{people.map(person => <article className="card search-person-card" key={person.id}><button className="search-person-identity" onClick={() => onOpenProfile(person.id)}><Avatar name={person.name} src={person.avatar_url} size="large"/><span><strong>{person.name} <VerifiedMark badge={person.verification_badge}/></strong><small>@{person.username}</small><small className="search-person-bio">{person.bio || 'TRELQO member'}</small><small>{person.followers.toLocaleString()} followers</small></span></button><div className="search-person-actions"><button className={`button button-small ${following.has(person.id) ? 'button-outline' : ''}`} onClick={() => onFollow(person.id)}>{following.has(person.id) ? 'Following' : pendingFollowTargets.has(person.id) ? 'Requested' : 'Follow'}</button><button className="button button-outline button-small" onClick={() => onOpenProfile(person.id)}>View profile</button></div></article>)}</div>}
+    {!loading && !error && (tab === 'posts' || (tab === 'top' && postResults.length > 0)) && <div className="search-post-results">{postResults.map(post => <div className="search-post-result" key={post.id}><PostCard post={post} comments={comments[post.id] ?? []} commentCount={commentCounts[post.id] ?? null} commentsLoaded={commentsLoaded.has(post.id)} commentsLoading={commentsLoading.has(post.id)} hasMoreComments={commentsHaveMore[post.id] ?? false} onLoadComments={() => onLoadComments(post.id)} liked={likedPosts.has(post.id)} saved={savedItems.has(`post:${post.id}`)} following={following.has(post.owner)} canFollow={post.owner !== currentUserId} isOwner={post.owner === currentUserId} currentUserId={currentUserId} onLike={() => void onLike(post)} onSave={() => onSave(post.id)} onFollow={() => onFollow(post.owner)} onComment={(content, parentId) => onComment(post.id, content, parentId)} onDeletePost={() => onDeletePost(post)} onDeleteComment={commentId => onDeleteComment(post.id, commentId)} onEditComment={(commentId, content) => onEditComment(post.id, commentId, content)} onProfile={onOpenProfile} onOpenReel={() => onOpenReel(post)} onShare={() => onShare(post)} onReport={() => onReport(post)} onHashtag={onHashtag}/><button type="button" className="button button-outline button-small search-post-open" onClick={() => onOpenPost(post)}>Open post details</button></div>)}</div>}
+    {!loading && !error && tab === 'reels' && reelResults.length > 0 && <div className="search-reels-grid">{reelResults.map(post => <button type="button" className="search-reel-tile" key={post.id} onClick={() => onOpenReel(post)} aria-label={`Play reel by ${post.owner_name}`}><video src={post.media_url ?? undefined} poster={post.thumbnail_url ?? undefined} muted playsInline preload="none" onMouseEnter={event => { void event.currentTarget.play().catch(() => undefined); }} onMouseLeave={event => { event.currentTarget.pause(); event.currentTarget.currentTime = 0; }}/><span className="search-reel-overlay"><span className="search-reel-play"><Icon name="play" size={22}/></span><span><strong>@{post.owner_username || post.owner_name}</strong><small>{post.content}</small></span><b>{post.view_count.toLocaleString()} views</b></span></button>)}</div>}
+    {!loading && !error && tab === 'hashtags' && hashtags.length > 0 && <div className="search-hashtag-list">{hashtags.map(tag => <button className="card search-hashtag-row" key={tag.tag} onClick={() => onHashtag(tag.tag)}><span className="search-hashtag-mark">#</span><span><strong>#{tag.tag}</strong><small>{tag.posts.toLocaleString()} matching posts</small></span><Icon name="arrow-right"/></button>)}</div>}
+    {!loading && !error && (tab === 'marketplace' || (tab === 'top' && productResults.length > 0)) && <section className="search-result-section"><div className="search-result-section-heading"><h3>Marketplace</h3>{tab === 'top' && <button className="text-button" onClick={() => chooseTab('marketplace')}>See all results</button>}</div><div className="search-catalog-grid">{productResults.map(product => <button type="button" className="card search-catalog-card" key={product.id} onClick={() => onOpenProduct(product)}>{product.images?.[0] ? <SignedImage src={product.images[0]} alt=""/> : <span className="search-catalog-placeholder"><Icon name="shopping-bag" size={25}/></span>}<span><strong>{product.name}</strong><small>{product.brand}{product.city ? ` · ${product.city}, ${product.country}` : ''}</small><b>{product.discount_price ?? product.price}</b></span></button>)}</div></section>}
+    {!loading && !error && (tab === 'services' || (tab === 'top' && serviceResults.length > 0)) && <section className="search-result-section"><div className="search-result-section-heading"><h3>Services</h3>{tab === 'top' && <button className="text-button" onClick={() => chooseTab('services')}>See all results</button>}</div><div className="search-catalog-grid">{serviceResults.map(service => <button type="button" className="card search-catalog-card" key={service.id} onClick={() => onOpenService(service)}>{service.images?.[0] ? <SignedImage src={service.images[0]} alt=""/> : <span className="search-catalog-placeholder"><Icon name="briefcase" size={25}/></span>}<span><strong>{service.title}</strong><small>{service.category} · {service.delivery_method} · {service.city}, {service.country}</small><b>{service.price}</b></span></button>)}</div></section>}
+    {!loading && !error && tab === 'communities' && communityResults.length > 0 && <div className="search-community-grid">{communityResults.map(community => <article className="card search-community-card" key={community.id}><span className="search-catalog-placeholder"><Icon name="users" size={23}/></span><div><h3>{community.title}</h3><p className="muted">{community.description}</p><small>{community.category} · {community.city}</small></div><button className="button button-outline button-small" onClick={() => onOpenCommunity(community)}>View community</button></article>)}</div>}
+    {!loading && !error && tab === 'top' && hashtags.length > 0 && <section className="search-result-section"><div className="search-result-section-heading"><h3>Hashtags</h3></div><div className="search-hashtag-list">{hashtags.slice(0, 4).map(tag => <button className="card search-hashtag-row" key={tag.tag} onClick={() => onHashtag(tag.tag)}><span className="search-hashtag-mark">#</span><span><strong>#{tag.tag}</strong><small>{tag.posts.toLocaleString()} matching posts</small></span><Icon name="arrow-right"/></button>)}</div></section>}
+    {!loading && !error && tab === 'top' && reelResults.length > 0 && <section className="search-result-section"><div className="search-result-section-heading"><h3>Reels</h3></div><div className="search-reels-grid">{reelResults.slice(0, 3).map(post => <button type="button" className="search-reel-tile" key={post.id} onClick={() => onOpenReel(post)} aria-label={`Play reel by ${post.owner_name}`}><video src={post.media_url ?? undefined} poster={post.thumbnail_url ?? undefined} muted playsInline preload="none"/><span className="search-reel-overlay"><span className="search-reel-play"><Icon name="play" size={22}/></span><span><strong>@{post.owner_username || post.owner_name}</strong><small>{post.content}</small></span><b>{post.view_count.toLocaleString()} views</b></span></button>)}</div></section>}
+    {!loading && !error && tab === 'top' && jobResults.length > 0 && <section className="search-result-section"><div className="search-result-section-heading"><h3>Jobs</h3><button className="text-button" onClick={() => onOpenJob(jobResults[0])}>View matching jobs</button></div><div className="search-job-list">{jobResults.map(job => <button className="card search-job-row" key={job.id} onClick={() => onOpenJob(job)}><span className="search-catalog-placeholder"><Icon name="briefcase"/></span><span><strong>{job.title}</strong><small>{job.company_name} · {job.city} · {job.work_mode}</small></span><Icon name="arrow-right"/></button>)}</div></section>}
+    {!loading && !error && hasMore && <button type="button" className="button button-outline search-load-more" disabled={loading} onClick={() => setPage(value => value + 1)}>Load more results</button>}
+  </section>;
+}
+
+function screenTimeSectionForPath(path: string) {
+  if (path === '/') return 'home';
+  if (path === '/reels') return 'reels';
+  if (path === '/explore' || path === '/search') return 'explore';
+  if (path === '/messages') return 'inbox';
+  if (path === '/marketplace') return 'marketplace';
+  if (path === '/services') return 'services';
+  if (path === '/communities') return 'communities';
+  return 'other';
+}
+
+function ScreenTimeTracker({ db, userId, section, onActiveChange }: {
+  db: SupabaseClient | null;
+  userId: string;
+  section: string;
+  onActiveChange: (startedAt: number | null) => void;
+}) {
+  const tabId = useRef('');
+  const sectionRef = useRef(section);
+  sectionRef.current = section;
+
+  useEffect(() => {
+    if (!db || !userId) return;
+    tabId.current = crypto.randomUUID();
+    let timer: number | null = null;
+    let active = false;
+    const heartbeat = async () => {
+      if (document.visibilityState !== 'visible') return;
+      const { data, error } = await db.rpc('record_screen_time_heartbeat', {
+        p_tab_id: tabId.current,
+        p_current_section: sectionRef.current,
+      });
+      const nextActive = !error && data === true;
+      if (nextActive && !active) onActiveChange(Date.now());
+      if (!nextActive) onActiveChange(null);
+      active = nextActive;
+    };
+    const start = () => {
+      if (document.visibilityState !== 'visible') return;
+      void heartbeat();
+      if (timer === null) timer = window.setInterval(() => void heartbeat(), 15000);
+    };
+    const stop = () => {
+      if (timer !== null) window.clearInterval(timer);
+      timer = null;
+      if (active) void db.rpc('stop_screen_time_session', { p_tab_id: tabId.current });
+      active = false;
+      onActiveChange(null);
+    };
+    const visibilityChange = () => document.visibilityState === 'visible' ? start() : stop();
+    document.addEventListener('visibilitychange', visibilityChange);
+    window.addEventListener('pagehide', stop);
+    start();
+    return () => {
+      document.removeEventListener('visibilitychange', visibilityChange);
+      window.removeEventListener('pagehide', stop);
+      stop();
+    };
+  }, [db, userId, onActiveChange]);
+
+  return null;
+}
+
+function ScreenTimeDashboard({ db, userId, liveStartedAt }: {
+  db: SupabaseClient | null;
+  userId: string;
+  liveStartedAt: number | null;
+}) {
+  const [days, setDays] = useState<{ activity_date: string; total_seconds: number; session_count: number }[]>([]);
+  const [sections, setSections] = useState<{ section: string; total_seconds: number }[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [now, setNow] = useState(Date.now());
+  const [loadedAt, setLoadedAt] = useState(Date.now());
+  const today = new Date().toISOString().slice(0, 10);
+
+  useEffect(() => {
+    if (!liveStartedAt) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [liveStartedAt]);
+
+  const load = useCallback(async () => {
+    if (!db) { setLoading(false); setError('Supabase is not configured.'); return; }
+    setLoading(true);
+    setError('');
+    const since = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10);
+    const [dayResult, sectionResult] = await Promise.all([
+      db.from('user_screen_time_daily').select('activity_date,total_seconds,session_count').eq('user_id', userId).gte('activity_date', since).order('activity_date', { ascending: true }),
+      db.from('user_screen_time_sections').select('section,total_seconds').eq('user_id', userId).eq('activity_date', today).order('total_seconds', { ascending: false }),
+    ]);
+    if (dayResult.error || sectionResult.error) {
+      setError(dayResult.error?.message ?? sectionResult.error?.message ?? 'Screen time could not be loaded.');
+      setLoading(false);
+      return;
+    }
+    setDays((dayResult.data ?? []) as typeof days);
+    setSections((sectionResult.data ?? []) as typeof sections);
+    setLoadedAt(Date.now());
+    setLoading(false);
+  }, [db, userId, today]);
+
+  useEffect(() => { void load(); }, [load]);
+  const todaySeconds = days.find(item => item.activity_date === today)?.total_seconds ?? 0;
+  const weeklySeconds = days.reduce((total, item) => total + item.total_seconds, 0);
+  const dailyAverage = Math.round(weeklySeconds / 7);
+  const currentSessionSeconds = liveStartedAt ? Math.max(0, Math.floor((now - liveStartedAt) / 1000)) : 0;
+  const liveUnsyncedSeconds = liveStartedAt ? Math.max(0, Math.floor((now - Math.max(liveStartedAt, loadedAt)) / 1000)) : 0;
+  const todaySessions = days.find(item => item.activity_date === today)?.session_count ?? 0;
+  const formatDuration = (seconds: number) => `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
+  const maxSeconds = Math.max(1, ...days.map(item => item.total_seconds));
+
+  return <section className="screen-time-dashboard stack">
+    <header className="profile-section-heading"><div><p className="eyebrow">YOUR ACTIVITY</p><h2>Screen time</h2><p className="muted small">Usage is counted while TRELQO is visible in one active browser tab.</p></div><button className="button button-outline button-small" disabled={loading} onClick={() => void load()}>{loading ? 'Refreshing…' : 'Refresh'}</button></header>
+    {error && <div className="card status-message" role="alert">Screen time failed to load: {error}<button className="button button-outline button-small" onClick={() => void load()}>Retry</button></div>}
+    {loading && <div className="card search-result-skeleton" aria-label="Loading screen time"/>}
+    {!loading && !error && <>
+      <div className="screen-time-stat-grid"><article className="card"><span>Today</span><strong>{formatDuration(todaySeconds + liveUnsyncedSeconds)}</strong><small>{todaySessions.toLocaleString()} sessions</small></article><article className="card"><span>Current session</span><strong>{formatDuration(currentSessionSeconds)}</strong><small>{liveStartedAt ? 'Active now' : 'Paused while this tab is hidden'}</small></article><article className="card"><span>Daily average</span><strong>{formatDuration(dailyAverage)}</strong></article><article className="card"><span>Last 7 days</span><strong>{formatDuration(weeklySeconds + liveUnsyncedSeconds)}</strong></article></div>
+      <section className="card screen-time-chart"><div className="profile-section-heading"><h3>Daily usage · last 7 days</h3><span className="muted small">UTC</span></div>{days.length ? <div className="screen-time-bars">{days.map(day => <div className="screen-time-bar-column" key={day.activity_date} title={`${formatDuration(day.total_seconds)}, ${day.session_count} sessions`}><strong>{formatDuration(day.total_seconds)}</strong><span className="screen-time-bar-track"><i style={{ height: `${Math.max(day.total_seconds ? 4 : 0, day.total_seconds / maxSeconds * 100)}%` }}/></span><small>{new Date(`${day.activity_date}T00:00:00Z`).toLocaleDateString(undefined, { weekday: 'short', timeZone: 'UTC' })}</small></div>)}</div> : <p className="muted small">No screen time has been recorded yet.</p>}</section>
+      <section className="card screen-time-section-card"><h3>Today by section</h3>{sections.length ? <div className="screen-time-section-list">{sections.map(item => <div key={item.section}><span>{item.section[0].toUpperCase() + item.section.slice(1)}</span><strong>{formatDuration(item.total_seconds)}</strong></div>)}</div> : <p className="muted small">Section activity will appear as you use TRELQO.</p>}</section>
+    </>}
+  </section>;
 }
 
 function EmptyState({ title, text }: { title: string; text: string }) {

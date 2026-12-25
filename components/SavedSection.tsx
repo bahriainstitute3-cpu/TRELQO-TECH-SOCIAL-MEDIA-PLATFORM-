@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { JobRecord, ProductRecord, ServiceCatalogRecord } from '../lib/types';
+import { responsiveImageSizes, responsiveImageSrcSet } from '../lib/media-variants';
 
 type SavedTab = 'posts' | 'reels' | 'products' | 'services' | 'jobs';
 
@@ -94,7 +95,7 @@ export function SavedSection({
         <div className="catalog-grid">
           {products.map(p => (
             <article className="card product-card" key={p.id}>
-              <div className="catalog-media">{p.images[0] ? <img src={p.images[0]} alt={p.name} /> : <span>No image</span>}</div>
+              <div className="catalog-media">{p.images[0] ? <img src={p.images[0]} srcSet={responsiveImageSrcSet(p.images[0])} sizes={responsiveImageSizes()} alt={p.name} loading="lazy" decoding="async" /> : <span>No image</span>}</div>
               <div className="catalog-body">
                 <h3>{p.name}</h3>
                 <span className="price-now">Rs {Number(p.discount_price ?? p.price).toLocaleString()}</span>

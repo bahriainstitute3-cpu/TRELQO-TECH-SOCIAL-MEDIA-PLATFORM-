@@ -6,6 +6,12 @@ export const supabaseKey =
   || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
   || '';
 
+/** Auth callbacks stay on the app origin configured for this environment. */
+export function getAppRedirectUrl(path = '/') {
+  const origin = process.env.NEXT_PUBLIC_APP_URL?.trim() || window.location.origin;
+  return new URL(path, origin).toString();
+}
+
 export const deviceAccountsStorageKey = 'trelqo-device-accounts-v1';
 export const activeDeviceAccountStorageKey = 'trelqo-active-account-id';
 
@@ -41,6 +47,7 @@ export function getAccountAuthClient(userId: string): SupabaseClient {
       persistSession: true,
       autoRefreshToken: false,
       detectSessionInUrl: false,
+      experimental: { recoveryCodes: true },
       storageKey: accountStorageKey(userId),
     },
   });
@@ -72,7 +79,7 @@ export function storeDeviceAccounts(accounts: DeviceAccount[]) {
 }
 
 export function getAccountConfirmationUrl(pendingKey: string) {
-  return `${window.location.origin}/account-confirmation/?pending_key=${encodeURIComponent(pendingKey)}`;
+  return getAppRedirectUrl(`/account-confirmation/?pending_key=${encodeURIComponent(pendingKey)}`);
 }
 
 /**

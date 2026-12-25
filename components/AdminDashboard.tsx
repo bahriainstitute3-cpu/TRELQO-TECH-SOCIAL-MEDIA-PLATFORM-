@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { VerifiedActivityAdmin } from './VerifiedActivityAdmin';
+import { AdminScreenTime } from './AdminScreenTime';
+import { VerificationApplicationsAdmin } from './VerificationApplicationsAdmin';
 import {
   ADMIN_EMAIL,
   AdminLogRecord,
@@ -22,9 +24,17 @@ type AdminUserRow = {
   username: string;
   name: string;
   role: string;
-  account_status: 'active' | 'suspended';
+  account_status: 'active' | 'suspended' | 'deactivated' | 'pending_deletion';
   is_private: boolean;
+  verification_badge: string | null;
   created_at: string;
+  email: string;
+  follower_count: number;
+  following_count: number;
+  post_count: number;
+  content_views: number;
+  like_count: number;
+  last_active_at: string | null;
 };
 
 type AdminAdCampaign = {
@@ -44,25 +54,40 @@ type AdminAdCampaign = {
   rejection_reason: string | null;
 };
 
-type AdminTab = 'overview' | 'users' | 'verified' | 'orders' | 'bookings' | 'applications' | 'ads' | 'reports' | 'logs';
+type AdminTab = 'overview' | 'users' | 'verified' | 'verification-applications' | 'screen-time' | 'orders' | 'bookings' | 'applications' | 'ads' | 'reports' | 'logs';
 
 type Props = {
   db: SupabaseClient;
   onNotify: (msg: string) => void;
+  onOpenProfile: (userId: string) => void;
 };
 
-export function AdminDashboard({ db, onNotify }: Props) {
+export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
   const [verified, setVerified] = useState<boolean | null>(null);
   const [tab, setTab] = useState<AdminTab>('overview');
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [users, setUsers] = useState<AdminUserRow[]>([]);
   const [userSearch, setUserSearch] = useState('');
+  const [userStatusFilter, setUserStatusFilter] = useState('all');
+  const [userVerifiedFilter, setUserVerifiedFilter] = useState('all');
+  const [userPrivacyFilter, setUserPrivacyFilter] = useState('all');
+  const [userSort, setUserSort] = useState('recent');
+  const [userDescending, setUserDescending] = useState(true);
+  const [userPage, setUserPage] = useState(0);
+  const [userMinFollowers, setUserMinFollowers] = useState('');
+  const [userMaxFollowers, setUserMaxFollowers] = useState('');
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [bookings, setBookings] = useState<ServiceBookingRecord[]>([]);
   const [applications, setApplications] = useState<JobApplicationRecord[]>([]);
   const [adCampaigns, setAdCampaigns] = useState<AdminAdCampaign[]>([]);
   const [adAnalytics, setAdAnalytics] = useState<{ campaign_id: string; impressions: number; clicks: number; spent: number }[]>([]);
   const [reports, setReports] = useState<ReportRecord[]>([]);
+  const [reportSearch, setReportSearch] = useState('');
+  const [reportStatus, setReportStatus] = useState('open');
+  const [detailUser, setDetailUser] = useState<AdminUserRow | null>(null);
+  const [detailLogs, setDetailLogs] = useState<AdminLogRecord[]>([]);
+  const [detailReports, setDetailReports] = useState<ReportRecord[]>([]);
+  const [detailLoading, setDetailLoading] = useState(false);
   const [messageReports, setMessageReports] = useState<{ id: string; reason: string; reported_user_id: string; message_id: string | null; created_at: string }[]>([]);
   const [reviewedMessage, setReviewedMessage] = useState<{ report_id: string; message_id: string; sender_name: string; message_type: string; content: string; created_at: string } | null>(null);
   const [reviewingMessageId, setReviewingMessageId] = useState('');
@@ -71,18 +96,14 @@ export function AdminDashboard({ db, onNotify }: Props) {
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   async function loadAllUsers() {
-    const allUsers: AdminUserRow[] = [];
-    const pageSize = 500;
-    for (let offset = 0; ; offset += pageSize) {
-      const { data, error } = await db.from('profiles')
-        .select('id,username,name,role,account_status,is_private,created_at')
-        .order('created_at', { ascending: false })
-        .range(offset, offset + pageSize - 1);
-      if (error) return { data: null, error };
-      const page = (data ?? []) as AdminUserRow[];
-      allUsers.push(...page);
-      if (page.length < pageSize) return { data: allUsers, error: null };
-    }
+    const { data, error } = await db.rpc('admin_search_users', {
+      search_text: userSearch.trim(), status_filter: userStatusFilter,
+      verified_filter: userVerifiedFilter, privacy_filter: userPrivacyFilter,
+      minimum_followers: userMinFollowers === '' ? null : Number(userMinFollowers),
+      maximum_followers: userMaxFollowers === '' ? null : Number(userMaxFollowers),
+      sort_key: userSort, descending: userDescending, page_limit: 50, page_offset: userPage * 50,
+    });
+    return { data: (data ?? null) as AdminUserRow[] | null, error };
   }
 
   async function verifyAndLoad() {
@@ -146,6 +167,15 @@ export function AdminDashboard({ db, onNotify }: Props) {
   }, []);
 
   useEffect(() => {
+    if (!verified || tab !== 'users') return;
+    const timer = window.setTimeout(() => { void loadAllUsers().then(result => {
+      if (result.error) onNotify(`User search failed: ${result.error.message}`);
+      else setUsers(result.data ?? []);
+    }); }, 250);
+    return () => window.clearTimeout(timer);
+  }, [userSearch, userStatusFilter, userVerifiedFilter, userPrivacyFilter, userSort, userDescending, userPage, userMinFollowers, userMaxFollowers, verified, tab]);
+
+  useEffect(() => {
     const scheduleRefresh = () => {
       if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
       refreshTimerRef.current = setTimeout(() => {
@@ -185,6 +215,7 @@ export function AdminDashboard({ db, onNotify }: Props) {
 
   async function toggleUserStatus(user: AdminUserRow) {
     const nextStatus = user.account_status === 'suspended' ? 'active' : 'suspended';
+    if (!window.confirm(`${nextStatus === 'suspended' ? 'Suspend' : 'Restore'} @${user.username}? This changes the account's access.`)) return;
     const reason = window.prompt(`${nextStatus === 'suspended' ? 'Suspend' : 'Restore'} @${user.username}? Optional reason:`, '') ?? '';
     const { error } = await db.rpc('admin_set_user_status', { target_user: user.id, new_status: nextStatus, reason });
     if (error) onNotify(error.message);
@@ -192,6 +223,19 @@ export function AdminDashboard({ db, onNotify }: Props) {
       onNotify(`User @${user.username} is now ${nextStatus}.`);
       await verifyAndLoad();
     }
+  }
+
+  async function openUserDetails(user: AdminUserRow) {
+    setDetailUser(user);
+    setDetailLoading(true);
+    const [history, reportsForUser] = await Promise.all([
+      db.from('admin_logs').select('*').eq('target_id', user.id).order('created_at', { ascending: false }).limit(30),
+      db.from('reports').select('*').eq('reported_user_id', user.id).order('created_at', { ascending: false }).limit(30),
+    ]);
+    if (history.error || reportsForUser.error) onNotify(history.error?.message ?? reportsForUser.error?.message ?? 'Could not load account history.');
+    setDetailLogs((history.data ?? []) as AdminLogRecord[]);
+    setDetailReports((reportsForUser.data ?? []) as ReportRecord[]);
+    setDetailLoading(false);
   }
 
   async function updateOrder(orderId: string, status: OrderStatus) {
@@ -266,9 +310,9 @@ export function AdminDashboard({ db, onNotify }: Props) {
     });
   }
 
-  const filteredUsers = users.filter(u =>
-    !userSearch.trim() || `${u.name} ${u.username}`.toLowerCase().includes(userSearch.trim().toLowerCase()),
-  );
+  const filteredUsers = users;
+  const filteredReports = reports.filter(report => (reportStatus === 'all' || report.status === reportStatus)
+    && (!reportSearch.trim() || `${report.target_type} ${report.target_id} ${report.reported_user_id ?? ''} ${report.category ?? ''} ${report.reason} ${report.explanation ?? ''}`.toLowerCase().includes(reportSearch.trim().toLowerCase())));
 
   return (
     <section className="stack">
@@ -287,6 +331,8 @@ export function AdminDashboard({ db, onNotify }: Props) {
           ['overview', 'Overview'],
           ['users', `Users (${users.length})`],
           ['verified', 'Verified Activity'],
+          ['verification-applications', 'Verification applications'],
+          ['screen-time', 'User Analytics · Screen Time'],
           ['orders', `Orders (${orders.length})`],
           ['bookings', `Bookings (${bookings.length})`],
           ['applications', `Applications (${applications.length})`],
@@ -325,18 +371,30 @@ export function AdminDashboard({ db, onNotify }: Props) {
 
       {tab === 'users' && (
         <div className="card stack">
+          <div className="kpi-grid admin-screen-time-kpis">
+            <article className="kpi-card"><span>Profiles</span><strong>{users.length}</strong></article>
+            <article className="kpi-card"><span>Active</span><strong>{users.filter(user => user.account_status === 'active').length}</strong></article>
+            <article className="kpi-card"><span>Deactivated</span><strong>{users.filter(user => user.account_status === 'deactivated').length}</strong></article>
+            <article className="kpi-card"><span>Pending deletion</span><strong>{users.filter(user => user.account_status === 'pending_deletion').length}</strong></article>
+          </div>
           <input value={userSearch} onChange={e => setUserSearch(e.target.value)} placeholder="Search users by name or username…" />
+          <div className="form-grid three-col"><label className="field-label">Account status<select value={userStatusFilter} onChange={event => { setUserPage(0); setUserStatusFilter(event.target.value); }}><option value="all">All accounts</option><option value="active">Active</option><option value="suspended">Suspended</option><option value="deactivated">Deactivated</option><option value="pending_deletion">Pending deletion</option></select></label><label className="field-label">Verification<select value={userVerifiedFilter} onChange={event => { setUserPage(0); setUserVerifiedFilter(event.target.value); }}><option value="all">All users</option><option value="verified">Verified</option><option value="unverified">Unverified</option></select></label><label className="field-label">Privacy<select value={userPrivacyFilter} onChange={event => { setUserPage(0); setUserPrivacyFilter(event.target.value); }}><option value="all">All profiles</option><option value="public">Public</option><option value="private">Private</option></select></label></div>
+          <div className="form-grid two-col"><label className="field-label">Sort<select value={userSort} onChange={event => { setUserPage(0); setUserSort(event.target.value); }}><option value="recent">Recently registered</option><option value="oldest">Oldest registered</option><option value="followers">Followers</option><option value="following">Following</option><option value="posts">Posts</option><option value="views">Views</option><option value="likes">Likes</option><option value="active">Last sign-in</option></select></label><button className="button button-outline button-small self-end" onClick={() => setUserDescending(value => !value)}>{userDescending ? 'Descending' : 'Ascending'} order</button></div>
+          <div className="form-grid two-col"><label className="field-label">Minimum followers<input type="number" min="0" value={userMinFollowers} onChange={event => { setUserPage(0); setUserMinFollowers(event.target.value); }} /></label><label className="field-label">Maximum followers<input type="number" min="0" value={userMaxFollowers} onChange={event => { setUserPage(0); setUserMaxFollowers(event.target.value); }} /></label></div>
           <div className="table-wrap">
             <table className="data-table">
-              <thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Status</th><th>Action</th></tr></thead>
+              <thead><tr><th>Name / Email / ID</th><th>Username</th><th>Followers / Following</th><th>Posts / Views / Likes</th><th>Verification</th><th>Status</th><th>Action</th></tr></thead>
               <tbody>
                 {filteredUsers.map(u => (
                   <tr key={u.id}>
-                    <td>{u.name}</td>
-                    <td>@{u.username}</td>
-                    <td>{u.role}</td>
+                    <td><strong>{u.name}</strong><div className="muted tiny">{u.email}</div><div className="muted tiny">{u.id}</div></td>
+                    <td>@{u.username}<div className="muted tiny">{u.role} · {u.is_private ? 'Private' : 'Public'}</div></td>
+                    <td>{Number(u.follower_count).toLocaleString()} / {Number(u.following_count).toLocaleString()}</td>
+                    <td>{Number(u.post_count).toLocaleString()} / {Number(u.content_views).toLocaleString()} / {Number(u.like_count).toLocaleString()}</td>
+                    <td>{u.verification_badge ?? 'Unverified'}</td>
                     <td><span className={`status-badge ${u.account_status}`}>{u.account_status}</span></td>
                     <td>
+                      <button type="button" className="text-button" onClick={() => void openUserDetails(u)}>Details</button>
                       {u.role !== 'admin' && (
                         <button type="button" className="text-button danger" onClick={() => void toggleUserStatus(u)}>
                           {u.account_status === 'suspended' ? 'Restore' : 'Suspend'}
@@ -348,10 +406,13 @@ export function AdminDashboard({ db, onNotify }: Props) {
               </tbody>
             </table>
           </div>
+          <div className="row"><button className="button button-outline button-small" disabled={userPage === 0} onClick={() => setUserPage(page => Math.max(0, page - 1))}>Previous</button><span className="muted small">Page {userPage + 1} · {users.length} users loaded</span><button className="button button-outline button-small" disabled={users.length < 50} onClick={() => setUserPage(page => page + 1)}>Next</button></div>
         </div>
       )}
 
       {tab === 'verified' && <VerifiedActivityAdmin db={db} onNotify={onNotify} />}
+      {tab === 'verification-applications' && <VerificationApplicationsAdmin db={db} onNotify={onNotify} />}
+      {tab === 'screen-time' && <AdminScreenTime db={db} />}
 
       {tab === 'orders' && (
         <div className="card table-wrap">
@@ -436,7 +497,7 @@ export function AdminDashboard({ db, onNotify }: Props) {
             return <article className="card stack" key={campaign.id}>
               <div className="row"><div className="grow"><span className="eyebrow">{campaign.audience} · {campaign.placements.join(', ')}</span><h3>{campaign.title}</h3></div><span className={`status-badge ${campaign.review_status}`}>{campaign.review_status}</span></div>
               <p className="muted small">Advertiser: {campaign.owner} · Budget Rs {Number(campaign.budget).toLocaleString()} · Spent Rs {Number(stats?.spent ?? campaign.spent).toLocaleString()}</p>
-              {campaign.media_url && (campaign.media_type === 'video' ? <video className="campaign-preview" src={campaign.media_url} controls muted playsInline preload="metadata" /> : <img className="campaign-preview" src={campaign.media_url} alt={campaign.title} />)}
+              {campaign.media_url && (campaign.media_type === 'video' ? <video className="campaign-preview" src={campaign.media_url} controls muted playsInline preload="none" /> : <img className="campaign-preview" src={campaign.media_url} alt={campaign.title} loading="lazy" decoding="async" />)}
               <p>{campaign.content}</p>
               {campaign.destination_url && <a href={safeHttpUrl(campaign.destination_url) ?? undefined} target="_blank" rel="noopener noreferrer">{campaign.destination_url}</a>}
               {campaign.rejection_reason && <p className="status-message">Review note: {campaign.rejection_reason}</p>}
@@ -454,13 +515,15 @@ export function AdminDashboard({ db, onNotify }: Props) {
       {tab === 'reports' && (
         <div className="stack">
           <div className="card stack">
-            <h3>Platform Reports ({reports.length})</h3>
-            {!reports.length && <p className="muted small">No platform reports.</p>}
-            {reports.map(r => (
+            <h3>Platform Reports ({filteredReports.length})</h3>
+            <div className="form-grid two-col"><label className="field-label">Status<select value={reportStatus} onChange={event => setReportStatus(event.target.value)}><option value="open">Pending review</option><option value="reviewed">Reviewed</option><option value="resolved">Resolved</option><option value="dismissed">Dismissed</option><option value="all">All reports</option></select></label><label className="field-label">Search reports<input value={reportSearch} onChange={event => setReportSearch(event.target.value)} placeholder="Category, account ID, content ID, or details" /></label></div>
+            {!filteredReports.length && <p className="muted small">No reports match this filter.</p>}
+            {filteredReports.map(r => (
               <div className="spec-row" key={r.id}>
                 <div>
-                  <span className="eyebrow">{r.target_type}</span>
-                  <div>{r.reason}</div>
+                  <span className="eyebrow">{r.category || r.target_type} · {r.subcategory || r.target_type}</span>
+                  <div>{r.explanation || r.reason}</div>
+                  <div className="muted tiny">Target {r.target_type} · {r.target_id} · {new Date(r.created_at).toLocaleString()}</div>
                   {r.resolution_note && <div className="muted tiny">Note: {r.resolution_note}</div>}
                 </div>
                 <div className="row">
@@ -511,6 +574,7 @@ export function AdminDashboard({ db, onNotify }: Props) {
           </table>
         </div>
       )}
+      {detailUser && <div className="modal-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setDetailUser(null); }}><section className="modal-card admin-user-detail" role="dialog" aria-modal="true" aria-labelledby="admin-user-detail-title"><div className="row"><div className="grow"><p className="eyebrow">ACCOUNT DETAILS</p><h2 id="admin-user-detail-title">{detailUser.name} (@{detailUser.username})</h2></div><button className="icon-button" aria-label="Close account details" onClick={() => setDetailUser(null)}>×</button></div><div className="detail-grid"><div><strong>Email</strong><span>{detailUser.email}</span></div><div><strong>User ID</strong><span>{detailUser.id}</span></div><div><strong>Status</strong><span>{detailUser.account_status}</span></div><div><strong>Profile</strong><span>{detailUser.is_private ? 'Private' : 'Public'}</span></div><div><strong>Verification</strong><span>{detailUser.verification_badge ?? 'Unverified'}</span></div><div><strong>Registered</strong><span>{new Date(detailUser.created_at).toLocaleString()}</span></div><div><strong>Followers / following</strong><span>{Number(detailUser.follower_count).toLocaleString()} / {Number(detailUser.following_count).toLocaleString()}</span></div><div><strong>Posts / views / likes</strong><span>{Number(detailUser.post_count).toLocaleString()} / {Number(detailUser.content_views).toLocaleString()} / {Number(detailUser.like_count).toLocaleString()}</span></div><div><strong>Last sign-in</strong><span>{detailUser.last_active_at ? new Date(detailUser.last_active_at).toLocaleString() : 'Not available'}</span></div></div><div className="row"><button className="button button-outline" onClick={() => onOpenProfile(detailUser.id)}>View profile</button><button className="button button-outline" onClick={() => { setReportStatus('all'); setReportSearch(detailUser.id); setTab('reports'); setDetailUser(null); }}>Review related reports</button></div>{detailLoading ? <p className="muted">Loading moderation history…</p> : <><div><h3>Moderation history</h3>{detailLogs.length ? detailLogs.map(log => <p className="muted small" key={log.id}>{log.action} · {JSON.stringify(log.details)} · {new Date(log.created_at).toLocaleString()}</p>) : <p className="muted small">No moderation actions recorded.</p>}</div><div><h3>Reports about this account</h3>{detailReports.length ? detailReports.map(report => <p className="muted small" key={report.id}>{report.category || report.target_type} · {report.status} · {report.reason} · {new Date(report.created_at).toLocaleString()}</p>) : <p className="muted small">No reports found.</p>}</div></>}</section></div>}
     </section>
   );
 }

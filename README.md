@@ -38,6 +38,35 @@ Production-ready Social Media, Marketplace, Services Booking, Jobs Portal & Admi
    27. `supabase/migrations/023_mentions_notifications.sql` (mention notifications)
    28. `supabase/migrations/024_repair_post_insert_policy.sql` (post insert policy repair)
    29. `supabase/migrations/025_story_reel_shares.sql` (secure Story references to accessible Reels)
+   30. `supabase/migrations/026_profile_privacy_permissions.sql` (private profile media and privacy permissions)
+   31. `supabase/migrations/027_post_editor_and_drafts.sql` (post permissions and secure drafts)
+   32. `supabase/migrations/028_account_security_activity_foundation.sql` (account ownership mapping, lifecycle requests, export queue and screen-time foundations)
+   33. `supabase/migrations/029_marketplace_service_owner_workflows.sql` (owner-managed catalog listings, secure offers and quotes, provider booking actions, and completed-booking service reviews)
+   34. `supabase/migrations/030_follow_request_rpc_repair.sql` (reinstalls the public/private follow RPC in the ordered migration chain)
+   35. `supabase/migrations/031_follow_push_notifications.sql` (owner-secured web-push subscriptions, delivery deduplication, and the database-authored realtime follow notification trigger)
+   36. `supabase/migrations/032_comment_editing.sql` (allows comment owners to edit comments on posts they can still view)
+   37. `supabase/migrations/033_repair_posts_owner_insert_policy.sql` (ensures authenticated post inserts use the signed-in post owner)
+   38. `supabase/migrations/034_verification_application_review.sql` (verification review, creator analytics and follow history, report details, server-side admin search, and support delivery state)
+   39. `supabase/migrations/035_home_recent_joinees.sql` (cursor-paginated recent profiles, excluding followed, pending-request, blocked, and inactive accounts)
+   40. `supabase/migrations/036_messaging_controls_and_sharing.sql` (per-user chat mute, theme, clear/delete, member nicknames, message hides, and safe profile-card messages)
+   41. `supabase/migrations/037_one_time_super_admin_setup.sql` (verified-founder one-time bcrypt credentials, rate-limited login, session-bound admin access, recovery, and auth audit events)
+   42. `supabase/migrations/038_story_audio_storage_policy.sql` (private owner-scoped story-audio upload, resume, read and cleanup policies)
+   43. `supabase/migrations/039_align_super_admin_authorized_email.sql` (aligns the Super Admin allow-list to the verified founder email used by the app account)
+   44. `supabase/migrations/040_secure_discoverable_home_feed.sql` (RLS-aware public/following/private post visibility, cursor-paged Home RPC and Realtime posts publication)
+   45. `supabase/migrations/041_personalized_reel_discovery.sql` (privacy-aware For You, Following, Trending and Newest reel feeds with interest, viewing and engagement ranking)
+   46. `supabase/migrations/042_account_security_controls.sql` (session-scoped database authorization, live session listing/revocation, MFA event notices, and private export storage)
+
+### Web push configuration
+
+Apply migration 031, set `NEXT_PUBLIC_WEB_PUSH_VAPID_PUBLIC_KEY` in the app build environment, deploy `supabase/functions/dispatch-follow-push`, and set these Edge Function secrets in the development Supabase project: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `TRELQO_APP_ORIGIN`, `WEB_PUSH_VAPID_PUBLIC_KEY`, `WEB_PUSH_VAPID_PRIVATE_KEY`, and `WEB_PUSH_VAPID_SUBJECT`. Keep the VAPID private key and service role key only in Supabase function secrets. Browser permission is requested only when a signed-in user presses Enable in Settings → Browser push notifications.
+
+### Support email delivery
+
+After migration 034, deploy `supabase/functions/send-support-email`. Configure the function secrets `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `RESEND_API_KEY`, and `SUPPORT_FROM_EMAIL`. Verify the sender domain with Resend before setting `SUPPORT_FROM_EMAIL`. The function sends tickets to `trelqotechcontact@gmail.com`, uses the authenticated account email as Reply-To, and stores delivery state on the ticket. If email is not configured or delivery fails, the ticket remains saved and the user can retry from Support.
+
+### Account exports and Auth MFA
+
+Apply migration 042, deploy `supabase/functions/process-account-export`, and provide the function's standard `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` secrets. Keep the service role key only in Supabase Edge Function secrets. Account export objects are private and are delivered through short-lived signed URLs. Authenticator TOTP and recovery-code authentication are handled by Supabase Auth; recovery codes require the Supabase Auth server's recovery-code feature to be enabled for the project.
 4. In **Supabase → Authentication → URL Configuration**, add:
    - `http://localhost:3000/`
    - `http://localhost:3000/**`
