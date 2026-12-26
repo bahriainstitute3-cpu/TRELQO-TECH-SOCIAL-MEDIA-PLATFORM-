@@ -87,10 +87,7 @@ export default function AccountConfirmationPage() {
         account,
       ]);
 
-      const { error: cleanupError } = await pendingClient.auth.signOut({ scope: 'local' });
-      if (cleanupError) {
-        throw new Error(`Account added, but temporary sign-in cleanup failed: ${cleanupError.message}`);
-      }
+      Object.keys(localStorage).filter(item => item.startsWith(pendingKey)).forEach(item => localStorage.removeItem(item));
 
       if (!active) return;
       setStatus('Account added. Returning to TRELQO…');
