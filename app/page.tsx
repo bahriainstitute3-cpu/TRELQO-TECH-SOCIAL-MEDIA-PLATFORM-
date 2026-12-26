@@ -3661,7 +3661,7 @@ export default function Page() {
         ? await db.from('profiles').select('id,name,username,avatar_url,verification_badge,reward_badge').in('id', ownerIds)
         : { data: [], error: null };
       if (profileResult.error) throw profileResult.error;
-      const commentProfiles = new Map(((profileResult.data ?? []) as MentionProfile[] & { verification_badge?: Profile['verification_badge']; reward_badge?: Profile['reward_badge'] }[]).map(person => [person.id, person]));
+      const commentProfiles = new Map(((profileResult.data ?? []) as (MentionProfile & { verification_badge?: Profile['verification_badge']; reward_badge?: Profile['reward_badge'] })[]).map(person => [person.id, person]));
       setProfilesById(current => ({ ...current, ...Object.fromEntries((profileResult.data ?? []).map(person => [person.id, person as Profile])) }));
       const incoming = rows.map(row => ({ ...row, owner_name: commentProfiles.get(row.owner)?.name ?? 'Member', owner_username: commentProfiles.get(row.owner)?.username ?? '', owner_avatar_url: commentProfiles.get(row.owner)?.avatar_url ?? null, owner_verification_badge: commentProfiles.get(row.owner)?.verification_badge ?? null, owner_reward_badge: commentProfiles.get(row.owner)?.reward_badge ?? null }));
       if (rows.length) {
