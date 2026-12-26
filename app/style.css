@@ -1678,6 +1678,7 @@ select:focus-visible {
 .reel-heart-burst{position:absolute;z-index:8;display:block;transform:translate(-50%,-50%);color:#ff4777;font-size:clamp(4rem,12vw,8rem);line-height:1;text-shadow:0 5px 25px #0009,0 0 32px #ff477a88;pointer-events:none;animation:reel-heart-pop .82s cubic-bezier(.18,.75,.25,1) both}@keyframes reel-heart-pop{0%{opacity:0;transform:translate(-50%,-50%) scale(.25) rotate(-18deg)}18%{opacity:1;transform:translate(-50%,-50%) scale(1.2) rotate(8deg)}38%{transform:translate(-50%,-50%) scale(.94) rotate(-3deg)}60%{opacity:1;transform:translate(-50%,-62%) scale(1) rotate(0)}100%{opacity:0;transform:translate(-50%,-88%) scale(.82) rotate(0)}}
 .return-to-reel-button{position:sticky;top:10px;z-index:6;align-self:flex-start;display:inline-flex;align-items:center;gap:7px;min-height:42px;padding:9px 14px;border:1px solid color-mix(in srgb,var(--acc) 48%,var(--line));border-radius:999px;background:color-mix(in srgb,var(--card) 92%,transparent);color:var(--ink);font-weight:750;box-shadow:0 8px 24px #0006;backdrop-filter:blur(10px)}.profile-from-reels{animation:profile-from-reel-in .24s cubic-bezier(.2,.75,.25,1) both}.profile-from-reels .public-profile{border-color:color-mix(in srgb,var(--acc) 30%,var(--line))}@keyframes profile-from-reel-in{from{opacity:.65;transform:translateX(28px)}to{opacity:1;transform:translateX(0)}}
 @media(prefers-reduced-motion:reduce){.reel-heart-burst,.profile-from-reels{animation:none!important}}
+
 /* Premium collapsible navigation rail with its own scroll surface. */
 @media(min-width:768px){
   .workspace{padding-left:270px;transition:padding-left .22s ease}
@@ -3075,4 +3076,217 @@ body:has(.reels-viewer) .page-heading { display: none; }
   .reels-viewer .reel-volume-control { top: 60px; left: 10px; }
   .reels-viewer .reel-volume-popover { width: min(190px, calc(100vw - 100px)); }
   .reels-viewer .reel-nav-arrows { display: none; }
+}
+
+/* Center the reel in the content viewport and keep its action rail beside it. */
+@media (min-width: 768px) {
+  .reels-viewer {
+    right: 0;
+    left: 270px;
+  }
+
+  .reels-viewer .reel-slide:has(.reel-frame) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    column-gap: 14px;
+    padding-inline: 0;
+  }
+
+  .reels-viewer .reel-slide:has(.reel-frame) .reel-frame {
+    position: relative;
+    top: auto;
+    left: auto;
+    grid-column: 2;
+    width: auto;
+    height: min(calc(100% - 16px), 920px);
+    max-width: min(100%, calc((100dvh - 80px) * 9 / 16));
+    max-height: 100%;
+    transform: none;
+  }
+
+  .reels-viewer .reel-slide:has(.reel-frame) .reel-action-rail {
+    position: static;
+    grid-column: 3;
+    align-self: end;
+    justify-self: start;
+    margin: 0 0 12px;
+    padding: 0;
+  }
+}
+
+@media (min-width: 1440px) {
+  .reels-viewer {
+    right: max(34px, calc((100vw - 1680px) / 2 + 34px));
+    left: calc((100vw - 1680px) / 2 + 286px);
+  }
+}
+
+@media (min-width: 1021px) {
+  .sidebar-collapsed .reels-viewer {
+    right: max(34px, calc((100vw - 1680px) / 2 + 34px));
+    left: 112px;
+  }
+}
+
+@media (min-width: 1440px) {
+  .sidebar-collapsed .reels-viewer {
+    left: calc((100vw - 1680px) / 2 + 112px);
+  }
+}
+
+@media (min-width: 768px) and (max-width: 899px) {
+  .reels-viewer { right: 20px; left: 92px; }
+}
+
+@media (max-width: 767px) {
+  .reels-viewer .reel-slide:has(.reel-frame) {
+    display: flex;
+    gap: 0;
+  }
+  .reels-viewer .reel-slide:has(.reel-frame) .reel-frame {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    max-width: 100%;
+    transform: none;
+  }
+  .reels-viewer .reel-slide:has(.reel-frame) .reel-action-rail {
+    position: absolute;
+    right: 8px;
+    bottom: max(10px, env(safe-area-inset-bottom));
+    grid-column: auto;
+    justify-self: auto;
+    margin: 0;
+  }
+}
+
+/* Home feed: keep an Instagram-style post column within the existing app shell. */
+@media (min-width: 1200px) {
+  .home-view-mode .feed-layout {
+    grid-template-columns: minmax(0, 650px) minmax(250px, 288px);
+    justify-content: center;
+    gap: clamp(20px, 2vw, 28px);
+  }
+  .home-view-mode .feed-column { width: 100%; max-width: 650px; }
+  .home-view-mode .right-rail { width: 100%; max-width: 288px; }
+}
+
+@media (min-width: 768px) and (max-width: 1199px) {
+  .home-view-mode .feed-layout {
+    grid-template-columns: minmax(0, 650px);
+    justify-content: center;
+  }
+  .home-view-mode .right-rail { display: none; }
+}
+
+.home-view-mode .feed-column { min-width: 0; }
+.home-view-mode .feed-column > .post-card {
+  width: 100%;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow: 0 12px 34px #0002;
+}
+.home-view-mode .post-header { display: flex; align-items: center; gap: 10px; }
+.home-view-mode .post-header > .identity-button { flex: 1 1 auto; min-width: 0; }
+.home-view-mode .post-header > .text-button { flex: 0 0 auto; }
+.home-view-mode .post-header .post-menu-wrap { flex: 0 0 auto; }
+.home-view-mode .post-card .post-media {
+  width: 100%;
+  height: auto;
+  max-height: min(76dvh, 720px);
+  object-fit: contain;
+  background: #080808;
+}
+.home-view-mode .post-carousel { align-items: center; gap: 8px; }
+.home-view-mode .post-carousel .post-media { flex: 0 0 100%; max-height: min(76dvh, 720px); }
+.home-view-mode .home-feed-video-preview {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 13px;
+  background: #080808;
+}
+.home-view-mode .home-feed-video-preview .feed-autoplay-video-wrap { width: 100%; height: auto; }
+.home-view-mode .home-feed-video-preview .post-media {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: min(76dvh, 720px);
+  object-fit: contain;
+}
+.home-feed-volume-control {
+  position: absolute;
+  z-index: 4;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  width: min(260px, calc(100% - 24px));
+  align-items: center;
+  gap: 9px;
+  padding: 7px 10px;
+  border: 1px solid #ffffff35;
+  border-radius: 999px;
+  background: #101114d9;
+  color: #fff;
+  box-shadow: 0 5px 18px #0006;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  touch-action: manipulation;
+}
+.home-feed-volume-control .feed-video-volume {
+  position: static;
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.home-feed-volume-control input[type='range'] {
+  flex: 1 1 auto;
+  width: 80px;
+  min-width: 55px;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--acc);
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-x;
+}
+.home-feed-volume-control output { min-width: 34px; font-size: .7rem; font-variant-numeric: tabular-nums; text-align: right; }
+.home-view-mode .post-actions { gap: 4px; padding-top: 8px; border-top: 0; }
+.home-view-mode .post-actions .action { flex: 0 0 auto; min-height: 40px; justify-content: center; padding: 6px 9px; }
+.home-feed-post-caption { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px; min-width: 0; font-size: .86rem; line-height: 1.5; }
+.home-feed-post-caption > strong { flex: 0 0 auto; }
+.home-feed-post-caption .post-content { display: inline; }
+.home-feed-post-caption .hashtag { display: inline; padding: 0; border: 0; background: transparent; color: var(--acc); font: inherit; cursor: pointer; }
+
+@media (max-width: 767px) {
+  .home-view-mode .feed-column { gap: 12px; }
+  .home-view-mode .feed-column > .post-card {
+    margin-inline: 0;
+    padding: 12px;
+    border-radius: 14px;
+  }
+  .home-view-mode .post-carousel { width: calc(100% + 24px); margin-inline: -12px; padding-bottom: 3px; }
+  .home-view-mode .post-carousel .post-media {
+    flex-basis: 100%;
+    max-height: 68dvh;
+    border-radius: 0;
+  }
+  .home-view-mode .home-feed-video-preview {
+    width: calc(100% + 24px);
+    margin-inline: -12px;
+    border-radius: 0;
+  }
+  .home-view-mode .home-feed-video-preview .post-media { max-height: 68dvh; }
+  .home-feed-volume-control { top: 9px; right: 9px; width: min(240px, calc(100% - 18px)); gap: 6px; padding: 5px 8px; }
+  .home-feed-volume-control .feed-video-volume { flex-basis: 34px; width: 34px; height: 34px; }
+  .home-view-mode .post-actions { justify-content: space-between; }
+  .home-view-mode .post-actions .action { flex: 1 1 auto; min-width: 0; padding-inline: 5px; font-size: .74rem; }
 }

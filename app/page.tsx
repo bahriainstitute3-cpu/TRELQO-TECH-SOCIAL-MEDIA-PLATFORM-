@@ -2,7 +2,7 @@
 
 import { AppForm, FormInput, FormSelect, FormTextarea } from '../components/FormControls';
 
-import { ChangeEvent, FormEvent, Fragment, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type TouchEvent as ReactTouchEvent, type VideoHTMLAttributes } from 'react';
+import { ChangeEvent, FormEvent, Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type TouchEvent as ReactTouchEvent, type VideoHTMLAttributes } from 'react';
 import { createClient, RealtimeChannel, Session, SupabaseClient } from '@supabase/supabase-js';
 import { Upload } from 'tus-js-client';
 import {
@@ -173,7 +173,9 @@ function describeSupabaseFailure(cause: unknown) {
     failure.hint ? `Hint: ${failure.hint}` : '',
   ].filter(Boolean).join(' · ');
 }
-type Comment = { id: string; owner: string; owner_name: string; owner_verification_badge?: Profile['verification_badge']; owner_reward_badge?: Profile['reward_badge']; content: string; parent_id?: string | null; created_at: string };
+type Comment = { id: string; owner: string; owner_name: string; owner_username?: string; owner_avatar_url?: string | null; owner_verification_badge?: Profile['verification_badge']; owner_reward_badge?: Profile['reward_badge']; content: string; parent_id?: string | null; mentioned_user_ids?: string[]; created_at: string };
+type CommentLikeSummary = { count: number; liked: boolean };
+type MentionProfile = Pick<Profile, 'id' | 'username' | 'name' | 'avatar_url'>;
 type Listing = {
   id: string;
   owner: string;
@@ -755,6 +757,52 @@ function SignedVideo({ src, className, ...props }: { src?: string | null; classN
 
 const feedVideoVisibility = new Map<HTMLVideoElement, number>();
 
+type FeedVolumePreference = { volume: number; muted: boolean };
+const HOME_FEED_VOLUME_STORAGE_KEY = 'trelqo:home-feed-volume:v1';
+const DEFAULT_HOME_FEED_VOLUME: FeedVolumePreference = { volume: 1, muted: true };
+let homeFeedVolumePreference = DEFAULT_HOME_FEED_VOLUME;
+let homeFeedVolumeInitialized = false;
+const homeFeedVolumeListeners = new Set<() => void>();
+
+function subscribeHomeFeedVolume(listener: () => void) {
+  homeFeedVolumeListeners.add(listener);
+  return () => homeFeedVolumeListeners.delete(listener);
+}
+
+function getHomeFeedVolumeSnapshot() {
+  return homeFeedVolumePreference;
+}
+
+function initializeHomeFeedVolume() {
+  if (homeFeedVolumeInitialized) return;
+  homeFeedVolumeInitialized = true;
+  try {
+    const stored = window.localStorage.getItem(HOME_FEED_VOLUME_STORAGE_KEY);
+    if (stored) {
+      const parsed = JSON.parse(stored) as Partial<FeedVolumePreference>;
+      const volume = typeof parsed.volume === 'number' && Number.isFinite(parsed.volume)
+        ? Math.max(0, Math.min(1, parsed.volume))
+        : DEFAULT_HOME_FEED_VOLUME.volume;
+      homeFeedVolumePreference = { volume, muted: typeof parsed.muted === 'boolean' ? parsed.muted || volume === 0 : volume === 0 };
+    }
+  } catch {
+    homeFeedVolumePreference = DEFAULT_HOME_FEED_VOLUME;
+  }
+  homeFeedVolumeListeners.forEach(listener => listener());
+}
+
+function setHomeFeedVolumePreference(preference: FeedVolumePreference) {
+  homeFeedVolumeInitialized = true;
+  const volume = Math.max(0, Math.min(1, preference.volume));
+  homeFeedVolumePreference = { volume, muted: preference.muted || volume === 0 };
+  homeFeedVolumeListeners.forEach(listener => listener());
+  try {
+    window.localStorage.setItem(HOME_FEED_VOLUME_STORAGE_KEY, JSON.stringify(homeFeedVolumePreference));
+  } catch {
+    // Keep the in-memory setting for this session when storage is unavailable.
+  }
+}
+
 function updateFeedVideoPlayback(video: HTMLVideoElement, ratio: number) {
   if (ratio > 0) feedVideoVisibility.set(video, ratio);
   else feedVideoVisibility.delete(video);
@@ -767,9 +815,23 @@ function updateFeedVideoPlayback(video: HTMLVideoElement, ratio: number) {
   });
 }
 
-function FeedAutoVideo({ src, poster, className }: { src: string; poster?: string | null; className?: string }) {
+function FeedAutoVideo({ src, poster, className, homeFeed = false }: { src: string; poster?: string | null; className?: string; homeFeed?: boolean }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [muted, setMuted] = useState(true);
+  const sharedVolume = useSyncExternalStore(subscribeHomeFeedVolume, getHomeFeedVolumeSnapshot, () => DEFAULT_HOME_FEED_VOLUME);
+  const activeVolume = homeFeed ? sharedVolume.volume : 1;
+  const activeMuted = homeFeed ? sharedVolume.muted : muted;
+
+  useEffect(() => {
+    if (homeFeed) initializeHomeFeedVolume();
+  }, [homeFeed]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !homeFeed) return;
+    video.volume = activeVolume;
+    video.muted = activeMuted;
+  }, [activeMuted, activeVolume, homeFeed, src]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -786,10 +848,19 @@ function FeedAutoVideo({ src, poster, className }: { src: string; poster?: strin
   }, []);
 
   return <div className="feed-autoplay-video-wrap">
-    <video ref={videoRef} className={className} src={src} poster={poster ?? undefined} muted={muted} playsInline loop preload="none" />
-    <button type="button" className="feed-video-volume" aria-label={muted ? 'Turn video sound on' : 'Mute video'} title={muted ? 'Turn sound on' : 'Mute'} onClick={event => { event.stopPropagation(); setMuted(value => !value); }} onKeyDown={event => event.stopPropagation()}>
-      <Icon name={muted ? 'volume-x' : 'volume'} size={18} />
-    </button>
+    <video ref={videoRef} className={className} src={src} poster={poster ?? undefined} muted={activeMuted} playsInline loop preload="none" />
+    {homeFeed ? <div className="home-feed-volume-control" role="group" aria-label="Home feed video volume" onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
+      <button type="button" className="feed-video-volume" aria-label={activeMuted ? 'Unmute home feed videos' : 'Mute home feed videos'} aria-pressed={activeMuted} title={activeMuted ? 'Unmute videos' : 'Mute videos'} onClick={() => setHomeFeedVolumePreference({ ...sharedVolume, muted: !sharedVolume.muted, volume: sharedVolume.muted && sharedVolume.volume === 0 ? 0.7 : sharedVolume.volume })}>
+        <Icon name={activeMuted ? 'volume-x' : 'volume'} size={18} />
+      </button>
+      <input type="range" min="0" max="100" step="1" value={Math.round(activeVolume * 100)} aria-label="Home feed video volume" onChange={event => {
+        const volume = event.currentTarget.valueAsNumber / 100;
+        setHomeFeedVolumePreference({ volume, muted: volume === 0 });
+      }} />
+      <output aria-live="off">{Math.round(activeVolume * 100)}%</output>
+    </div> : <button type="button" className="feed-video-volume" aria-label={activeMuted ? 'Turn video sound on' : 'Mute video'} title={activeMuted ? 'Turn sound on' : 'Mute'} onClick={event => { event.stopPropagation(); setMuted(value => !value); }} onKeyDown={event => event.stopPropagation()}>
+      <Icon name={activeMuted ? 'volume-x' : 'volume'} size={18} />
+    </button>}
   </div>;
 }
 
@@ -952,7 +1023,7 @@ function PostMediaGallery({ post }: { post: Post }) {
 function PostCard({
   post, comments, commentCount, commentsLoaded, commentsLoading, hasMoreComments, onLoadComments, liked, saved, following, canFollow, isOwner, currentUserId,
   onLike, onSave, onFollow, onComment, onDeletePost, onDeleteComment, onEditComment, onProfile, onOpenReel,
-  onShare, onShowLikes, onReport, onHashtag, onRecommendationFeedback, onEditPost, onCopyLink, onAddToStory,
+  onShare, onShowLikes, onReport, onHashtag, onRecommendationFeedback, onEditPost, onCopyLink, onAddToStory, homeFeedPost = false,
   onToggleComments, onBlock,
 }: {
   post: Post;
@@ -985,6 +1056,7 @@ function PostCard({
   onEditPost?: (post: Post, step?: number) => void;
   onCopyLink?: (post: Post) => void;
   onAddToStory?: (post: Post) => void;
+  homeFeedPost?: boolean;
   onToggleComments?: (post: Post) => void;
   onBlock?: (userId: string) => void;
 }) {
@@ -1088,12 +1160,12 @@ function PostCard({
           </div>}
         </div>
       </div>
-      <CaptionWithHashtags content={post.content} onHashtag={onHashtag} />
+      {!homeFeedPost && <CaptionWithHashtags content={post.content} onHashtag={onHashtag} />}
       {post.visibility === 'private' && isOwner && <span className="post-visibility">Private · followers only</span>}
       {(post.media_url || post.media_urls?.length) && (post.media_type === 'video'
-        ? <div className="reel-preview" role="button" tabIndex={0} onClick={() => onOpenReel(post.id)} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpenReel(post.id); } }} aria-label="Open reel">
-          <FeedAutoVideo className="post-media" src={post.media_url!} poster={post.thumbnail_url} />
-          <span><Icon name="play" /> Open reel</span>
+        ? <div className={homeFeedPost ? 'home-feed-video-preview' : 'reel-preview'} role="button" tabIndex={0} onClick={() => onOpenReel(post.id)} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpenReel(post.id); } }} aria-label="Open reel">
+          <FeedAutoVideo className="post-media" src={post.media_url!} poster={post.thumbnail_url} homeFeed={homeFeedPost} />
+          {!homeFeedPost && <span><Icon name="play" /> Open reel</span>}
         </div>
         : <PostMediaGallery post={post} />)}
       <div className="post-actions">
@@ -1105,6 +1177,10 @@ function PostCard({
         {onShare && <button className="action" onClick={onShare}><Icon name="send" /> Share</button>}
         <button className={saved ? 'action active' : 'action'} onClick={onSave}><Icon name="bookmark" /> {saved ? 'Saved' : 'Save'}</button>
       </div>
+      {homeFeedPost && <div className="home-feed-post-caption">
+        {post.owner_username && <strong>@{post.owner_username}</strong>}
+        <CaptionWithHashtags content={post.content} onHashtag={onHashtag} />
+      </div>}
       {showComments && (
         <div className="comment-list">
           {!commentsLoaded && commentsLoading && <p className="muted small">Loading comments…</p>}
@@ -2844,6 +2920,7 @@ export default function Page() {
   const [currentPath, setCurrentPath] = useState('/');
   const [profileTargetId, setProfileTargetId] = useState('');
   const [reelTargetId, setReelTargetId] = useState('');
+  const [reelCommentTargetId, setReelCommentTargetId] = useState('');
   const [reelResumeTime, setReelResumeTime] = useState(0);
   const [profileFromReels, setProfileFromReels] = useState(false);
   const profileSwipeStart = useRef<{ x: number; y: number } | null>(null);
@@ -3045,6 +3122,8 @@ export default function Page() {
   const [commentCounts, setCommentCounts] = useState<Record<string, number>>({});
   const [commentsLoaded, setCommentsLoaded] = useState<Set<string>>(new Set());
   const [commentsLoading, setCommentsLoading] = useState<Set<string>>(new Set());
+  const [commentErrors, setCommentErrors] = useState<Record<string, string>>({});
+  const [commentLikeSummaries, setCommentLikeSummaries] = useState<Record<string, CommentLikeSummary>>({});
   const [commentsHaveMore, setCommentsHaveMore] = useState<Record<string, boolean>>({});
   const [likedPosts, setLikedPosts] = useState<Set<string>>(new Set());
   const likeMutationsRef = useRef(new Set<string>());
@@ -3164,6 +3243,7 @@ export default function Page() {
   const profileSentinelRef = useRef<HTMLDivElement>(null);
   const commentCursorRef = useRef<Record<string, PageCursor | null>>({});
   const commentLoadingRef = useRef<Set<string>>(new Set());
+  const commentLikeMutationsRef = useRef(new Set<string>());
   const commentsLoadedRef = useRef<Set<string>>(new Set());
   const loadingFeedRef = useRef(false);
   const loadingReelsRef = useRef(false);
@@ -3562,6 +3642,7 @@ export default function Page() {
     if (!db || commentLoadingRef.current.has(postId)) return;
     if (!reset && commentsLoadedRef.current.has(postId) && !commentsHaveMore[postId]) return;
     commentLoadingRef.current.add(postId);
+    setCommentErrors(current => ({ ...current, [postId]: '' }));
     setCommentsLoading(current => new Set(current).add(postId));
     try {
       let query = db.from('post_comments').select('*').eq('post_id', postId)
@@ -3575,13 +3656,26 @@ export default function Page() {
       if (pageResult.error) throw pageResult.error;
       if (countResult?.error) throw countResult.error;
       const rows = (pageResult.data ?? []) as Omit<Comment, 'owner_name'>[];
-      const ownerIds = [...new Set(rows.map(row => row.owner))];
+      const ownerIds = [...new Set(rows.flatMap(row => [row.owner, ...(row.mentioned_user_ids ?? [])]))];
       const profileResult = ownerIds.length
-        ? await db.from('profiles').select('id,name,verification_badge,reward_badge').in('id', ownerIds)
+        ? await db.from('profiles').select('id,name,username,avatar_url,verification_badge,reward_badge').in('id', ownerIds)
         : { data: [], error: null };
       if (profileResult.error) throw profileResult.error;
-      const commentProfiles = new Map(((profileResult.data ?? []) as { id: string; name: string; verification_badge?: Profile['verification_badge']; reward_badge?: Profile['reward_badge'] }[]).map(person => [person.id, person]));
-      const incoming = rows.map(row => ({ ...row, owner_name: commentProfiles.get(row.owner)?.name ?? 'Member', owner_verification_badge: commentProfiles.get(row.owner)?.verification_badge ?? null, owner_reward_badge: commentProfiles.get(row.owner)?.reward_badge ?? null }));
+      const commentProfiles = new Map(((profileResult.data ?? []) as MentionProfile[] & { verification_badge?: Profile['verification_badge']; reward_badge?: Profile['reward_badge'] }[]).map(person => [person.id, person]));
+      setProfilesById(current => ({ ...current, ...Object.fromEntries((profileResult.data ?? []).map(person => [person.id, person as Profile])) }));
+      const incoming = rows.map(row => ({ ...row, owner_name: commentProfiles.get(row.owner)?.name ?? 'Member', owner_username: commentProfiles.get(row.owner)?.username ?? '', owner_avatar_url: commentProfiles.get(row.owner)?.avatar_url ?? null, owner_verification_badge: commentProfiles.get(row.owner)?.verification_badge ?? null, owner_reward_badge: commentProfiles.get(row.owner)?.reward_badge ?? null }));
+      if (rows.length) {
+        const likesResult = await db.from('post_comment_likes').select('comment_id,user_id').in('comment_id', rows.map(row => row.id));
+        if (!likesResult.error) {
+          const summaries: Record<string, CommentLikeSummary> = {};
+          for (const row of rows) summaries[row.id] = { count: 0, liked: false };
+          for (const like of (likesResult.data ?? []) as { comment_id: string; user_id: string }[]) {
+            const summary = summaries[like.comment_id] ?? { count: 0, liked: false };
+            summaries[like.comment_id] = { count: summary.count + 1, liked: summary.liked || like.user_id === session?.user.id };
+          }
+          setCommentLikeSummaries(current => ({ ...current, ...summaries }));
+        }
+      }
       const ordered = (items: Comment[]) => items.sort((left, right) =>
         left.created_at.localeCompare(right.created_at) || left.id.localeCompare(right.id));
       setComments(current => ({
@@ -3594,7 +3688,9 @@ export default function Page() {
       setCommentsHaveMore(current => ({ ...current, [postId]: hasNextPage(rows, 10) }));
       if (countResult) setCommentCounts(current => ({ ...current, [postId]: countResult.count ?? 0 }));
     } catch (error) {
-      setMessage(error instanceof Error ? `Comments could not be loaded: ${error.message}` : 'Comments could not be loaded.');
+      const detail = error instanceof Error ? error.message : 'Comments could not be loaded.';
+      setCommentErrors(current => ({ ...current, [postId]: detail }));
+      setMessage(`Comments could not be loaded: ${detail}`);
     } finally {
       commentLoadingRef.current.delete(postId);
       setCommentsLoading(current => { const next = new Set(current); next.delete(postId); return next; });
@@ -4409,7 +4505,10 @@ export default function Page() {
       // Supabase refreshes tokens when a background tab becomes active. The
       // client has already persisted that token; updating root React state for
       // this event remounts state-bound media/effects without changing identity.
-      if (event === 'TOKEN_REFRESHED' && !identityChanged) return;
+      if (event === 'TOKEN_REFRESHED' && !identityChanged) {
+        if (nextSession) window.setTimeout(() => void rememberAccountSession(nextSession), 0);
+        return;
+      }
       if (event === 'PASSWORD_RECOVERY') {
         setPasswordRecovery(true);
         setPassword('');
@@ -5842,13 +5941,16 @@ useEffect(() => {
     setAccountBusy(true);
     setMessage('Switching account…');
     try {
-      const currentClient = getAccountAuthClient(session.user.id);
+      const live = await db.auth.getSession();
+      if (live.error) throw live.error;
+      const current = live.data.session ?? session;
+      const currentClient = getAccountAuthClient(current.user.id);
       const currentStored = await currentClient.auth.getSession();
       if (currentStored.error) throw currentStored.error;
-      if (currentStored.data.session?.access_token !== session.access_token) {
+      if (currentStored.data.session?.access_token !== current.access_token) {
         const { error } = await currentClient.auth.setSession({
-          access_token: session.access_token,
-          refresh_token: session.refresh_token,
+          access_token: current.access_token,
+          refresh_token: current.refresh_token,
         });
         if (error) throw error;
       }
@@ -6031,8 +6133,10 @@ useEffect(() => {
     } finally {
       setAccountPassword('');
       if (!retainPendingStorage) {
-        const { error: cleanupError } = await pendingClient.auth.signOut({ scope: 'local' });
-        if (cleanupError) setMessage(`Could not clear the temporary sign-in session: ${cleanupError.message}`);
+        // signOut mat karein: ye saved account ka session bhi khatam kar deta hai
+        Object.keys(localStorage)
+          .filter(item => item.startsWith(pendingKey))
+          .forEach(item => localStorage.removeItem(item));
       }
       setAccountBusy(false);
     }
@@ -9429,7 +9533,7 @@ useEffect(() => {
                           <PostCard post={post} comments={comments[post.id] ?? []} commentCount={commentCounts[post.id] ?? null} commentsLoaded={commentsLoaded.has(post.id)} commentsLoading={commentsLoading.has(post.id)} hasMoreComments={commentsHaveMore[post.id] ?? false} onLoadComments={() => void loadPostComments(post.id)} liked={likedPosts.has(post.id)}
                             saved={savedItems.has(`post:${post.id}`)} following={following.has(post.owner)} canFollow={post.owner !== session.user.id} isOwner={post.owner === session.user.id} currentUserId={session.user.id}
                             onLike={() => void toggleLike(post)} onSave={() => void toggleSaved('post', post.id)}
-                            onFollow={() => void toggleFollow(post.owner)} onComment={(content, parentId) => addComment(post.id, content, parentId)} onDeletePost={() => void deletePost(post)} onDeleteComment={commentId => void deleteComment(post.id, commentId)} onEditComment={(commentId, content) => editComment(post.id, commentId, content)} onProfile={openProfile} onOpenReel={openReel} onShare={() => shareReel(post)} onShowLikes={() => void showPostLikes(post.id)} onReport={() => void reportEntity(post.media_type === 'video' ? 'reel' : 'post', post.id, post.owner)} onHashtag={tag => searchForHashtag(tag)} {...postCardMenuProps(post)} />
+                            onFollow={() => void toggleFollow(post.owner)} onComment={(content, parentId) => addComment(post.id, content, parentId)} onDeletePost={() => void deletePost(post)} onDeleteComment={commentId => void deleteComment(post.id, commentId)} onEditComment={(commentId, content) => editComment(post.id, commentId, content)} onProfile={openProfile} onOpenReel={openReel} onShare={() => shareReel(post)} onShowLikes={() => void showPostLikes(post.id)} onReport={() => void reportEntity(post.media_type === 'video' ? 'reel' : 'post', post.id, post.owner)} onHashtag={tag => searchForHashtag(tag)} homeFeedPost {...postCardMenuProps(post)} />
                           {ad && <SponsoredAdCard key={`post-ad-${index}-${ad.id}`} ad={ad} placement="feed" />}
                           {index === 1 && reelPosts.length > 0 && <section className="suggested-reels" aria-label="Suggested reels">
                             <div className="suggested-reels-heading"><strong>Suggested reels</strong><button type="button" onClick={() => navigate('/reels')}>See all</button></div>
