@@ -327,6 +327,7 @@ const settingsCategories: { label: string; detail: string; icon: IconName; targe
   { label: 'Accounts center', detail: 'Accounts on this device and sign-in', icon: 'users', target: '#settings-accounts', searchTerms: 'switch add sign in logout account' },
   { label: 'Edit profile', detail: 'Photos, name, bio and links', icon: 'user', target: '#settings-profile', searchTerms: 'username cover avatar photo website' },
   { label: 'Privacy', detail: 'Account visibility and blocked users', icon: 'shield', target: '#settings-privacy', searchTerms: 'private public blocked' },
+  { label: 'Blocked accounts', detail: 'See and unblock people', icon: 'shield', target: '#settings-blocked', searchTerms: 'block unblock blocked users' },
   { label: 'Messages', detail: 'Who can start a conversation', icon: 'message', target: '#settings-messages', searchTerms: 'requests chat inbox' },
   { label: 'Content and reels', detail: 'Recommendations and hidden topics', icon: 'clapperboard', target: '#settings-content', searchTerms: 'reels autoplay topics creators' },
   { label: 'Notifications', detail: 'Activity and follow requests', icon: 'bell', target: '/notifications', searchTerms: 'likes comments follows alerts' },
@@ -517,8 +518,13 @@ function searchRelevance(query: string, candidate: string) {
   return matchedWords === queryWords.length ? 400 : matchedWords ? matchedWords * 100 : 0;
 }
 
+function errorText(error: unknown) {
+  if (error && typeof error === 'object' && 'message' in error) return String(error.message);
+  return String(error);
+}
+
 function publishErrorMessage(error: unknown) {
-  const details = error instanceof Error ? error.message : String(error);
+  const details = errorText(error);
   const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
   const name = error instanceof Error ? error.name : '';
   console.error('Trelqo media publish failed', { name, code, message: details });
@@ -2613,7 +2619,7 @@ function CreateDialog({
       if (coverInputRef.current) coverInputRef.current.value = '';
       setDraftStatus(`Draft saved · ${new Date(saved.updated_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`);
     } catch (error) {
-      setDraftStatus(`Draft save failed: ${error instanceof Error ? error.message : String(error)}`);
+      setDraftStatus(`Draft save failed: ${errorText(error)}`);
     } finally {
       draftSavingRef.current = false;
       setDraftSaving(false);
@@ -3269,6 +3275,7 @@ export default function Page() {
   const [forwardMessageId, setForwardMessageId] = useState('');
   const [messagePrivacy, setMessagePrivacy] = useState<'everyone' | 'followers' | 'following' | 'nobody'>('everyone');
   const [appLanguage, setAppLanguage] = useState('en');
+  const [messagePrivacySaving, setMessagePrivacySaving] = useState(false);
   const [settingsSearch, setSettingsSearch] = useState('');
   const [settingsActiveCategory, setSettingsActiveCategory] = useState('settings-privacy');
   const [blockedUsers, setBlockedUsers] = useState<MessageProfile[]>([]);
@@ -4949,7 +4956,7 @@ if (!db) return;if (!db) return;
         }
       }).catch(error => {
           if (!active) return;
-          const detail = error instanceof Error ? error.message : String(error);
+          const detail = errorText(error);
           setSearchPeopleError(detail);
           setSearchCatalogError(detail);
           setSearchPeopleLoading(false);
@@ -5548,7 +5555,7 @@ useEffect(() => {
         }))
         .catch(error => {
           if (!active) return;
-          setMessageSearchError(error instanceof Error ? error.message : String(error));
+          setMessageSearchError(errorText(error));
           setMessageSearchLoading(false);
         });
     }, 250);
@@ -5598,7 +5605,7 @@ useEffect(() => {
         }))
         .catch(error => {
           if (!active) return;
-          setConversationSearchError(error instanceof Error ? error.message : String(error));
+          setConversationSearchError(errorText(error));
           setConversationSearchLoading(false);
         });
     }, 250);
@@ -6884,7 +6891,7 @@ useEffect(() => {
         else setMessage(wasPending ? 'Follow request cancelled.' : wasFollowing ? '' : 'You are following this account.');
         return;
       }
-      const detail = error instanceof Error ? error.message : String(error);
+      const detail = errorText(error);
       const normalized = detail.toLowerCase();
       setMessage(normalized.includes('request_or_follow_user') || normalized.includes('pgrst202')
         ? 'Follow is not configured on this Supabase project yet. Apply migration 030_follow_request_rpc_repair.sql, then reload the app.'
@@ -7931,8 +7938,10 @@ useEffect(() => {
   }
 
   async function saveMessagePrivacy() {
-    if (!db || !session) return;
+    if (!db || !session || messagePrivacySaving) return;
+    setMessagePrivacySaving(true);
     const { error } = await db.from('profiles').update({ message_privacy: messagePrivacy }).eq('id', session.user.id);
+    setMessagePrivacySaving(false);
     if (error) setMessage(error.message);
     else {
       setProfile(current => current ? { ...current, message_privacy: messagePrivacy } : current);
@@ -7954,7 +7963,7 @@ useEffect(() => {
         : current);
       setMessage(savedPrivacy ? 'Your account is now private.' : 'Your account is now public.');
     } catch (error) {
-      setMessage(`Account privacy could not be updated: ${error instanceof Error ? error.message : String(error)}`);
+      setMessage(`Account privacy could not be updated: ${errorText(error)}`);
     } finally {
       setPrivacySaving(false);
     }
@@ -7984,10 +7993,14 @@ useEffect(() => {
   }, [profile?.app_language]);
 
   async function saveAppLanguage(nextLanguage: string) {
+    const previousLanguage = appLanguage;
     setAppLanguage(nextLanguage);
     if (!db || !session) return;
     const { error } = await db.from('profiles').update({ app_language: nextLanguage }).eq('id', session.user.id);
-    if (error) setMessage(`Language preference could not be saved: ${error.message}`);
+    if (error) {
+      setAppLanguage(previousLanguage);
+      setMessage(`Language preference could not be saved: ${error.message}`);
+    }
     else setMessage('Language and text direction preference saved.');
   }
 
@@ -9077,9 +9090,9 @@ useEffect(() => {
                     <option value="nobody">Nobody new</option>
                   </FormSelect>
                 </label>
-                <button className="button button-outline button-small self-start" onClick={() => void saveMessagePrivacy()}>Save message privacy</button>
+                <button className="button button-outline button-small self-start" disabled={messagePrivacySaving} onClick={() => void saveMessagePrivacy()}>{messagePrivacySaving ? 'Saving…' : 'Save message privacy'}</button>
               </div>
-              <div id="settings-blocked" className="message-privacy-setting settings-anchor" hidden={settingsActiveCategory !== 'settings-blocked'}>
+              <div id="settings-blocked" className="message-privacy-setting settings-anchor" hidden={settingsActiveCategory !== 'settings-blocked' && settingsActiveCategory !== 'settings-privacy'}>
                 <div><h3>Blocked accounts</h3><p className="muted small">Blocked accounts cannot start or access conversations with you.</p></div>
                 {!blockedUsers.length && <p className="muted small">No blocked accounts.</p>}
                 {blockedUsers.map(person => <div className="blocked-account-row" key={person.id}>
