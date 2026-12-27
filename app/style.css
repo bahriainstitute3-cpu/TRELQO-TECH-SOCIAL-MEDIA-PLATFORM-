@@ -3477,3 +3477,18 @@ body:has(.reels-viewer) .page-heading { display: none; }
   max-height: 100% !important;
 }
 .reel-action-rail { gap: 8px !important; }
+/* Active reward cosmetics, visible to everyone who opens the profile */
+.avatar.reward-animated-border{outline:3px solid #25f4ee;outline-offset:3px;animation:reward-border-glow 2s linear infinite}
+@keyframes reward-border-glow{0%,100%{outline-color:#25f4ee;box-shadow:0 0 14px #25f4ee}50%{outline-color:#fe2c55;box-shadow:0 0 22px #fe2c55}}
+.profile-verified-name.reward-neon-name{text-shadow:0 0 6px #25f4ee,0 0 16px #25f4ee99}
+.public-profile.reward-background{background:linear-gradient(160deg,#3b1030,#101a3d 55%,#062f33)}
+.reward-decoration{margin-left:6px;color:#e6c45d}
+@media(prefers-reduced-motion:reduce){.avatar.reward-animated-border{animation:none}}
+:root[data-reduced-motion='true'] .avatar.reward-animated-border{animation:none}
+:root[data-theme='light'] .public-profile.reward-background{background:linear-gradient(160deg,#ffe3f1,#e5ecff 55%,#dcfbf8)}
+.public-profile.reward-banner .profile-cover{position:relative}
+.public-profile.reward-banner .profile-cover::after{content:'';position:absolute;inset:auto 0 0 0;height:10px;background:linear-gradient(90deg,#fe2c55,#e6c45d,#25f4ee)}
+.public-profile.reward-personalized{border-color:#c026d3}
+.public-profile.reward-personalized .profile-verified-name{color:#e879f9}
+.post-card.reward-post-decoration{border:2px solid #e6c45d;box-shadow:0 0 16px #e6c45d55}
+.neon-post-name{text-shadow:0 0 6px #25f4ee,0 0 14px #25f4ee99}

@@ -1031,6 +1031,24 @@ function PostMediaGallery({ post }: { post: Post }) {
   </div>;
 }
 
+// One request per author per minute, shared by all of that author's post cards.
+const cosmeticsCache = new Map<string, { at: number; keys: Promise<string[]> }>();
+function useCosmetics(ownerId: string) {
+  const [keys, setKeys] = useState<string[]>([]);
+  useEffect(() => {
+    if (!db) return;
+    let active = true;
+    let entry = cosmeticsCache.get(ownerId);
+    if (!entry || Date.now() - entry.at > 60_000) {
+      entry = { at: Date.now(), keys: Promise.resolve(db.rpc('get_profile_cosmetics', { target_user: ownerId })).then(({ data, error }) => error ? [] : (data ?? []) as string[]) };
+      cosmeticsCache.set(ownerId, entry);
+    }
+    void entry.keys.then(next => { if (active) setKeys(next); });
+    return () => { active = false; };
+  }, [ownerId]);
+  return keys;
+}
+
 function PostCard({
   post, comments, commentCount, commentsLoaded, commentsLoading, hasMoreComments, onLoadComments, liked, saved, following, canFollow, isOwner, currentUserId,
   onLike, onSave, onFollow, onComment, onDeletePost, onDeleteComment, onEditComment, onProfile, onOpenReel,
@@ -1133,13 +1151,15 @@ function PostCard({
   }
 
 
+  const ownerCosmetics = useCosmetics(post.owner);
+
   return (
-    <article className="card post-card">
+    <article className={`card post-card ${ownerCosmetics.includes('special_post_decorations') ? 'reward-post-decoration' : ''}`}>
       <div className="post-header">
         <button className="identity-button" onClick={() => onProfile(post.owner)}>
-          <Avatar name={post.owner_name} src={post.owner_avatar_url} />
+          <Avatar name={post.owner_name} src={post.owner_avatar_url} className={ownerCosmetics.includes('animated_border') ? 'reward-animated-border' : ownerCosmetics.includes('profile_frame') ? 'reward-profile-frame-active' : ''} />
           <span className="grow">
-            <strong>{post.owner_name} <VerifiedMark badge={post.owner_verification_badge} rewardBadge={post.owner_reward_badge} /></strong>
+            <strong className={ownerCosmetics.includes('neon_username') ? 'neon-post-name' : ''}>{post.owner_name} <VerifiedMark badge={post.owner_verification_badge} rewardBadge={post.owner_reward_badge} />{ownerCosmetics.includes('profile_decoration') && <span className="reward-decoration">✦</span>}</strong>
             <span className="muted small">{post.owner_username ? `@${post.owner_username} · ` : ''}{formatDate(post.created_at)}</span>
           </span>
         </button>
@@ -2996,20 +3016,18 @@ export default function Page() {
   const [floatingChatConversationId, setFloatingChatConversationId] = useState('');
   const [sidebarPreferenceLoaded, setSidebarPreferenceLoaded] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
-  const [hasRewardProfileFrame, setHasRewardProfileFrame] = useState(false);
+  const [profileCosmetics, setProfileCosmetics] = useState<{ userId: string; keys: string[] }>({ userId: '', keys: [] });
+  const cosmeticsUserId = profileTargetId || session?.user.id;
   useEffect(() => {
-    if (!db || !session?.user.id) { setHasRewardProfileFrame(false); return; }
+    if (!db || !cosmeticsUserId || currentPath !== '/profile') return;
     let active = true;
-    const refresh = async () => {
-      const { data, error } = await db.rpc('has_feature', { target_user: session.user.id, requested_feature: 'profile_frame' });
-      if (active && !error) setHasRewardProfileFrame(Boolean(data));
-    };
-    void refresh();
-    const channel = db.channel(`profile-reward-frame:${session.user.id}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'user_feature_entitlements', filter: `user_id=eq.${session.user.id}` }, () => void refresh())
-      .subscribe();
-    return () => { active = false; void db.removeChannel(channel); };
-  }, [db, session?.user.id]);
+    void db.rpc('get_profile_cosmetics', { target_user: cosmeticsUserId }).then(({ data, error }) => {
+      if (!active) return;
+      if (error) console.warn('Profile rewards could not be loaded:', error.message);
+      setProfileCosmetics({ userId: cosmeticsUserId, keys: error ? [] : (data ?? []) as string[] });
+    });
+    return () => { active = false; };
+  }, [db, cosmeticsUserId, currentPath]);
   const authUserIdRef = useRef<string | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [message, setMessage] = useState('');
@@ -8649,6 +8667,7 @@ useEffect(() => {
   const viewedProfileId = profileTargetId || session.user.id;
   const viewedProfile = profilesById[viewedProfileId] ?? (profile?.id === viewedProfileId ? profile : null);
   const viewingOwnProfile = viewedProfileId === session.user.id;
+  const viewedCosmetics = profileCosmetics.userId === viewedProfileId ? profileCosmetics.keys : [];
   const viewedListings = listings.filter(listing => listing.owner === viewedProfileId);
   const viewedStats = profileStats[viewedProfileId] ?? { followers: 0, following: 0, posts: 0, reels: 0 };
   const profileGridPosts = profileItems;
@@ -8872,15 +8891,15 @@ useEffect(() => {
               {profileFromReels && <button type="button" className="return-to-reel-button" onClick={returnToReelFromProfile} aria-label="Back to the reel">← Back to reel</button>}
               {viewedProfile ? (
                 <>
-                  <article className="card public-profile">
+                  <article className={`card public-profile ${viewedCosmetics.includes('profile_background_options') ? 'reward-background' : ''} ${viewedCosmetics.includes('profile_banner') ? 'reward-banner' : ''} ${viewedCosmetics.includes('profile_personalization') ? 'reward-personalized' : ''}`}>
                     <div className={`profile-cover ${viewedProfile.cover_url ? 'has-cover' : ''}`}>
                       {viewedProfile.cover_url && <SignedImage src={viewedProfile.cover_url} alt="" />}
                     </div>
                     <div className="public-profile-body">
                       <div className="row profile-heading-row">
-                        <Avatar name={viewedProfile.name} src={viewedProfile.avatar_url} size="large" className={viewingOwnProfile && hasRewardProfileFrame ? 'reward-profile-frame-active' : ''} />
+                        <Avatar name={viewedProfile.name} src={viewedProfile.avatar_url} size="large" className={viewedCosmetics.includes('animated_border') ? 'reward-animated-border' : viewedCosmetics.includes('profile_frame') ? 'reward-profile-frame-active' : ''} />
                         <div className="grow">
-                          <h2 className="profile-verified-name">{viewedProfile.name} <VerifiedMark badge={viewedProfile.verification_badge} rewardBadge={viewedProfile.reward_badge} /></h2>
+                          <h2 className={`profile-verified-name ${viewedCosmetics.includes('neon_username') ? 'reward-neon-name' : ''}`}>{viewedProfile.name} <VerifiedMark badge={viewedProfile.verification_badge} rewardBadge={viewedProfile.reward_badge} />{viewedCosmetics.includes('profile_decoration') && <span className="reward-decoration" aria-label="Profile decoration reward">✦</span>}</h2>
                           <p className="muted small">@{viewedProfile.username}</p>
                           {viewingOwnProfile && viewedProfile.is_private && <span className="account-privacy-pill">Private account</span>}
                           <p className="muted tiny profile-view-count">◉ {profileViewCounts[viewedProfileId] ?? 0} profile visits</p>
