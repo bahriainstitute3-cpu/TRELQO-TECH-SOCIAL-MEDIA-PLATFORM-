@@ -1,0 +1,74 @@
+/* TRELQO premium skin: loaded after style.css, visual changes only */
+:root, :root[data-theme='dark'], :root[data-theme='light'] {
+  color-scheme: dark;
+  --bg: #000; --bg-elevated: #0b0b0c; --card: #131314; --card-hover: #1b1b1d;
+  --ink: #fff; --mute: #a1a1aa; --line: #1f1f22;
+  --acc: #fff; --violet: #fff; --violet-soft: #1b1b1d; --soft: #1b1b1d;
+  --grad: #fff;
+}
+:root { --lift: 0 1px 2px rgb(3 8 24 / .18), 0 12px 32px -18px rgb(3 8 24 / .45); }
+
+body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+h1, h2, h3 { letter-spacing: -.022em; line-height: 1.2; text-wrap: balance; }
+
+.card { border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--lift); }
+.modal, .auth-card { border: 1px solid var(--line); border-radius: 24px; box-shadow: 0 32px 80px -24px rgb(0 0 0 / .6); }
+.modal-backdrop { backdrop-filter: blur(8px); }
+
+.button { border-radius: 12px; font-weight: 700; transition: filter .15s, transform .15s; }
+.button:not(.button-outline):not(.danger) { box-shadow: inset 0 1px 0 rgb(255 255 255 / .18); }
+.button:hover:not(:disabled) { filter: brightness(1.08); }
+.button:active:not(:disabled) { transform: scale(.97); }
+.button-outline { border-color: var(--line); }
+
+input:not([type='checkbox']):not([type='radio']):not([type='range']), textarea, select {
+  border-radius: 12px;
+}
+input:focus, textarea:focus, select:focus { border-color: var(--acc); box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) 22%, transparent); }
+:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+
+.topbar { background: color-mix(in srgb, var(--bg) 78%, transparent); backdrop-filter: blur(20px) saturate(150%); }
+.nav-link { border-radius: 12px; font-weight: 600; }
+.nav-link.nav-active { background: var(--violet-soft); color: var(--ink); box-shadow: inset 3px 0 0 var(--acc); }
+body { background-image: none; }
+.brand-mark { color: var(--acc); }
+.empty-state { padding-block: 40px; }
+
+@media (min-width: 1100px) {
+  .workspace { gap: 40px; }
+  .card:hover { border-color: color-mix(in srgb, var(--acc) 30%, var(--line)); }
+}
+@media (max-width: 720px) {
+  .card { border-radius: 16px; }
+  .button { min-height: 42px; }
+  .button-small { min-height: 34px; }
+  input, textarea, select { font-size: 16px; }
+  .mobile-nav { background: color-mix(in srgb, var(--card) 88%, transparent); backdrop-filter: blur(20px); }
+}
+@media (prefers-reduced-motion: reduce) { .button { transition: none; } }
+
+/* TikTok-style flat finish */
+body { background: var(--bg); }
+.card, .card:hover { border-color: var(--line); box-shadow: none; border-radius: 8px; }
+.button, input, textarea, select { border-radius: 8px; }
+.button:not(.button-outline):not(.danger) { box-shadow: none; }
+.button-outline { background: var(--soft); border-color: transparent; color: var(--ink); }
+.topbar { background: var(--bg); border-bottom: 1px solid var(--line); backdrop-filter: none; }
+.nav-link { border-radius: 8px; font-size: 1.02rem; font-weight: 700; }
+.nav-link.nav-active { background: transparent; color: var(--acc); box-shadow: none; }
+.brand-mark { color: var(--ink); text-shadow: -2px -1px 0 #25f4ee, 2px 1px 0 #fe2c55; }
+@media (max-width: 720px) {
+  .mobile-nav { background: var(--bg); backdrop-filter: none; }
+}
+
+/* Primary buttons: white pill with black text */
+.button:not(.button-outline):not(.danger) { background: #fff !important; color: #09090b !important; border: 0 !important; }
+.button:not(.button-outline):not(.danger) svg { color: #09090b !important; }
+.button { border-radius: 999px; }
+.button:disabled { opacity: .45; }
+.card, .card:hover { border-radius: 16px; }
+.nav-link.nav-active { background: var(--soft); color: var(--ink); }
+.brand-mark { color: var(--ink); text-shadow: none; }
+
+/* White accent: keep content on white fills dark */
+.global-search-submit, .top-action-badge, .unread-badge, .messages-account-unread, .story-add-plus, .story-add-plus svg, .global-search-submit svg, .chat-mine, .chat-mine * { color: #09090b !important; }

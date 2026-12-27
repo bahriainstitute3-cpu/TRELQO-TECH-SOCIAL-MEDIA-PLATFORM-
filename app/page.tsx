@@ -1,5 +1,6 @@
 'use client';
 import MediaEditor from '../components/studio/MediaEditor';
+import { PostPoll, PollCreate } from '../components/PostPoll';
 import { isAdmin as isAdminEmail } from '../lib/admins';
 import { createPortal } from 'react-dom';
 import { ReelComments } from '../components/ReelComments';
@@ -852,7 +853,7 @@ function FeedAutoVideo({ src, poster, className, homeFeed = false }: { src: stri
   }, []);
 
   return <div className="feed-autoplay-video-wrap">
-       <video ref={videoRef} className={className} src={src} poster={poster ?? undefined} muted={activeMuted} playsInline loop preload="auto" />
+       <video ref={videoRef} className={className} src={src} poster={poster ?? undefined} muted={activeMuted} playsInline loop preload="none" />
     {homeFeed ? <div className="home-feed-volume-control" role="group" aria-label="Home feed video volume" onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
       <button type="button" className="feed-video-volume" aria-label={activeMuted ? 'Unmute home feed videos' : 'Mute home feed videos'} aria-pressed={activeMuted} title={activeMuted ? 'Unmute videos' : 'Mute videos'} onClick={() => setHomeFeedVolumePreference({ ...sharedVolume, muted: !sharedVolume.muted, volume: sharedVolume.muted && sharedVolume.volume === 0 ? 0.7 : sharedVolume.volume })}>
         <Icon name={activeMuted ? 'volume-x' : 'volume'} size={18} />
@@ -1172,6 +1173,7 @@ function PostCard({
           {!homeFeedPost && <span><Icon name="play" /> Open reel</span>}
         </div>
         : <PostMediaGallery post={post} />)}
+      {db && <PostPoll key={post.id} db={db} postId={post.id} userId={currentUserId} isOwner={isOwner} />}
       <div className="post-actions">
         <button className={liked ? 'action active' : 'action'} onClick={onLike}><Icon name="heart" /> {!post.hide_like_count && <span>{post.like_count}</span>}</button>
         {!post.hide_like_count && post.like_count > 0 && onShowLikes && (
@@ -2228,7 +2230,7 @@ useEffect(() => {
                     src={active || isNext ? post.media_url ?? undefined : undefined}
                     poster={post.thumbnail_url ?? undefined}
                     playsInline
-                    preload={active || isNext ? 'auto' : 'none'}
+                    preload={active ? 'auto' : isNext ? 'metadata' : 'none'}
                     onClick={event => handleVideoTap(event, post)}
                     onPlay={event => {
                       if (!active) return;
@@ -9533,7 +9535,7 @@ useEffect(() => {
                 {currentPath === '/' && <AppForm className="card home-post-composer" onSubmit={event => { event.preventDefault(); setPostUploadIntent(null); setCreateKind('post'); }}>
                   <Avatar name={profile?.name ?? 'Member'} src={profile?.avatar_url} size="large" />
                   <div className="home-composer-main"><FormTextarea value={homeComposerText} onChange={event => setHomeComposerText(event.target.value)} maxLength={3000} rows={2} placeholder="What are you working on today?" aria-label="Post caption" />
-                    <div className="home-composer-actions"><div className="home-composer-tools"><button type="button" className="home-composer-tool" onClick={() => { setPostUploadIntent('image'); setCreateKind('post'); }}><Icon name="camera" size={18} />Image</button><button type="button" className="home-composer-tool" onClick={() => { setPostUploadIntent('video'); setCreateKind('post'); }}><Icon name="clapperboard" size={18} />Video</button><div className="home-emoji-wrap"><button type="button" className="home-composer-tool" aria-expanded={homeEmojiOpen} onClick={() => setHomeEmojiOpen(open => !open)}>☺ Emoji</button>{homeEmojiOpen && <div className="home-emoji-menu" role="group" aria-label="Choose an emoji">{['🙂', '❤️', '🎉', '🔥', '💡', '🙌'].map(emoji => <button type="button" key={emoji} onClick={() => { setHomeComposerText(current => `${current}${current && !current.endsWith(' ') ? ' ' : ''}${emoji}`); setHomeEmojiOpen(false); }}>{emoji}</button>)}</div>}</div></div><button type="submit" className="button home-post-button">Post</button></div>
+                    <div className="home-composer-actions"><div className="home-composer-tools"><button type="button" className="home-composer-tool" onClick={() => { setPostUploadIntent('image'); setCreateKind('post'); }}><Icon name="camera" size={18} />Image</button><button type="button" className="home-composer-tool" onClick={() => { setPostUploadIntent('video'); setCreateKind('post'); }}><Icon name="clapperboard" size={18} />Video</button>{db && <PollCreate db={db} text={homeComposerText} />}<div className="home-emoji-wrap"><button type="button" className="home-composer-tool" aria-expanded={homeEmojiOpen} onClick={() => setHomeEmojiOpen(open => !open)}>☺ Emoji</button>{homeEmojiOpen && <div className="home-emoji-menu" role="group" aria-label="Choose an emoji">{['🙂', '❤️', '🎉', '🔥', '💡', '🙌'].map(emoji => <button type="button" key={emoji} onClick={() => { setHomeComposerText(current => `${current}${current && !current.endsWith(' ') ? ' ' : ''}${emoji}`); setHomeEmojiOpen(false); }}>{emoji}</button>)}</div>}</div></div><button type="submit" className="button home-post-button">Post</button></div>
                   </div>
                 </AppForm>}
                 {currentPath === '/' && db && <RecentJoineesRail db={db} userId={session.user.id} following={following} pending={pendingFollowTargets} busyIds={followBusyIds} onProfile={openProfile} onFollow={person => {
