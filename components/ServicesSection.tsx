@@ -1,6 +1,7 @@
 'use client';
 
 import { AppForm, FormInput, FormSelect, FormTextarea } from './FormControls';
+import { WhatsAppForm } from './WhatsAppForm';
 
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -14,8 +15,7 @@ import { COUNTRIES, DEFAULT_COUNTRY } from '../lib/countries';
 import { matchesExactCatalogLocation } from '../lib/catalog-location';
 import { catalogSaveErrorMessage, removeCatalogMedia, uploadCatalogMedia } from '../lib/catalog-media';
 import { responsiveImageSizes, responsiveImageSrcSet } from '../lib/media-variants';
-import { LocationGate } from './LocationGate';
-import { WhatsAppEnquiry } from './WhatsAppEnquiry';
+import './ServicesSection.css';
 import { whatsappChatUrl } from '../lib/whatsapp';
 
 type Props = {
@@ -69,15 +69,34 @@ export function ServicesSection({
   const [submitting, setSubmitting] = useState(false);
   const [bookingFollowup, setBookingFollowup] = useState<{ ownerId: string; ownerName: string; ownerUsername: string; phone: string; title: string; date: string; time: string; customerName: string; customerPhone: string; city: string; notes: string; dmSent: boolean } | null>(null);
   const [sendingBookingDm, setSendingBookingDm] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const locationActive = Boolean(userCity.trim()) && !showAll;
+
+  useEffect(() => {
+    setShowAll(false);
+  }, [userCity, userCountry]);
 
   useEffect(() => {
     if (initialSearch) setSearch(initialSearch);
   }, [initialSearch]);
 
+  // Supabase ek baar mein limited rows deta hai, is liye pages mein sab load karein
+  async function fetchAllServices() {
+    const rows: ServiceCatalogRecord[] = [];
+    for (;;) {
+      const { data, error } = await db.from('services_catalog').select('*')
+        .order('created_at', { ascending: false }).order('id')
+        .range(rows.length, rows.length + 999);
+      if (error) return { data: rows, error };
+      if (!data?.length) return { data: rows, error: null };
+      rows.push(...(data as ServiceCatalogRecord[]));
+    }
+  }
+
   async function loadAll() {
     setLoading(true);
     const [sRes, bRes, qRes] = await Promise.all([
-      db.from('services_catalog').select('*').order('created_at', { ascending: false }),
+      fetchAllServices(),
       db.from('service_bookings').select('*').order('created_at', { ascending: false }),
       db.from('service_quotes').select('*').order('created_at', { ascending: false }),
     ]);
@@ -128,7 +147,7 @@ export function ServicesSection({
       booking_time: String(fd.get('booking_time') ?? '').trim(),
       customer_name: String(fd.get('customer_name') ?? '').trim(),
       customer_phone: String(fd.get('customer_phone') ?? '').trim(),
-      customer_city: String(fd.get('customer_city') ?? '').trim(),
+      customer_city: String(fd.get('customer_city') ?? '').trim().replace(/^([^,]+)$/, `$1, ${userCountry || DEFAULT_COUNTRY}`),
       notes: String(fd.get('notes') ?? '').trim(),
     };
     const { error } = await db.rpc('request_service_booking', {
@@ -215,7 +234,7 @@ export function ServicesSection({
       const uploadedImages = imageUpload.urls;
       const manualImages = String(fd.get('images_text') ?? '').split(/\r?\n/).map(s => safeHttpUrl(s)).filter((u): u is string => Boolean(u));
       const payload = {
-        owner: userId,
+        owner: editingService?.owner ?? userId,
         title: String(fd.get('title') ?? '').trim(),
         description: String(fd.get('description') ?? '').trim(),
         category: String(fd.get('category') ?? 'Other'),
@@ -300,24 +319,24 @@ export function ServicesSection({
   }
 
   const filteredServices = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    let list = services.filter(s => {
+    const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+    const list = services.filter(s => {
       if (s.availability_status !== 'available') return false;
-      if (!userCity || (s.delivery_method !== 'remote' && !matchesExactCatalogLocation(s, userCity, userCountry))) return false;
+      if (locationActive && s.delivery_method !== 'remote' && !matchesExactCatalogLocation(s, userCity, userCountry)) return false;
       if (category && s.category !== category) return false;
       if (maxPrice && s.price > Number(maxPrice)) return false;
-      if (q && !`${s.title} ${s.description} ${s.category} ${s.city}`.toLowerCase().includes(q)) return false;
-      return true;
+      const text = [s.title, s.description, s.category, s.location, s.city, s.country, s.delivery_method, s.pricing_type].join(' ').toLowerCase();
+      return words.every(word => text.includes(word));
     });
-    if (sortBy === 'price_asc') list = [...list].sort((a, b) => a.price - b.price);
-    else if (sortBy === 'price_desc') list = [...list].sort((a, b) => b.price - a.price);
+    if (sortBy === 'price_asc') list.sort((a, b) => a.price - b.price);
+    else if (sortBy === 'price_desc') list.sort((a, b) => b.price - a.price);
     return list;
-  }, [services, search, category, maxPrice, sortBy, userCity, userCountry]);
+  }, [services, search, category, maxPrice, sortBy, userCity, userCountry, locationActive]);
 
   return (
     <section className="stack services-section">
       <div className="location-bar">
-        <span>📍 <strong>{userCity ? `Showing services for ${userCity}` : 'Set your location to begin'}</strong></span>
+        <span>📍 <strong>{locationActive ? `Showing services for ${userCity}` : 'Showing all services'}</strong></span>
         <FormSelect aria-label="Your country" value={userCountry || DEFAULT_COUNTRY} onChange={e => onCountryChange(e.target.value)}>
           {COUNTRIES.map(country => <option key={country.code} value={country.name}>{country.name}</option>)}
         </FormSelect>
@@ -325,6 +344,7 @@ export function ServicesSection({
         <button type="button" className="button button-outline button-small" title="Allow location in your browser prompt. If blocked, change this site's Location permission to Allow in browser settings." disabled={cityDetecting} onClick={onDetectCity}>
           {cityDetecting ? 'Detecting…' : 'Use my location'}
         </button>
+        {userCity && <button type="button" className="button button-outline button-small" onClick={() => setShowAll(v => !v)}>{showAll ? `Show ${userCity} only` : 'Show all services'}</button>}
         <span className="grow" />
         <div className="row">
           <button type="button" className={`button button-small ${tab === 'browse' ? '' : 'button-outline'}`} onClick={() => setTab('browse')}>Services</button>
@@ -362,7 +382,6 @@ export function ServicesSection({
 
       {tab === 'browse' ? (
         <>
-          {!userCity ? <LocationGate city={userCity} country={userCountry} detecting={cityDetecting} onCityChange={onCityChange} onCountryChange={onCountryChange} onDetect={onDetectCity} kind="services" /> : <>
           <div className="filter-bar">
             <FormInput value={search} onChange={e => setSearch(e.target.value)} placeholder="Search services…" />
             <FormSelect value={category} onChange={e => setCategory(e.target.value)}>
@@ -374,8 +393,14 @@ export function ServicesSection({
               <option value="newest">Newest</option><option value="price_asc">Price: Low to High</option><option value="price_desc">Price: High to Low</option>
             </FormSelect>
           </div>
+          {!loading && <p className="muted small" aria-live="polite">{filteredServices.length} services found</p>}
           {loading ? <p className="muted">Loading services…</p> : !filteredServices.length ? (
-            <div className="card empty-state"><span className="empty-icon">✳</span><h2>No available services in {userCity}, {userCountry}</h2><p className="muted">No active local or remote services match your search in this city right now.</p></div>
+            <div className="card empty-state">
+              <span className="empty-icon">✳</span>
+              <h2>No services found</h2>
+              <p className="muted">Try another search or filter.</p>
+              <button type="button" className="button button-small" onClick={() => { setSearch(''); setCategory(''); setMaxPrice(''); setShowAll(true); }}>Show all services</button>
+            </div>
           ) : (
             <div className="catalog-grid">
               {filteredServices.map(svc => {
@@ -404,7 +429,6 @@ export function ServicesSection({
               })}
             </div>
           )}
-          </>}
         </>
       ) : (
         <div className="stack">
@@ -467,40 +491,7 @@ export function ServicesSection({
                 {review.provider_reply && <p className="muted small">Provider reply: {review.provider_reply}</p>}
                 {selectedService.owner === userId && !review.provider_reply && <button type="button" className="text-button self-start" onClick={() => { const reply = window.prompt('Reply to this review'); if (reply?.trim()) void db.rpc('reply_service_review', { target_review: review.id, reply_body: reply.trim() }).then(({ error }) => { if (error) onNotify(error.message); else { onNotify('Reply posted.'); void loadServiceReviews(selectedService.id); } }); }}>Reply</button>}
               </article>)}</section>
-            <AppForm className="stack" onSubmit={e => void submitBooking(e)}>
-              <h3>Book this service</h3>
-              <div className="form-grid-2">
-                <label className="field-label">Preferred date
-                  {selectedService.available_dates.length
-                    ? <FormSelect name="booking_date" required>{selectedService.available_dates.map(d => <option key={d}>{d}</option>)}</FormSelect>
-                    : <FormInput name="booking_date" type="date" required />}
-                </label>
-                <label className="field-label">Time slot
-                  {selectedService.available_times.length
-                    ? <FormSelect name="booking_time" required>{selectedService.available_times.map(t => <option key={t}>{t}</option>)}</FormSelect>
-                    : <FormInput name="booking_time" type="time" required />}
-                </label>
-                <label className="field-label">Your name<FormInput name="customer_name" required minLength={2} /></label>
-                <label className="field-label">Phone number<FormInput name="customer_phone" required minLength={7} /></label>
-              </div>
-              <label className="field-label">City and country<FormInput name="customer_city" value={`${userCity}, ${userCountry}`} readOnly /></label>
-              <label className="field-label">Additional details<FormTextarea name="notes" rows={2} maxLength={1000} /></label>
-              <button className="button self-start" disabled={submitting || selectedService.availability_status !== 'available'}>
-                {selectedService.availability_status !== 'available' ? 'Currently unavailable' : submitting ? 'Submitting…' : 'Submit booking request'}
-              </button>
-            </AppForm>
-            {selectedService.owner !== userId && <AppForm className="stack card" onSubmit={e => void requestQuote(e)}>
-              <h3>Request a quote</h3>
-              <label className="field-label">Describe what you need<FormTextarea name="quote_requirements" required minLength={1} maxLength={3000} rows={3} /></label>
-              <button className="button self-start">Send quote request</button>
-            </AppForm>}
-            {selectedService.whatsapp_phone && <WhatsAppEnquiry
-              phone={selectedService.whatsapp_phone}
-              title={selectedService.title}
-              city={`${selectedService.city}, ${selectedService.country}`}
-              price={`Rs ${Number(selectedService.price).toLocaleString()} (${selectedService.pricing_type})`}
-            />}
-            {!selectedService.whatsapp_phone && <p className="muted small">The provider has not added a WhatsApp contact for this service yet.</p>}
+            <WhatsAppForm key={selectedService.id} kind="service" phone={selectedService.whatsapp_phone} title={selectedService.title} onNotify={onNotify} />
           </section>
         </div>
       )}
@@ -516,7 +507,7 @@ export function ServicesSection({
               <label className="field-label">Pricing type<FormSelect name="pricing_type" defaultValue={editingService?.pricing_type ?? 'fixed'}><option value="fixed">Fixed</option><option value="hourly">Hourly</option><option value="daily">Daily</option><option value="custom">Custom</option></FormSelect></label>
               <label className="field-label">Duration (minutes)<FormInput name="duration_minutes" type="number" min="15" defaultValue={editingService?.duration_minutes ?? 60} /></label>
               <label className="field-label">Delivery method<FormSelect name="delivery_method" defaultValue={editingService?.delivery_method ?? 'onsite'}><option value="onsite">Onsite</option><option value="remote">Remote</option><option value="both">Both</option></FormSelect></label>
-              <label className="field-label">Country<FormSelect name="country" defaultValue={editingService?.country ?? userCountry}>{COUNTRIES.map(country => <option key={country.code} value={country.name}>{country.name}</option>)}</FormSelect></label>
+              <label className="field-label">Country<FormSelect name="country" defaultValue={editingService?.country ?? (userCountry || DEFAULT_COUNTRY)}>{COUNTRIES.map(country => <option key={country.code} value={country.name}>{country.name}</option>)}</FormSelect></label>
               <label className="field-label">Status<FormSelect name="availability_status" defaultValue={editingService?.availability_status ?? 'available'}><option value="available">Available</option><option value="busy">Busy</option><option value="unavailable">Unavailable</option></FormSelect></label>
             </div>
             <label className="field-label">City or locality<FormInput name="city" required maxLength={80} defaultValue={editingService?.city ?? userCity} placeholder="City or locality" /></label>

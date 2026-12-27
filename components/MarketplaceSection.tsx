@@ -1,6 +1,7 @@
 'use client';
 
 import { AppForm, FormInput, FormSelect, FormTextarea } from './FormControls';
+import { WhatsAppForm } from './WhatsAppForm';
 
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -16,7 +17,6 @@ import { COUNTRIES, DEFAULT_COUNTRY } from '../lib/countries';
 import { matchesExactCatalogLocation } from '../lib/catalog-location';
 import { catalogSaveErrorMessage, removeCatalogMedia, uploadCatalogMedia } from '../lib/catalog-media';
 import { responsiveImageSizes, responsiveImageSrcSet } from '../lib/media-variants';
-import { WhatsAppEnquiry } from './WhatsAppEnquiry';
 import { whatsappChatUrl } from '../lib/whatsapp';
 
 type OrderSellerContact = {
@@ -212,7 +212,7 @@ export function MarketplaceSection({
     const orderedCart = cart.filter(item => item.product).map(item => ({
       owner: item.product!.owner,
       whatsapp_phone: item.product!.whatsapp_phone,
-      itemLine: `${item.product!.name} Ã— ${item.quantity}${item.selected_size ? `, size ${item.selected_size}` : ''}${item.selected_color ? `, color ${item.selected_color}` : ''}`,
+      itemLine: `${item.product!.name} × ${item.quantity}${item.selected_size ? `, size ${item.selected_size}` : ''}${item.selected_color ? `, color ${item.selected_color}` : ''}`,
     }));
     const fd = new FormData(event.currentTarget);
     const { data: orderId, error } = await db.rpc('place_order', {
@@ -515,7 +515,7 @@ export function MarketplaceSection({
         </FormSelect>
         <FormInput aria-label="Your city" value={userCity} onChange={e => onCityChange(e.target.value)} placeholder="City or locality" maxLength={80} />
         <button type="button" className="button button-outline button-small" title="Allow location in your browser prompt. If blocked, change this site's Location permission to Allow in browser settings." disabled={cityDetecting} onClick={onDetectCity}>
-          {cityDetecting ? 'Detectingâ€¦' : 'Use my location'}
+          {cityDetecting ? 'Detecting…' : 'Use my location'}
         </button>
         <span className="grow" />
         <div className="row">
@@ -524,7 +524,7 @@ export function MarketplaceSection({
           <button type="button" className={`button button-small ${tab === 'orders' ? '' : 'button-outline'}`} onClick={() => setTab('orders')}>Orders ({orders.length})</button>
           {userId && (
             <button type="button" className="button button-small" onClick={() => { setEditingProduct(null); setProductFormOpen(true); }}>
-              ï¼‹ Add product
+              ＋ Add product
             </button>
           )}
         </div>
@@ -533,7 +533,7 @@ export function MarketplaceSection({
       {tab === 'browse' && (
         <>
           <div className="filter-bar">
-            <FormInput value={search} onChange={e => setSearch(e.target.value)} placeholder="Search products, brandsâ€¦" aria-label="Search products" />
+            <FormInput value={search} onChange={e => setSearch(e.target.value)} placeholder="Search products, brands…" aria-label="Search products" />
             <FormSelect value={category} onChange={e => setCategory(e.target.value)} aria-label="Category">
               <option value="">All categories</option>
               {PRODUCT_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
@@ -546,8 +546,8 @@ export function MarketplaceSection({
             </FormSelect>
           </div>
 
-          {loading ? <p className="muted">Loading marketplaceâ€¦</p> : !filteredProducts.length ? (
-            <div className="card empty-state"><span className="empty-icon">â–¦</span><h2>{userCity ? `No products available in ${userCity}, ${userCountry}` : 'No products available yet'}</h2><p className="muted">{userCity ? 'There are no available products for this city right now. Try another city or check again later.' : 'No available products match your search right now.'}</p></div>
+          {loading ? <p className="muted">Loading marketplace…</p> : !filteredProducts.length ? (
+            <div className="card empty-state"><span className="empty-icon">▦</span><h2>{userCity ? `No products available in ${userCity}, ${userCountry}` : 'No products available yet'}</h2><p className="muted">{userCity ? 'There are no available products for this city right now. Try another city or check again later.' : 'No available products match your search right now.'}</p></div>
           ) : (
             <div className="catalog-grid">
               {filteredProducts.map(product => {
@@ -569,14 +569,14 @@ export function MarketplaceSection({
                         <span className="price-now">Rs {Number(product.discount_price ?? product.price).toLocaleString()}</span>
                         {product.discount_price !== null && <span className="price-old">Rs {Number(product.price).toLocaleString()}</span>}
                       </div>
-                      <span className="muted small">{product.city} Â· {product.stock_quantity > 0 ? `${product.stock_quantity} in stock` : product.availability_status.replace(/_/g, ' ')}</span>
+                      <span className="muted small">{product.city} · {product.stock_quantity > 0 ? `${product.stock_quantity} in stock` : product.availability_status.replace(/_/g, ' ')}</span>
                       <span className="muted small">Delivery Rs {Number(product.delivery_charges).toLocaleString()}</span>
                       <div className="catalog-actions">
                         <button type="button" className="button button-small grow" disabled={product.availability_status === 'out_of_stock' || product.availability_status === 'discontinued'} onClick={() => void addToCart(product)}>
                           Add to cart
                         </button>
                         <button type="button" className={`icon-button ${saved ? 'active' : ''}`} aria-label={saved ? 'Unsave product' : 'Save product'} onClick={() => void onToggleSaveProduct(product.id)}>
-                          {saved ? 'â™¥' : 'â™¡'}
+                          {saved ? '♥' : '♡'}
                         </button>
                       </div>
                     </div>
@@ -599,14 +599,14 @@ export function MarketplaceSection({
                   <div className="grow">
                     <strong>{item.product?.name ?? 'Unavailable product'}</strong>
                     <div className="muted small">
-                      {item.selected_size ? `Size: ${item.selected_size} Â· ` : ''}
-                      {item.selected_color ? `Color: ${item.selected_color} Â· ` : ''}
+                      {item.selected_size ? `Size: ${item.selected_size} · ` : ''}
+                      {item.selected_color ? `Color: ${item.selected_color} · ` : ''}
                       Rs {Number(item.product?.discount_price ?? item.product?.price ?? 0).toLocaleString()}
-                      {item.product && <> Â· Delivery Rs {Number(item.product.delivery_charges).toLocaleString()}</>}
+                      {item.product && <> · Delivery Rs {Number(item.product.delivery_charges).toLocaleString()}</>}
                     </div>
                   </div>
                   <div className="qty-control">
-                    <button type="button" onClick={() => void updateCartQty(item, item.quantity - 1)}>âˆ’</button>
+                    <button type="button" onClick={() => void updateCartQty(item, item.quantity - 1)}>−</button>
                     <span>{item.quantity}</span>
                     <button type="button" onClick={() => void updateCartQty(item, item.quantity + 1)}>+</button>
                   </div>
@@ -614,7 +614,7 @@ export function MarketplaceSection({
                 </div>
               ))}
               <div className="spec-table">
-                {cartHasDifferentCity && <p className="status-message" role="alert">Your cart contains products from another city. Set your location to each productâ€™s city or remove those items before checkout; delivery charges are calculated by product.</p>}
+                {cartHasDifferentCity && <p className="status-message" role="alert">Your cart contains products from another city. Set your location to each product’s city or remove those items before checkout; delivery charges are calculated by product.</p>}
                 <div className="spec-row"><span>Subtotal</span><strong>Rs {cartSubtotal.toLocaleString()}</strong></div>
                 <div className="spec-row"><span>Delivery charges</span><strong>Rs {cartDelivery.toLocaleString()}</strong></div>
                 <div className="spec-row"><span>Total</span><strong className="price-now">Rs {(cartSubtotal + cartDelivery).toLocaleString()}</strong></div>
@@ -636,7 +636,7 @@ export function MarketplaceSection({
                   </label>
                 </div>
                 <label className="field-label">Order notes (optional)<FormInput name="notes" maxLength={500} /></label>
-                <button className="button self-start" disabled={checkoutBusy || cartHasDifferentCity}>{checkoutBusy ? 'Placing orderâ€¦' : 'Place order'}</button>
+                <button className="button self-start" disabled={checkoutBusy || cartHasDifferentCity}>{checkoutBusy ? 'Placing order…' : 'Place order'}</button>
               </AppForm>
             </>
           )}
@@ -651,10 +651,10 @@ export function MarketplaceSection({
             {orderFollowup.contacts.map(contact => {
               const message = orderMessage(contact);
               return <div className="order-contact-row" key={contact.userId}>
-                <div className="grow"><strong>{contact.username ? `@${contact.username}` : contact.name}</strong><small className="muted">{contact.itemLines.join(' Â· ')}</small></div>
+                <div className="grow"><strong>{contact.username ? `@${contact.username}` : contact.name}</strong><small className="muted">{contact.itemLines.join(' · ')}</small></div>
                 {contact.userId === userId
                   ? <span className="muted small">This is your product</span>
-                  : <button type="button" className="button button-small" disabled={sendingOrderDm === contact.userId || contact.dmSent} onClick={() => void sendOrderToSellerByDm(contact)}>{contact.dmSent ? 'Sent in TRELQO DM' : sendingOrderDm === contact.userId ? 'Sendingâ€¦' : 'Send in TRELQO DM'}</button>}
+                  : <button type="button" className="button button-small" disabled={sendingOrderDm === contact.userId || contact.dmSent} onClick={() => void sendOrderToSellerByDm(contact)}>{contact.dmSent ? 'Sent in TRELQO DM' : sendingOrderDm === contact.userId ? 'Sending…' : 'Send in TRELQO DM'}</button>}
                 {contact.whatsappPhones.map(phone => {
                   const url = whatsappChatUrl(phone, message);
                   return url ? <a className="button button-outline button-small" href={url} target="_blank" rel="noopener noreferrer" key={phone}>WhatsApp</a> : null;
@@ -664,7 +664,7 @@ export function MarketplaceSection({
             })}
             <p className="muted tiny">The seller must accept a new TRELQO message request before replying. WhatsApp opens a prefilled message; tap Send in WhatsApp to send it.</p>
           </section>}
-          {!orders.length ? <div className="card empty-state"><span className="empty-icon">â–¤</span><h2>No orders yet</h2><p className="muted">Your marketplace orders will appear here.</p></div> : orders.map(order => (
+          {!orders.length ? <div className="card empty-state"><span className="empty-icon">▤</span><h2>No orders yet</h2><p className="muted">Your marketplace orders will appear here.</p></div> : orders.map(order => (
             <article className="card stack" key={order.id}>
               <div className="row">
                 <div className="grow">
@@ -673,10 +673,10 @@ export function MarketplaceSection({
                 </div>
                 <span className={`status-badge ${order.status}`}>{order.status}</span>
               </div>
-              <div className="muted small">Deliver to: {order.shipping_name} Â· {order.shipping_city} Â· {order.payment_method.toUpperCase()}</div>
+              <div className="muted small">Deliver to: {order.shipping_name} · {order.shipping_city} · {order.payment_method.toUpperCase()}</div>
               {order.items?.map(item => (
                 <div className="spec-row" key={item.id}>
-                  <span>{item.product_name} Ã— {item.quantity}{item.selected_size ? ` (${item.selected_size})` : ''}{item.selected_color ? ` Â· ${item.selected_color}` : ''}</span>
+                  <span>{item.product_name} × {item.quantity}{item.selected_size ? ` (${item.selected_size})` : ''}{item.selected_color ? ` · ${item.selected_color}` : ''}</span>
                   <strong>Rs {(Number(item.unit_price) * item.quantity).toLocaleString()}</strong>
                 </div>
               ))}
@@ -692,14 +692,14 @@ export function MarketplaceSection({
         <div className="modal-backdrop" role="presentation" onClick={() => setSelectedProduct(null)}>
           <section className="modal card detail-modal" role="dialog" aria-modal="true" aria-label={selectedProduct.name} onClick={e => e.stopPropagation()}>
             <div className="row">
-              <div className="grow"><span className="eyebrow">{selectedProduct.category}{selectedProduct.subcategory ? ` Â· ${selectedProduct.subcategory}` : ''}</span><h2>{selectedProduct.name}</h2></div>
+              <div className="grow"><span className="eyebrow">{selectedProduct.category}{selectedProduct.subcategory ? ` · ${selectedProduct.subcategory}` : ''}</span><h2>{selectedProduct.name}</h2></div>
               {(selectedProduct.owner === userId || isAdmin) && (
                 <>
                   <button type="button" className="button button-outline button-small" onClick={() => { setEditingProduct(selectedProduct); setSelectedProduct(null); setProductFormOpen(true); }}>Edit</button>
                   <button type="button" className="text-button danger" onClick={() => void deleteProduct(selectedProduct)}>Delete</button>
                 </>
               )}
-              <button type="button" className="icon-button" onClick={() => setSelectedProduct(null)}>Ã—</button>
+              <button type="button" className="icon-button" onClick={() => setSelectedProduct(null)}>×</button>
             </div>
             <div className="detail-grid">
               <div className="detail-gallery">
@@ -741,7 +741,7 @@ export function MarketplaceSection({
                 )}
                 <div className="row">
                   <div className="qty-control">
-                    <button type="button" onClick={() => setQty(q => Math.max(1, q - 1))}>âˆ’</button>
+                    <button type="button" onClick={() => setQty(q => Math.max(1, q - 1))}>−</button>
                     <span>{qty}</span>
                     <button type="button" onClick={() => setQty(q => Math.min(99, q + 1))}>+</button>
                   </div>
@@ -749,7 +749,7 @@ export function MarketplaceSection({
                     Add to cart
                   </button>
                   <button type="button" className={`icon-button ${savedProductIds.has(selectedProduct.id) ? 'active' : ''}`} onClick={() => void onToggleSaveProduct(selectedProduct.id)}>
-                    {savedProductIds.has(selectedProduct.id) ? 'â™¥' : 'â™¡'}
+                    {savedProductIds.has(selectedProduct.id) ? '♥' : '♡'}
                   </button>
                 </div>
               </div>
@@ -757,16 +757,6 @@ export function MarketplaceSection({
 
             <div className="row"><button type="button" className="button button-outline" disabled={selectedProduct.owner === userId} onClick={() => void messageSeller(selectedProduct)}>Message seller</button><button type="button" className="text-button danger" disabled={selectedProduct.owner === userId} onClick={() => void reportProduct(selectedProduct)}>Report product</button></div>
 
-            {selectedProduct.owner !== userId && <div className="card stack">
-              <h3>Make an offer</h3>
-              <AppForm className="stack" onSubmit={e => void submitOffer(e)}>
-                <div className="form-grid-2">
-                  <label className="field-label">Your offer (Rs)<FormInput type="number" min="1" step="0.01" required value={offerAmount} onChange={e => setOfferAmount(e.target.value)} /></label>
-                  <label className="field-label">Message (optional)<FormInput maxLength={1000} value={offerMessage} onChange={e => setOfferMessage(e.target.value)} /></label>
-                </div>
-                <button className="button self-start">Send offer</button>
-              </AppForm>
-            </div>}
             {!!offers.length && <div className="stack"><h3>Offers</h3>{offers.map(offer => <article className="card row" key={offer.id}>
               <div className="grow"><strong>Rs {Number(offer.counter_amount ?? offer.amount).toLocaleString()}</strong><p className="muted small">{offer.message || offer.seller_message || 'No message'} · {offer.status}</p></div>
               {offer.seller_id === userId && offer.status === 'pending' && <><button type="button" className="button button-small" onClick={() => void respondOffer(offer.id, 'accepted')}>Accept</button><button type="button" className="button button-outline button-small" onClick={() => { const value = window.prompt('Counteroffer amount in Rs'); if (value && Number(value) > 0) void respondOffer(offer.id, 'countered', Number(value)); }}>Counter</button><button type="button" className="text-button danger" onClick={() => void respondOffer(offer.id, 'rejected')}>Reject</button></>}
@@ -774,14 +764,7 @@ export function MarketplaceSection({
               {offer.buyer_id === userId && offer.status === 'countered' && <button type="button" className="button button-small" onClick={() => void respondOffer(offer.id, 'accepted')}>Accept counter</button>}
             </article>)}</div>}
 
-            {selectedProduct.whatsapp_phone && <WhatsAppEnquiry
-              phone={selectedProduct.whatsapp_phone}
-              title={selectedProduct.name}
-              city={`${selectedProduct.city}, ${selectedProduct.country}`}
-              price={`Rs ${Number(selectedProduct.discount_price ?? selectedProduct.price).toLocaleString()}`}
-              delivery={`Rs ${Number(selectedProduct.delivery_charges).toLocaleString()}`}
-            />}
-            {!selectedProduct.whatsapp_phone && <p className="muted small">The seller has not added a WhatsApp contact for this product yet.</p>}
+            <WhatsAppForm key={selectedProduct.id} kind="product" phone={selectedProduct.whatsapp_phone} title={selectedProduct.name} onNotify={onNotify} />
 
             <div className="stack" style={{ borderTop: '1px solid var(--line)', paddingTop: '14px' }}>
               <h3>Customer Reviews ({reviews.length})</h3>
@@ -789,16 +772,16 @@ export function MarketplaceSection({
                 <div className="row">
                   <label className="field-label" style={{ width: 150 }}>Rating
                     <FormSelect value={reviewRating} onChange={e => setReviewRating(Number(e.target.value))}>
-                      {[5, 4, 3, 2, 1].map(r => <option key={r} value={r}>{'â˜…'.repeat(r)} ({r})</option>)}
+                      {[5, 4, 3, 2, 1].map(r => <option key={r} value={r}>{'★'.repeat(r)} ({r})</option>)}
                     </FormSelect>
                   </label>
-                  <FormInput className="grow" value={reviewText} onChange={e => setReviewText(e.target.value)} placeholder="Write your reviewâ€¦" maxLength={1000} />
+                  <FormInput className="grow" value={reviewText} onChange={e => setReviewText(e.target.value)} placeholder="Write your review…" maxLength={1000} />
                   <button className="button button-small">Submit</button>
                 </div>
               </AppForm>
               {reviews.map(r => (
                 <div className="comment" key={r.id}>
-                  <div className="row"><strong>{r.reviewer_name}</strong><span className="stars">{'â˜…'.repeat(r.rating)}{'â˜†'.repeat(5 - r.rating)}</span></div>
+                  <div className="row"><strong>{r.reviewer_name}</strong><span className="stars">{'★'.repeat(r.rating)}{'☆'.repeat(5 - r.rating)}</span></div>
                   {r.review_text && <p style={{ margin: '4px 0 0' }}>{r.review_text}</p>}
                 </div>
               ))}
@@ -810,7 +793,7 @@ export function MarketplaceSection({
       {productFormOpen && userId && (
         <div className="modal-backdrop" role="presentation" onClick={() => setProductFormOpen(false)}>
           <AppForm className="modal card detail-modal stack" onSubmit={e => void saveProduct(e)} onClick={e => e.stopPropagation()}>
-            <div className="row"><h2>{editingProduct ? 'Edit product' : 'Publish marketplace product'}</h2><button type="button" className="icon-button" onClick={() => setProductFormOpen(false)}>Ã—</button></div>
+            <div className="row"><h2>{editingProduct ? 'Edit product' : 'Publish marketplace product'}</h2><button type="button" className="icon-button" onClick={() => setProductFormOpen(false)}>×</button></div>
             <div className="form-grid-2">
               <label className="field-label">Product name<FormInput name="name" required defaultValue={editingProduct?.name ?? ''} minLength={2} maxLength={140} /></label>
               <label className="field-label">Brand<FormInput name="brand" defaultValue={editingProduct?.brand ?? ''} /></label>
@@ -844,7 +827,7 @@ export function MarketplaceSection({
             </div>
             <div className="row end">
               <button type="button" className="button button-outline" onClick={() => setProductFormOpen(false)}>Cancel</button>
-              <button className="button" disabled={submitting}>{submitting ? 'Savingâ€¦' : 'Save product'}</button>
+              <button className="button" disabled={submitting}>{submitting ? 'Saving…' : 'Save product'}</button>
             </div>
           </AppForm>
         </div>

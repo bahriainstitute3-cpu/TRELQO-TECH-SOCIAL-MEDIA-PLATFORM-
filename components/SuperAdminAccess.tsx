@@ -1,5 +1,5 @@
 'use client';
-
+import { isAdmin as isAdminEmail } from '../lib/admins';
 import { AppForm, FormInput, FormSelect, FormTextarea } from './FormControls';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -9,7 +9,6 @@ import { Icon } from './Icon';
 type SetupStatus = { authorized: boolean; is_setup: boolean; username: string | null };
 type RpcResult = { ok?: boolean; message?: string; expires_at?: string };
 
-const AUTHORIZED_ADMIN_EMAIL = 'trelqotechcontact@gmail.com';
 
 export function SuperAdminAccess({ db, userId, email, onGranted, onReturn, onLogout, isAdmin = false }: {
   db: SupabaseClient;
@@ -31,8 +30,7 @@ export function SuperAdminAccess({ db, userId, email, onGranted, onReturn, onLog
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-
-  const authorizedLocally = email.trim().toLowerCase() === AUTHORIZED_ADMIN_EMAIL;
+  const authorizedLocally = isAdminEmail(email.trim());
   const passwordChecks = useMemo(() => ({
     length: password.length >= 12,
     upper: /[A-Z]/.test(password),
@@ -64,7 +62,7 @@ export function SuperAdminAccess({ db, userId, email, onGranted, onReturn, onLog
     event.preventDefault();
     const diagnostic = (...args: unknown[]) => { if (process.env.NODE_ENV === 'development') console.info('[super-admin-setup]', ...args); };
     diagnostic('Form submission started', { userId, email, rpc: 'setup_super_admin' });
-    if (email.trim().toLowerCase() !== AUTHORIZED_ADMIN_EMAIL) { setError(`Sign in with ${AUTHORIZED_ADMIN_EMAIL} to create the Super Admin.`); return; }
+    if (!authorizedLocally) { setError('This account is not authorized for admin setup.'); return; }
     if (!usernameValid) { setError('Choose a valid username: 3–32 characters, starting with a letter.'); return; }
     if (!strongPassword) { setError('Meet all password requirements before creating the Super Admin account.'); return; }
     if (password !== confirmPassword) { setError('The passwords do not match.'); return; }
@@ -114,7 +112,7 @@ export function SuperAdminAccess({ db, userId, email, onGranted, onReturn, onLog
     setBusy(true); setError(''); setNotice('');
     const reauthClient = db;
     try {
-      const { data: authData, error: authError } = await reauthClient.auth.signInWithPassword({ email: AUTHORIZED_ADMIN_EMAIL, password: accountPassword });
+      const { data: authData, error: authError } = await reauthClient.auth.signInWithPassword({ email, password: accountPassword });
       if (authError || authData.user?.id !== userId) throw new Error('Your TRELQO account password could not be verified.');
       const { data, error: recoveryError } = await db.rpc('recover_super_admin_credentials', { p_username: username.trim(), p_password: password });
       if (recoveryError) throw new Error(recoveryError.message);

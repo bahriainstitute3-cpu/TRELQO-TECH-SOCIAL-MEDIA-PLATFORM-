@@ -3369,3 +3369,111 @@ body:has(.reels-viewer) .page-heading { display: none; }
     z-index: 10000 !important;
   }
 }
+/* ===== Reels: simple TikTok style ===== */
+.reel-action-rail .reel-action,
+.reel-action-rail .reel-action.active,
+.reel-action-rail .reel-action:hover,
+.reel-action-rail .reel-more-button {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: #fff !important;
+}
+
+.reel-action-rail .reel-action svg {
+  width: 30px;
+  height: 30px;
+  background: transparent !important;
+  border: 0 !important;
+}
+
+/* Like par sirf heart laal bhar jaye */
+.reel-action-rail .reel-action[aria-label^="Like"].active svg,
+.reel-action-rail .reel-action[aria-label^="Like"].active svg * {
+  fill: #fe2c55 !important;
+  stroke: #fe2c55 !important;
+}
+
+/* Save aur repost on hon to icon gold */
+.reel-action-rail .reel-action.active:not([aria-label^="Like"]) svg {
+  color: #d4af37 !important;
+}
+
+/* Comments: right side panel */
+.reel-comments {
+  position: fixed !important;
+  inset: 64px 0 0 auto !important;
+  width: 380px !important;
+  max-width: 100% !important;
+  max-height: none !important;
+  height: auto !important;
+  margin: 0 !important;
+  transform: none !important;
+  border-radius: 0 !important;
+  background: #121212 !important;
+  color: #fff;
+  display: flex !important;
+  flex-direction: column;
+  padding: 16px !important;
+  z-index: 1000 !important;
+}
+
+.reel-comments .reel-comment-list {
+  flex: 1;
+  min-height: 0;
+  max-height: none !important;
+  overflow-y: auto;
+}
+
+@media (min-width: 900px) {
+  .reels-viewer:has(.reel-comments) { padding-right: 380px !important; }
+}
+
+/* Mobile: neeche se comments */
+@media (max-width: 899px) {
+  .reel-comments {
+    inset: auto 0 0 0 !important;
+    width: 100% !important;
+    height: 65dvh !important;
+    border-radius: 16px 16px 0 0 !important;
+  }
+}
+/* Reels icons bade */
+.reel-action-rail .reel-action {
+  display: flex !important;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 56px !important;
+  height: auto !important;
+  padding: 4px 0 !important;
+  font-size: 13px !important;
+}
+
+.reel-action-rail .reel-action svg {
+  width: 32px !important;
+  height: 32px !important;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0 !important;
+  flex-shrink: 0;
+}
+
+.reel-action-rail .reel-action span {
+  font-size: 13px !important;
+  font-weight: 600;
+}
+.reels-viewer {
+  height: calc(100dvh - 110px) !important;
+  min-height: 0 !important;
+}
+.reels-viewer .reels-scroll,
+.reels-viewer .reel-slide {
+  height: 100% !important;
+  min-height: 0 !important;
+}
+.reels-viewer .reel-frame {
+  height: 100% !important;
+  max-height: 100% !important;
+}
+.reel-action-rail { gap: 8px !important; }

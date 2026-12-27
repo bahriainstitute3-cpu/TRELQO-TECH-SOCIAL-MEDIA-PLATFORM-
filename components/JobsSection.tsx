@@ -1,6 +1,7 @@
 'use client';
 
 import { AppForm, FormInput, FormSelect, FormTextarea } from './FormControls';
+import { WhatsAppForm } from './WhatsAppForm';
 
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -155,7 +156,7 @@ export function JobsSection({
         responsibilities: String(fd.get('responsibilities') ?? '').trim(),
         qualifications: String(fd.get('qualifications') ?? '').trim(),
         benefits: String(fd.get('benefits') ?? '').trim(),
-        application_instructions: String(fd.get('application_instructions') ?? '').trim(),
+        application_instructions: [String(fd.get('application_instructions') ?? '').trim(), 'WhatsApp: ' + String(fd.get('job_whatsapp') ?? '').trim()].filter(Boolean).join('\n'),
         status: isAdmin ? String(fd.get('status') ?? 'open') : 'open',
         updated_at: new Date().toISOString(),
       };
@@ -307,33 +308,10 @@ export function JobsSection({
 
       {applyJob && (
         <div className="modal-backdrop" role="presentation" onClick={() => setApplyJob(null)}>
-          <AppForm className="modal card detail-modal stack" onSubmit={e => void submitApplication(e)} onClick={e => e.stopPropagation()}>
-            <div className="row"><div><span className="eyebrow">Apply for role</span><h2>{applyJob.title}</h2></div><button type="button" className="icon-button" onClick={() => setApplyJob(null)}>×</button></div>
-            <div className="form-grid-2">
-              <label className="field-label">Full name<FormInput name="full_name" required minLength={2} /></label>
-              <label className="field-label">Email address<FormInput name="email" type="email" required defaultValue={userEmail} /></label>
-              <label className="field-label">Phone number<FormInput name="phone" required minLength={7} /></label>
-              <label className="field-label">City<FormInput name="city" required /></label>
-              <label className="field-label">Education<FormInput name="education" required /></label>
-              <label className="field-label">Current position<FormInput name="current_position" /></label>
-              <label className="field-label">Experience<FormInput name="experience" placeholder="e.g. 2 years" required /></label>
-              <label className="field-label">Skills<FormInput name="skills" placeholder="React, TypeScript, SQL…" required /></label>
-            </div>
-            <label className="field-label">Portfolio URL (instead of CV upload)<FormInput name="portfolio_url" type="text" inputMode="url" placeholder="https://your-portfolio.com" required /></label>
-            <div className="form-grid-2">
-              <label className="field-label">LinkedIn URL<FormInput name="linkedin_url" type="text" inputMode="url" placeholder="https://linkedin.com/in/..." /></label>
-              <label className="field-label">GitHub URL<FormInput name="github_url" type="text" inputMode="url" placeholder="https://github.com/..." /></label>
-            </div>
-            <label className="field-label">Additional information<FormTextarea name="additional_info" rows={3} maxLength={2000} /></label>
-            <label className="checkbox-row">
-              <FormInput name="consent_given" type="checkbox" required />
-              <span>I consent to TRELQO TECH processing my application details for recruitment.</span>
-            </label>
-            <div className="row end">
-              <button type="button" className="button button-outline" onClick={() => setApplyJob(null)}>Cancel</button>
-              <button className="button" disabled={submitting}>{submitting ? 'Submitting…' : 'Submit application'}</button>
-            </div>
-          </AppForm>
+          <section className="modal card detail-modal stack" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()}>
+            <div className="row"><h2 className="grow">{applyJob.title}</h2><button type="button" className="icon-button" onClick={() => setApplyJob(null)}>×</button></div>
+            <WhatsAppForm key={applyJob.id} kind="job" phone={applyJob.application_instructions?.match(/WhatsApp:[ \t]*([+\d][\d \t()-]{8,})/i)?.[1]?.trim() ?? ''} title={applyJob.title + ' (' + applyJob.company_name + ')'} onNotify={onNotify} />
+          </section>
         </div>
       )}
 
@@ -362,7 +340,8 @@ export function JobsSection({
             <label className="field-label">Responsibilities<FormTextarea name="responsibilities" rows={2} defaultValue={editingJob?.responsibilities ?? ''} /></label>
             <label className="field-label">Qualifications<FormTextarea name="qualifications" rows={2} defaultValue={editingJob?.qualifications ?? ''} /></label>
             <label className="field-label">Benefits<FormTextarea name="benefits" rows={2} defaultValue={editingJob?.benefits ?? ''} /></label>
-            <label className="field-label">Application instructions<FormTextarea name="application_instructions" rows={2} defaultValue={editingJob?.application_instructions ?? ''} /></label>
+            <label className="field-label">WhatsApp number for applications<FormInput name="job_whatsapp" type="tel" required minLength={10} maxLength={20} placeholder="+92 300 1234567" defaultValue={editingJob?.application_instructions?.match(/WhatsApp:[ \t]*([+\d][\d \t()-]{8,})/i)?.[1]?.trim() ?? ''} /></label>
+            <label className="field-label">Application instructions<FormTextarea name="application_instructions" rows={2} defaultValue={editingJob?.application_instructions?.replace(/\n?WhatsApp:.*$/im, '') ?? ''} /></label>
             {isAdmin && <label className="field-label">Company logo upload<FormInput type="file" name="logo_file" accept="image/*" /></label>}
             <label className="field-label">Or logo URL<FormInput name="company_logo" defaultValue={editingJob?.company_logo ?? ''} /></label>
             <div className="row end">

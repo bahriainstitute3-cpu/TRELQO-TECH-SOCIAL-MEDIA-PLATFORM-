@@ -1,7 +1,8 @@
 'use client';
-
+import MediaEditor from '../components/studio/MediaEditor';
+import { isAdmin as isAdminEmail } from '../lib/admins';
 import { createPortal } from 'react-dom';
-
+import { ReelComments } from '../components/ReelComments';
 import { AppForm, FormInput, FormSelect, FormTextarea } from '../components/FormControls';
 
 import { ChangeEvent, FormEvent, Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type TouchEvent as ReactTouchEvent, type VideoHTMLAttributes } from 'react';
@@ -62,8 +63,9 @@ const ALLOWED_DM_DOCUMENT_TYPES = [
   'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'application/vnd.ms-powerpoint', 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 ] as const;
-const db = url && key ? createClient(url, key, { auth: { experimental: { recoveryCodes: true } } }) : null;
-
+const createMainClient = () => createClient(url!, key!, { auth: { experimental: { recoveryCodes: true } } });
+const globalForDb = globalThis as unknown as { trelqoDb?: ReturnType<typeof createMainClient> };
+const db = url && key ? (globalForDb.trelqoDb ??= createMainClient()) : null;
 type ListingKind = 'product' | 'service' | 'job' | 'business' | 'event' | 'community';
 type CreateKind = Exclude<ListingKind, 'event'> | 'post' | 'story' | 'ad';
 type Profile = {
@@ -489,8 +491,8 @@ async function createVideoThumbnail(file: File): Promise<File | null> {
   }
 }
 
-function normalizeLink(value: string) {
-  const trimmed = value.trim();
+function normalizeLink(value: string | null | undefined) {
+  const trimmed = (value ?? '').trim();
   if (!trimmed) return '';
   return safeLink(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
 }
@@ -1387,89 +1389,82 @@ function ReelsPhotoCard({ post, liked, saved, following, own, comments, commentC
   </article>;
 }
 
-function ReelPhotoSlide({ post, liked, saved, following, pending, own, comments, commentCount, commentsLoaded, onLoadComments, onLike, onSave, onShare, onFollow, onComment, onOpenProfile, onOpenPost, onReport }: {
+function ReelPhotoSlide({ post, liked, saved, reposted, repostCount, saveCount, following, pending, own, commentCount, commentsLoaded, onLoadComments, onLike, onSave, onRepost, onShare, onCopyLink, onNotInterested, onFollow, onOpenProfile, onOpenPost, onReport, commentsPanel }: {
   post: Post;
   liked: boolean;
   saved: boolean;
+  reposted: boolean;
+  repostCount: number;
+  saveCount: number;
   following: boolean;
   pending: boolean;
   own: boolean;
-  comments: Comment[];
   commentCount: number | string;
   commentsLoaded: boolean;
   onLoadComments: () => void;
   onLike: () => void;
   onSave: () => void;
+  onRepost: () => void;
   onShare: () => void;
+  onCopyLink: () => void;
+  onNotInterested: () => void;
   onFollow: () => void;
-  onComment: (content: string) => Promise<boolean>;
   onOpenProfile: () => void;
   onOpenPost: () => void;
   onReport: () => void;
+  commentsPanel: (close: () => void) => React.ReactNode;
 }) {
   const images = post.media_urls?.length ? post.media_urls : post.media_url ? [post.media_url] : [];
   const [imageIndex, setImageIndex] = useState(0);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
-  const [draft, setDraft] = useState('');
-  const [sending, setSending] = useState(false);
-  const [resolvedImage, setResolvedImage] = useState('');
-  const touchStart = useRef<{ x: number; y: number } | null>(null);
   const image = images[imageIndex] ?? images[0];
-  useEffect(() => setResolvedImage(''), [image]);
-  async function submitComment(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!draft.trim()) return;
-    setSending(true);
-    if (await onComment(draft.trim())) setDraft('');
-    setSending(false);
-  }
+
   function openComments() {
     const opening = !commentsOpen;
     setCommentsOpen(opening);
     if (opening && !commentsLoaded) onLoadComments();
   }
-  return <article className="reel-slide reel-photo-slide" data-reel-id={post.id}
-    onTouchStart={event => {
-      if ((event.target as HTMLElement).closest('button,input,textarea,aside')) return;
-      touchStart.current = { x: event.touches[0].clientX, y: event.touches[0].clientY };
-    }}
-    onTouchEnd={event => {
-      const start = touchStart.current;
-      touchStart.current = null;
-      if (!start || (event.target as HTMLElement).closest('button,input,textarea,aside')) return;
-      const dx = event.changedTouches[0].clientX - start.x;
-      const dy = event.changedTouches[0].clientY - start.y;
-      if (Math.abs(dx) < 45 || Math.abs(dx) <= Math.abs(dy)) return;
-      setImageIndex(index => Math.max(0, Math.min(images.length - 1, index + (dx < 0 ? 1 : -1))));
+
+  return <article className="reel-slide reel-photo-slide" data-reel-id={post.id}>
+    <div className="reel-frame reel-photo-frame" onDoubleClick={event => {
+      if ((event.target as HTMLElement).closest('button')) return;
+      if (!liked) onLike();
     }}>
-    <div className="reel-frame reel-photo-frame">
       {image && <>
-        {resolvedImage && <img className="reel-photo-backdrop" src={resolvedImage} alt="" aria-hidden="true" loading="lazy" decoding="async" />}
-        <img className="reel-photo-image" src={image} alt={post.alt_text || `Photo by ${post.owner_name}`} loading="lazy" decoding="async" onLoad={event => setResolvedImage(event.currentTarget.currentSrc || image)} />
+        <img className="reel-photo-backdrop" src={image} alt="" aria-hidden="true" />
+        <img className="reel-photo-image" src={image} alt={post.alt_text || `Photo by ${post.owner_name}`} />
       </>}
       {images.length > 1 && <div className="reel-photo-carousel">
-        <button type="button" data-photo-nav="previous" aria-label="Previous photo" disabled={imageIndex === 0} onClick={() => setImageIndex(index => Math.max(0, index - 1))}><Icon name="arrow-left" size={18} /></button>
-        <div className="reel-photo-dots" role="group" aria-label={`Photo ${imageIndex + 1} of ${images.length}`}>{images.map((_, index) => <button key={index} type="button" className={index === imageIndex ? 'active' : ''} aria-label={`Show photo ${index + 1}`} aria-current={index === imageIndex ? 'true' : undefined} onClick={() => setImageIndex(index)} />)}</div>
-        <button type="button" data-photo-nav="next" aria-label="Next photo" disabled={imageIndex >= images.length - 1} onClick={() => setImageIndex(index => Math.min(images.length - 1, index + 1))}><Icon name="arrow-right" size={18} /></button>
+        <button type="button" data-photo-nav="previous" aria-label="Previous photo" disabled={imageIndex === 0} onClick={() => setImageIndex(index => index - 1)}><Icon name="arrow-left" size={18} /></button>
+        <span>{imageIndex + 1} / {images.length}</span>
+        <button type="button" data-photo-nav="next" aria-label="Next photo" disabled={imageIndex >= images.length - 1} onClick={() => setImageIndex(index => index + 1)}><Icon name="arrow-right" size={18} /></button>
       </div>}
       <div className="reel-caption reel-photo-caption">
-        <div className="reel-photo-identity"><button type="button" className="identity-button reel-creator" onClick={onOpenProfile}><Avatar name={post.owner_name} src={post.owner_avatar_url} /><strong>{post.owner_name} <VerifiedMark badge={post.owner_verification_badge} rewardBadge={post.owner_reward_badge} />{post.owner_username && <span className="reel-creator-username"> @{post.owner_username}</span>}</strong></button>{!own && <button type="button" className={`reel-follow ${following || pending ? 'following' : ''}`} onClick={onFollow}>{following ? 'Following' : pending ? 'Requested' : 'Follow'}</button>}</div>
+        <div className="reel-photo-identity">
+          <button type="button" className="identity-button reel-creator" onClick={onOpenProfile}><Avatar name={post.owner_name} src={post.owner_avatar_url} /><strong>{post.owner_name} <VerifiedMark badge={post.owner_verification_badge} rewardBadge={post.owner_reward_badge} />{post.owner_username && <span className="reel-creator-username"> @{post.owner_username}</span>}</strong></button>
+          {!own && <button type="button" className={`reel-follow ${following || pending ? 'following' : ''}`} onClick={onFollow}>{following ? 'Following' : pending ? 'Requested' : 'Follow'}</button>}
+        </div>
         <p>{post.content}</p>
       </div>
-      <div className="reel-action-rail reel-photo-action-rail">
-        <button type="button" className={liked ? 'reel-action active' : 'reel-action'} onClick={onLike} aria-label="Like photo"><Icon name="heart" size={24} /><span>{post.like_count}</span></button>
-        <button type="button" className="reel-action" onClick={openComments} aria-label="Show comments" aria-expanded={commentsOpen}><Icon name="message" size={23} /><span>{commentCount}</span></button>
-        <button type="button" className="reel-action" onClick={onShare} aria-label="Share photo"><Icon name="share" size={23} /><span>Share</span></button>
-        <button type="button" className={saved ? 'reel-action active' : 'reel-action'} onClick={onSave} aria-label={saved ? 'Unsave photo' : 'Save photo'} aria-pressed={saved}><Icon name="bookmark" size={23} /><span>{saved ? 'Saved' : 'Save'}</span></button>
-        <button type="button" className="reel-action" onClick={() => setMoreOpen(value => !value)} aria-label="More photo options" aria-expanded={moreOpen}><Icon name="more" size={23} /><span>More</span></button>
-      </div>
-      {moreOpen && <aside className="reel-feedback-menu reel-photo-more-menu" aria-label="Photo options"><button type="button" onClick={() => { onOpenPost(); setMoreOpen(false); }}>Open post</button>{!own && <button type="button" onClick={() => { onReport(); setMoreOpen(false); }}>Report</button>}</aside>}
-      {commentsOpen && <aside className="reel-comments reel-photo-comments"><div className="row"><strong>Comments</strong><button type="button" className="icon-button" aria-label="Close comments" onClick={() => setCommentsOpen(false)}><Icon name="close" size={18} /></button></div><div className="reel-comment-list">{comments.slice(-5).map(comment => <p className="comment" key={comment.id}><strong>{comment.owner_name}</strong> {comment.content}</p>)}{!comments.length && <p className="muted small">No comments loaded yet.</p>}</div><AppForm className="inline-form" onSubmit={event => void submitComment(event)}><FormInput value={draft} onChange={event => setDraft(event.target.value)} maxLength={1000} placeholder="Write a comment" aria-label="Write a comment on this photo"/><button type="submit" className="button button-small" disabled={sending || !draft.trim()}>{sending ? 'Sending…' : 'Send'}</button></AppForm></aside>}
     </div>
+    <div className="reel-action-rail">
+      <button type="button" className={liked ? 'reel-action active' : 'reel-action'} onClick={onLike} aria-label="Like photo"><Icon name="heart" size={23} /><span>{post.like_count}</span></button>
+      <button type="button" className="reel-action" onClick={openComments} aria-label="Show comments"><Icon name="message" size={23} /><span>{commentCount}</span></button>
+      <button type="button" className="reel-action" onClick={onShare} aria-label="Share photo"><Icon name="share" size={23} /><span>Share</span></button>
+      <button type="button" className={reposted ? 'reel-action active' : 'reel-action'} onClick={onRepost} aria-label="Repost photo"><Icon name="repeat" size={23} /><span>{repostCount}</span></button>
+      <button type="button" className={saved ? 'reel-action active' : 'reel-action'} onClick={onSave} aria-label="Save photo"><Icon name="bookmark" size={23} /><span>{saveCount}</span></button>
+      <button type="button" className="reel-action" onClick={() => setMoreOpen(value => !value)} aria-label="More photo options"><Icon name="more" size={23} /><span>More</span></button>
+    </div>
+    {moreOpen && <aside className="reel-feedback-menu reel-photo-more-menu" aria-label="Photo options">
+      <button type="button" onClick={() => { onOpenPost(); setMoreOpen(false); }}>Open post</button>
+      <button type="button" onClick={() => { onCopyLink(); setMoreOpen(false); }}>Copy link</button>
+      {!own && <button type="button" onClick={() => { onNotInterested(); setMoreOpen(false); }}>Not interested</button>}
+      {!own && <button type="button" onClick={() => { onReport(); setMoreOpen(false); }}>Report</button>}
+    </aside>}
+    {commentsOpen && commentsPanel(() => setCommentsOpen(false))}
   </article>;
 }
-
 function ReelsViewer({
   posts, promotedJobs, sponsoredAds, onOpenJob, onFeedback, onTrack, onResetPreferences, comments, likedPosts, savedItems, following, pendingFollowTargets, reposts, currentUserId, startPostId, message,
   commentCounts, commentsLoaded, commentsLoading, commentsHaveMore, onLoadComments,
@@ -1561,6 +1556,18 @@ function ReelsViewer({
   const [videoLoading, setVideoLoading] = useState(true);
   const [videoError, setVideoError] = useState('');
   const [feedbackMenuId, setFeedbackMenuId] = useState('');
+  const [reelCounts, setReelCounts] = useState<Record<string, { reposts: number; saves: number }>>({});
+const reelIds = feedPosts.map(post => post.id).join(',');
+useEffect(() => {
+  if (!db || !reelIds) return;
+  let active = true;
+  void db.rpc('get_reel_counts', { target_posts: reelIds.split(',') }).then(({ data, error }) => {
+    if (!active || error) return;
+    const rows = (data ?? []) as { post_id: string; repost_count: number; save_count: number }[];
+    setReelCounts(Object.fromEntries(rows.map(row => [row.post_id, { reposts: Number(row.repost_count), saves: Number(row.save_count) }])));
+  });
+  return () => { active = false; };
+}, [reelIds, reposts, savedItems]);
   const lastVideoTap = useRef<{ time: number; x: number; y: number } | null>(null);
   const videoTapTimer = useRef<number | null>(null);
   const navigationLockUntil = useRef(0);
@@ -2157,7 +2164,7 @@ function ReelsViewer({
         <button type="button" className={reelMode === 'following' ? 'active' : ''} onClick={() => switchReelMode('following')}>Following</button>
         <button type="button" className={reelMode === 'trending' ? 'active' : ''} onClick={() => switchReelMode('trending')}>Trending</button>
         <button type="button" className={reelMode === 'newest' ? 'active' : ''} onClick={() => switchReelMode('newest')}>Newest</button>
-        <button type="button" className="reels-feed-options" aria-label="Reel feed options" onClick={() => setFeedbackMenuId(current => current === '__feed' ? '' : '__feed')}><Icon name="more" size={19} /></button>
+        
         {recommendationError && <span className="muted small">{recommendationError}</span>}
       </div>
       {feedbackMenuId === '__feed' && <aside className="reel-feed-menu" aria-label="Reel feed options"><strong>Feed options</strong><button type="button" onClick={() => { onResetPreferences(); setFeedbackMenuId(''); }}>Reset recommendations</button></aside>}
@@ -2171,9 +2178,39 @@ function ReelsViewer({
           {!feedPosts.length && reelMode === 'forYou' && promotedJobs.slice(0, 10).map(job => <ReelJobCard key={`job-${job.id}`} job={job} onOpen={onOpenJob} />)}
           {!feedPosts.length && reelMode === 'forYou' && sponsoredAds.map(ad => <SponsoredAdCard key={`ad-${ad.id}`} ad={ad} placement="reels" />)}
           {feedPosts.map((post, postIndex) => {
-            if (post.media_type === 'image') return <ReelPhotoSlide key={post.id} post={post} liked={likedPosts.has(post.id)} saved={savedItems.has(`post:${post.id}`)} following={following.has(post.owner)} pending={pendingFollowTargets.has(post.owner)} own={post.owner === currentUserId} comments={comments[post.id] ?? []} commentCount={commentCounts[post.id] ?? 'Comments'} commentsLoaded={commentsLoaded.has(post.id)} onLoadComments={() => onLoadComments(post.id)} onLike={() => onLike(post)} onSave={() => onSave(post.id)} onShare={() => onShare(post)} onFollow={() => onFollow(post.owner)} onComment={content => onComment(post.id, content)} onOpenProfile={() => onProfile(post.owner, post.id, 0)} onOpenPost={() => onOpenPost(post)} onReport={() => onReport(post)} />;
+           if (post.media_type === 'image') return <ReelPhotoSlide
+  key={post.id}
+  post={post}
+  liked={likedPosts.has(post.id)}
+  saved={savedItems.has(`post:${post.id}`)}
+  reposted={reposts.some(item => item.post_id === post.id && item.user_id === currentUserId)}
+  repostCount={reelCounts[post.id]?.reposts ?? 0}
+  saveCount={reelCounts[post.id]?.saves ?? 0}
+  following={following.has(post.owner)}
+  pending={pendingFollowTargets.has(post.owner)}
+  own={post.owner === currentUserId}
+  commentCount={commentCounts[post.id] ?? 'Comments'}
+  commentsLoaded={commentsLoaded.has(post.id)}
+  onLoadComments={() => onLoadComments(post.id)}
+  onLike={() => onLike(post)}
+  onSave={() => onSave(post.id)}
+  onRepost={() => onRepost(post.id)}
+  onShare={() => onShare(post)}
+  onCopyLink={() => onCopyLink(post)}
+  onNotInterested={() => onFeedback(post, 'not_interested')}
+  onFollow={() => onFollow(post.owner)}
+  onOpenProfile={() => onProfile(post.owner, post.id, 0)}
+  onOpenPost={() => onOpenPost(post)}
+  onReport={() => onReport(post)}
+  commentsPanel={close => db && <ReelComments db={db} postId={post.id} userId={currentUserId} ownerId={post.owner}
+    renderAvatar={(name, src, className) => <Avatar name={name} src={src} className={className} />}
+    onProfile={userId => onProfile(userId, post.id, 0)}
+    onSend={(content, parentId) => onComment(post.id, content, parentId)}
+    onDelete={id => onDeleteComment(post.id, id)}
+    onClose={close} />}
+/>;
             const postComments = comments[post.id] ?? [];
-            const repostCount = reposts.filter(item => item.post_id === post.id).length;
+            const repostCount = reelCounts[post.id]?.reposts ?? 0;
             const isReposted = reposts.some(item => item.post_id === post.id && item.user_id === currentUserId);
             const active = activeReelId === post.id;
             const isNext = postIndex === activeReelIndex + 1;
@@ -2326,51 +2363,39 @@ function ReelsViewer({
                   <button type="button" className="reel-action" onClick={() => onShare(post)} aria-label="Share reel"><Icon name="share" size={23} /><span>Share</span></button>
                   <button type="button" className={isReposted ? 'reel-action active' : 'reel-action'} onClick={() => onRepost(post.id)} aria-label="Repost reel" aria-pressed={isReposted}><Icon name="repeat" size={23} /><span>{repostCount}</span></button>
                   <span className="reel-views" aria-label={`${post.view_count} views`}>◉ {post.view_count}</span>
-                  <button type="button" className={savedItems.has(`post:${post.id}`) ? 'reel-action active' : 'reel-action'} aria-pressed={savedItems.has(`post:${post.id}`)} onClick={() => onSave(post.id)} aria-label={savedItems.has(`post:${post.id}`) ? 'Unsave reel' : 'Save reel'}><Icon name="bookmark" size={23} /><span>{savedItems.has(`post:${post.id}`) ? 'Saved' : 'Save'}</span></button>
-                  <button type="button" className="reel-more-button" aria-label="More reel options" aria-expanded={feedbackMenuId === post.id} onClick={() => setFeedbackMenuId(current => current === post.id ? '' : post.id)}>•••</button>
-                </div>
-                {feedbackMenuId === post.id && <aside className="reel-feedback-menu" aria-label="Recommendation controls">
-                  <strong>Reel options</strong>
-                  <button type="button" onClick={() => { onShareToStory(post); setFeedbackMenuId(''); }}>Add to Story</button>
-                  <button type="button" onClick={() => { openCreator(post); setFeedbackMenuId(''); }}>View creator profile</button>
-                  <button type="button" onClick={() => { onOpenPost(post); setFeedbackMenuId(''); }}>Open post</button>
-                  <button type="button" onClick={() => { onShare(post); setFeedbackMenuId(''); }}>Share reel</button>
-                  <button type="button" aria-pressed={savedItems.has(`post:${post.id}`)} onClick={() => { onSave(post.id); setFeedbackMenuId(''); }}>{savedItems.has(`post:${post.id}`) ? 'Remove from saved' : 'Save reel'}</button>
-                  <button type="button" onClick={() => { onCopyLink(post); setFeedbackMenuId(''); }}>Copy reel link</button>
-                  <button type="button" onClick={() => { onOpenContentPreferences(); setFeedbackMenuId(''); }}>Content preferences</button>
-                  {post.owner !== currentUserId && <button type="button" onClick={() => { onReport(post); setFeedbackMenuId(''); }}>Report reel</button>}
-                  {post.owner !== currentUserId && <button type="button" className="danger" onClick={() => { onBlock(post.owner); setFeedbackMenuId(''); }}>Block creator</button>}
-                  {post.owner !== currentUserId && following.has(post.owner) && <button type="button" onClick={() => { onFollow(post.owner); setFeedbackMenuId(''); }}>Unfollow creator</button>}
-                  <button type="button" onClick={() => { onFeedback(post, 'not_interested'); setFeedbackMenuId(''); }}>Not interested</button>
-                  <button type="button" onClick={() => { onFeedback(post, 'less_like_this'); setFeedbackMenuId(''); }}>Show less like this</button>
-                  <button type="button" onClick={() => { onFeedback(post, 'more_like_this'); setFeedbackMenuId(''); }}>Show more like this</button>
-                  {post.owner !== currentUserId && <button type="button" onClick={() => { onFeedback(post, 'hide_creator'); setFeedbackMenuId(''); }}>Hide creator</button>}
-                  {extractHashtags(post.content)[0] && <button type="button" onClick={() => { onFeedback(post, 'mute_hashtag', extractHashtags(post.content)[0]); setFeedbackMenuId(''); }}>Mute #{extractHashtags(post.content)[0]}</button>}
-                </aside>}
-                {commentPostId === post.id && (
-                  <aside className="reel-comments">
-                    <div className="row"><strong>Comments</strong><button type="button" className="icon-button" aria-label="Close comments" onClick={() => setCommentPostId('')}>×</button></div>
-                    <div className="reel-comment-list">
-                      {postComments.filter(item => !item.parent_id).map(item => (
-                        <div className="reel-comment-thread" key={item.id}>
-                          <p className="comment"><strong>{item.owner_name} <VerifiedMark badge={item.owner_verification_badge} rewardBadge={item.owner_reward_badge} /></strong> {item.content}{item.owner === currentUserId && <button type="button" className="text-button" onClick={() => onDeleteComment(post.id, item.id)}>Delete</button>}</p>
-                          {postComments.filter(reply => reply.parent_id === item.id).map(reply => (
-                            <p className="comment reel-comment-reply" key={reply.id}><strong>{reply.owner_name} <VerifiedMark badge={reply.owner_verification_badge} rewardBadge={reply.owner_reward_badge} /></strong> {reply.content}{reply.owner === currentUserId && <button type="button" className="text-button" onClick={() => onDeleteComment(post.id, reply.id)}>Delete</button>}</p>
-                          ))}
-                          <button type="button" className="text-button" onClick={() => { setReplyToCommentId(item.id); setCommentText(`@${item.owner_name} `); }}>Reply</button>
-                        </div>
-                      ))}
-                      {!postComments.length && !commentsLoading.has(post.id) && <p className="muted small">Be the first to comment.</p>}
-                      {commentsLoading.has(post.id) && <p className="muted small">Loading comments…</p>}
-                      {commentsLoaded.has(post.id) && commentsHaveMore[post.id] && <button type="button" className="text-button self-start" onClick={() => onLoadComments(post.id)} disabled={commentsLoading.has(post.id)}>{commentsLoading.has(post.id) ? 'Loading…' : 'Load more comments'}</button>}
-                    </div>
-                    <AppForm className="inline-form" onSubmit={event => void submitReelComment(event, post.id)}>
-                      <FormInput value={commentText} onChange={event => setCommentText(event.target.value)} placeholder={replyToCommentId ? 'Write a reply' : 'Write a comment'} maxLength={1000} />
-                      <button className="button button-small" disabled={sendingComment || !commentText.trim()}>{sendingComment ? 'Sending…' : 'Send'}</button>
-                    </AppForm>
-                  </aside>
-                )}
+                                    <button type="button" className={savedItems.has(`post:${post.id}`) ? 'reel-action active' : 'reel-action'} aria-pressed={savedItems.has(`post:${post.id}`)} onClick={() => onSave(post.id)} aria-label={savedItems.has(`post:${post.id}`) ? 'Unsave reel' : 'Save reel'}><Icon name="bookmark" size={23} /><span>{reelCounts[post.id]?.saves ?? 0}</span></button>
+                                    <span style={{ position: 'relative', display: 'flex' }}>
+                    <button type="button" className="reel-more-button" aria-label="More reel options" aria-expanded={feedbackMenuId === post.id} onClick={() => setFeedbackMenuId(current => current === post.id ? '' : post.id)}>•••</button>
+                    {feedbackMenuId === post.id && <>
+                      <span style={{ position: 'fixed', inset: 0, zIndex: 19 }} onClick={() => setFeedbackMenuId('')} />
+                      <span className="reel-feedback-menu" role="menu" style={{ position: 'absolute', zIndex: 20, right: 0, bottom: 'calc(100% + 8px)', top: 'auto', left: 'auto', display: 'grid', gap: 2, width: 230, padding: 8, border: 0, borderRadius: 12, background: '#fff', boxShadow: '0 12px 40px #0009' }}>
+                        {[
+                          { label: floatingPlayerId === post.id ? 'Floating Player (On)' : 'Floating Player', icon: 'M4 4h11v5M4 4v16h7M13 12h7v9h-7zM7 8l4 4M11 8v4H7', run: () => void toggleFloatingPlayer(post.id) },
+                          { label: 'Captions', icon: 'M3 18 8 6l5 12M5 14h6M21 12v6M21 15a3 3 0 1 1-6 0 3 3 0 0 1 6 0z', run: () => toggleCaptions(post.id) },
+                          { label: 'Not interested', icon: 'M12 21s-8-5.2-8-11a4.6 4.6 0 0 1 8-3 4.6 4.6 0 0 1 8 3c0 5.8-8 11-8 11zM12 7l-2 4 4 2-2 4', run: () => onFeedback(post, 'not_interested') },
+                          ...(post.owner !== currentUserId ? [{ label: 'Report', icon: 'M5 21V4h13l-3 4.5 3 4.5H5', run: () => onReport(post) }] : []),
+                        ].map(item => (
+                          <button type="button" role="menuitem" key={item.label} onClick={() => { item.run(); setFeedbackMenuId(''); }} style={{ display: 'flex', alignItems: 'center', gap: 12, minHeight: 44, padding: '0 10px', border: 0, borderRadius: 8, background: 'transparent', color: '#161823', fontSize: 15, fontWeight: 600, textAlign: 'left' }}>
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={item.icon} /></svg>
+                            {item.label}
+                          </button>
+                        ))}
+                      </span>
+                    </>}
+                  </span>
+                                  </div>
+                
+              
+                              {commentPostId === post.id && db && (
+                <ReelComments ownerId={post.owner} db={db} postId={post.id} userId={currentUserId}
+                  renderAvatar={(name, src, className) => <Avatar name={name} src={src} className={className} />}
+                  onProfile={userId => onProfile(userId, post.id, videoRefs.current.get(post.id)?.currentTime ?? 0)}
+                  onSend={(content, parentId) => onComment(post.id, content, parentId)}
+                  onDelete={id => onDeleteComment(post.id, id)}
+                  onClose={() => setCommentPostId('')} />
+              )}
               </article>
+              
               {reelMode === 'forYou' && ((postIndex + 1) % 4 === 0 || postIndex === feedPosts.length - 1) && promotedJobs[Math.floor(postIndex / 4)] && (() => {
                 const job = promotedJobs[Math.floor(postIndex / 4)];
                 return <ReelJobCard key={`job-${job.id}`} job={job} onOpen={onOpenJob} />;
@@ -2513,6 +2538,30 @@ function CreateDialog({
   const storyGalleryInputRef = useRef<HTMLInputElement>(null);
   const storyCameraInputRef = useRef<HTMLInputElement>(null);
   const allSelectedMedia = [...selectedMedia, ...selectedCameraMedia];
+  const [editing, setEditing] = useState<{ file: File; index: number; target: 'post' | 'story' } | null>(null);
+  const canEdit = (file?: File | null) => Boolean(file && file.type !== 'image/gif');
+  function setInputFiles(input: HTMLInputElement | null, files: File[]) {
+    if (!input) return;
+    const transfer = new DataTransfer(); files.forEach(file => transfer.items.add(file)); input.files = transfer.files;
+  }
+  function applyEdit(file: File, music: File | null) {
+    if (!editing) return;
+    if (editing.target === 'story') {
+      setSelectedStoryMedia(file);
+      setInputFiles(storyGalleryInputRef.current, [file]);
+      setInputFiles(storyCameraInputRef.current, []);
+      const audioInput = formRef.current?.elements.namedItem('story_audio');
+      if (music && audioInput instanceof HTMLInputElement) setInputFiles(audioInput, [music]);
+    } else {
+      const files = allSelectedMedia.map((item, index) => index === editing.index ? file : item);
+      setSelectedMedia(files); setSelectedCameraMedia([]);
+      setInputFiles(galleryInputRef.current, files);
+      setInputFiles(cameraInputRef.current, []);
+      setInputFiles(videoInputRef.current, []);
+      scheduleDraftAutosave();
+    }
+    setEditing(null);
+  }
   const previewUrls = useMemo(() => allSelectedMedia.map(file => URL.createObjectURL(file)), [selectedMedia, selectedCameraMedia]);
   useEffect(() => () => previewUrls.forEach(url => URL.revokeObjectURL(url)), [previewUrls]);
   useEffect(() => { onClearMessage(); }, [kind, onClearMessage]);
@@ -2609,9 +2658,9 @@ function CreateDialog({
             <div className="create-post-stepper" aria-label="Post creation steps">{['Media', 'Details', 'Audience', 'Options', 'Publish'].map((step, index) => <button type="button" key={step} className={postStep === index ? 'active' : postStep > index ? 'complete' : ''} onClick={() => setPostStep(index)}><span>{index + 1}</span>{step}</button>)}</div>
             <fieldset className="create-post-step" hidden={postStep !== 0}>
               <legend>Select media</legend>
-              <div className="composer-media-actions"><button type="button" className="composer-media-button" onClick={() => galleryInputRef.current?.click()}><Icon name="camera"/> Add photos</button><button type="button" className="composer-media-button" onClick={() => videoInputRef.current?.click()}><Icon name="clapperboard"/> Add video</button><button type="button" className="composer-media-button" onClick={() => setCameraTarget('post')}><Icon name="camera"/> Open camera</button></div>
-              <FormInput ref={galleryInputRef} className="composer-file-input" type="file" name="media" accept="image/jpeg,image/png,image/webp,image/gif" multiple onChange={event => { setSelectedMedia(Array.from(event.currentTarget.files ?? [])); setSelectedCameraMedia([]); if (cameraInputRef.current) cameraInputRef.current.value = ''; if (videoInputRef.current) videoInputRef.current.value = ''; }} aria-label="Choose photos from gallery" />
-            <FormInput ref={videoInputRef} className="composer-file-input" type="file" name="video_media" accept="video/mp4,video/webm" onChange={event => { setSelectedMedia(Array.from(event.currentTarget.files ?? [])); setSelectedCameraMedia([]); if (galleryInputRef.current) galleryInputRef.current.value = ''; if (cameraInputRef.current) cameraInputRef.current.value = ''; }} aria-label="Choose a video from gallery" />
+              <div className="composer-media-actions"><button type="button" className="composer-media-button" onClick={() => setCameraTarget('post')}><Icon name="camera"/> Camera</button><button type="button" className="composer-media-button" onClick={() => galleryInputRef.current?.click()}><Icon name="plus"/> Gallery</button></div>
+              <FormInput ref={galleryInputRef} className="composer-file-input" type="file" name="media" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" multiple onChange={event => { const files = Array.from(event.currentTarget.files ?? []); setSelectedMedia(files); setSelectedCameraMedia([]); if (cameraInputRef.current) cameraInputRef.current.value = ''; if (videoInputRef.current) videoInputRef.current.value = ''; if (canEdit(files[0])) setEditing({ file: files[0], index: 0, target: 'post' }); }} aria-label="Choose photos or a video from gallery" />
+            <FormInput ref={videoInputRef} className="composer-file-input" type="file" name="video_media" accept="video/mp4,video/webm" onChange={event => { setSelectedMedia(Array.from(event.currentTarget.files ?? [])); setSelectedCameraMedia([]); if (galleryInputRef.current) galleryInputRef.current.value = ''; if (cameraInputRef.current) cameraInputRef.current.value = ''; const file = event.currentTarget.files?.[0]; if (file) setEditing({ file, index: 0, target: 'post' }); }} aria-label="Choose a video from gallery" />
               <FormInput ref={cameraInputRef} className="composer-file-input" type="file" name="camera_media" accept="image/*" capture="environment" onChange={event => { setSelectedCameraMedia(Array.from(event.currentTarget.files ?? [])); setSelectedMedia([]); if (galleryInputRef.current) galleryInputRef.current.value = ''; if (videoInputRef.current) videoInputRef.current.value = ''; }} aria-label="Take a photo with camera" />
               <p className="muted tiny composer-media-hint">Choose up to 10 photos, or one MP4/WebM video. Select again to replace your selection.</p>
               {(draftPreviewMedia.length > 0 || allSelectedMedia.length > 0) && <div className="media-upload-previews" aria-label="Post media preview">
@@ -2621,6 +2670,7 @@ function CreateDialog({
                 </div>)}
                 {allSelectedMedia.map((file, index) => <div className="create-media-preview" key={`${file.name}-${index}`}>
                   {file.type.startsWith('video/') ? <video src={previewUrls[index]} controls playsInline preload="metadata" /> : <img src={previewUrls[index]} alt={`Selected image ${index + 1}`} />}
+                  {canEdit(file) && <button type="button" onClick={() => setEditing({ file, index, target: 'post' })}>Edit</button>}
                   <button type="button" aria-label={`Remove ${file.name}`} onClick={() => { if (index < selectedMedia.length) setSelectedMedia(current => current.filter((_, itemIndex) => itemIndex !== index)); else setSelectedCameraMedia(current => current.filter((_, itemIndex) => itemIndex !== index - selectedMedia.length)); }}>Remove</button>
                 </div>)}
               </div>}
@@ -2662,11 +2712,11 @@ function CreateDialog({
           <>
             {sharedReel && <div className="story-reel-share-preview">{sharedReel.thumbnail_url ? <SignedImage src={sharedReel.thumbnail_url} alt="Reel preview"/> : sharedReel.media_url && <SignedVideo src={sharedReel.media_url} muted playsInline preload="metadata"/>}<span><strong>{sharedReel.owner_name}</strong><small>Original Reel</small><small>{sharedReel.content}</small></span></div>}
             <label className="field-label">Story text (optional)<FormTextarea name="caption" placeholder="Add a status or caption…" maxLength={500} rows={3} /></label>
-            {!sharedReel && <div className="composer-media-actions"><button type="button" className="composer-media-button" onClick={() => storyGalleryInputRef.current?.click()}><Icon name="plus"/> Choose story media</button><button type="button" className="composer-media-button" onClick={() => setCameraTarget('story')}><Icon name="camera"/> Open camera</button></div>}
+            {!sharedReel && <div className="composer-media-actions"><button type="button" className="composer-media-button" onClick={() => storyGalleryInputRef.current?.click()}><Icon name="plus"/> Gallery</button><button type="button" className="composer-media-button" onClick={() => setCameraTarget('story')}><Icon name="camera"/> Camera</button></div>}
             {!sharedReel && <>
-            <FormInput ref={storyGalleryInputRef} className="composer-file-input" type="file" name="story_media" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" onChange={event => { const file = event.currentTarget.files?.[0] ?? null; setSelectedStoryMedia(file); if (storyCameraInputRef.current) storyCameraInputRef.current.value = ''; }} aria-label="Choose story photo or video" />
+            <FormInput ref={storyGalleryInputRef} className="composer-file-input" type="file" name="story_media" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" onChange={event => { const file = event.currentTarget.files?.[0] ?? null; setSelectedStoryMedia(file); if (storyCameraInputRef.current) storyCameraInputRef.current.value = ''; if (file && canEdit(file)) setEditing({ file, index: 0, target: 'story' }); }} aria-label="Choose story photo or video" />
             <FormInput ref={storyCameraInputRef} className="composer-file-input" type="file" name="story_camera" accept="image/*,video/mp4,video/webm" capture="environment" onChange={event => { const file = event.currentTarget.files?.[0] ?? null; setSelectedStoryMedia(file); if (storyGalleryInputRef.current) storyGalleryInputRef.current.value = ''; }} aria-label="Take a story photo with camera" />
-            {selectedStoryMedia && <div className="create-media-preview story-create-preview">{selectedStoryMedia.type.startsWith('video/') ? <video src={storyPreviewUrl} controls playsInline preload="metadata" /> : <img src={storyPreviewUrl} alt="Story preview" />}<button type="button" onClick={() => { setSelectedStoryMedia(null); if (storyGalleryInputRef.current) storyGalleryInputRef.current.value = ''; if (storyCameraInputRef.current) storyCameraInputRef.current.value = ''; }}>Remove</button></div>}
+            {selectedStoryMedia && <div className="create-media-preview story-create-preview">{selectedStoryMedia.type.startsWith('video/') ? <video src={storyPreviewUrl} controls playsInline preload="metadata" /> : <img src={storyPreviewUrl} alt="Story preview" />}{canEdit(selectedStoryMedia) && <button type="button" onClick={() => setEditing({ file: selectedStoryMedia!, index: 0, target: 'story' })}>Edit</button>}<button type="button" onClick={() => { setSelectedStoryMedia(null); if (storyGalleryInputRef.current) storyGalleryInputRef.current.value = ''; if (storyCameraInputRef.current) storyCameraInputRef.current.value = ''; }}>Remove</button></div>}
             <p className="muted tiny composer-media-hint">Stories expire after 24 hours. Camera access depends on your device and browser.</p>
             <label className="field-label">Add music / audio (optional)<FormInput type="file" name="story_audio" accept="audio/*" /><span className="muted tiny">Upload audio you have permission to use. Viewers can play it with the story.</span></label>
             </>}
@@ -2720,8 +2770,10 @@ function CreateDialog({
         if (galleryInputRef.current) galleryInputRef.current.value = '';
         if (videoInputRef.current) videoInputRef.current.value = '';
       }
+      setEditing({ file, index: 0, target: cameraTarget });
       setCameraTarget(null);
     }} />}
+    {editing && <MediaEditor file={editing.file} allowPhotoMusic={editing.target === 'story'} onClose={() => setEditing(null)} onDone={applyEdit} />}
     </>
   );
 }
@@ -4207,6 +4259,7 @@ if (!db) return;if (!db) return;
       if (!freshRows.length) {
         return;
       }
+      
       const enriched = await enrichPostRows(freshRows);
       if (generation !== reelFeedGenerationRef.current) return;
       const merged = mergePageById(reelPostsRef.current, enriched);
@@ -8599,7 +8652,7 @@ useEffect(() => {
   const activeStory = stories[storyViewerIndex];
 
   const unreadNotificationCount = notifications.filter(n => !n.is_read).length + followRequests.length;
-  const canSeeAdminLogin = session.user.email?.trim().toLowerCase() === 'trelqotechcontact@gmail.com' && Boolean(session.user.email_confirmed_at);
+  const canSeeAdminLogin = isAdminEmail(session.user.email?.trim()) && Boolean(session.user.email_confirmed_at);
   const visibleNav = navigation.filter(item => item.path !== '/admin' || canSeeAdminLogin);
 
   return (
@@ -9739,7 +9792,7 @@ useEffect(() => {
       {reportRequest && <ReportDialog targetType={reportRequest.targetType} onClose={() => setReportRequest(null)} onSubmit={async (category, subcategory, explanation) => {
         if (!db || !session) return;
         const duplicate = await db.from('reports').select('id').eq('reporter_id', session.user.id).eq('target_type', reportRequest.targetType).eq('target_id', reportRequest.targetId).eq('status', 'open').limit(1).maybeSingle();
-        if (duplicate.error) throw duplicate.error;
+        if (duplicate.error) throw new Error(duplicate.error.message); 
         if (duplicate.data) {
           setReportRequest(null);
           setMessage('You already have an open report for this item. The moderation team can review it.');
@@ -9747,7 +9800,7 @@ useEffect(() => {
         }
         const reason = `${category}: ${subcategory}. ${explanation}`.trim().slice(0, 500);
         const { error } = await db.from('reports').insert({ reporter_id: session.user.id, target_type: reportRequest.targetType, target_id: reportRequest.targetId, reported_user_id: reportRequest.reportedUserId, category, subcategory, explanation: explanation.trim(), reason });
-        if (error) throw error;
+        if (error) throw new Error(error.message);
         setReportRequest(null);
         setMessage('Report submitted for admin review. Your identity is not shown to the reported account.');
       }} />}
