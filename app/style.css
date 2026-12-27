@@ -3290,3 +3290,82 @@ body:has(.reels-viewer) .page-heading { display: none; }
   .home-view-mode .post-actions { justify-content: space-between; }
   .home-view-mode .post-actions .action { flex: 1 1 auto; min-width: 0; padding-inline: 5px; font-size: .74rem; }
 }
+/* Full screen reels */
+.reels-viewer {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 90 !important;
+  width: 100% !important;
+  max-width: none !important;
+  height: 100dvh !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  background: #000;
+}
+.reels-scroll {
+  height: 100dvh !important;
+  max-height: none !important;
+  overflow-y: auto;
+  scroll-snap-type: y mandatory;
+}
+.reels-scroll .reel-slide {
+  height: 100dvh !important;
+  min-height: 100dvh !important;
+  scroll-snap-align: start;
+}
+.reels-scroll .reel-frame {
+  height: calc(100dvh - 16px) !important;
+  max-height: none !important;
+  width: auto !important;
+  max-width: 100vw !important;
+  aspect-ratio: 9 / 16;
+}
+.reels-scroll .reel-video {
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: contain;
+}
+.modal-backdrop {
+  z-index: 200 !important;
+}
+@media (max-width: 700px) {
+  .reels-scroll .reel-frame {
+    width: 100vw !important;
+    height: 100dvh !important;
+    border-radius: 0 !important;
+  }
+}
+/* Mobile: open chat takes the full screen */
+@media (max-width: 768px) {
+  .inbox-layout.mobile-chat-open .chat-panel {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100% !important;
+    height: 100dvh !important;
+    max-height: none !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    border-radius: 0 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+    z-index: 900;
+    background-color: #0f0f0f;
+  }
+  html[data-theme="light"] .inbox-layout.mobile-chat-open .chat-panel {
+    background-color: #ffffff;
+  }
+  .inbox-layout.mobile-chat-open .chat-panel > * {
+    flex-shrink: 0;
+  }
+  .inbox-layout.mobile-chat-open .chat-panel > .chat-messages {
+    flex: 1 1 0 !important;
+    min-height: 0 !important;
+    height: auto !important;
+    overflow-y: auto !important;
+  }
+  .modal-backdrop {
+    z-index: 10000 !important;
+  }
+}

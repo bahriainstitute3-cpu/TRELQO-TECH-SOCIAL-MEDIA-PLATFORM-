@@ -1,0 +1,23 @@
+.studio{position:fixed;inset:0;z-index:1200;background:#0f1117;color:#f4f5f8;display:flex;flex-direction:column;overflow:hidden}
+.studio header{display:flex;gap:8px;align-items:center;padding:10px 12px;padding-top:max(10px,env(safe-area-inset-top));border-bottom:1px solid #2a2e3a}
+.studio header strong{margin-right:auto}
+.studio-status{margin:0;padding:4px 12px;min-height:1.6em;font-size:13px;color:#ffd479}
+.studio-body{flex:1;min-height:0;display:grid;grid-template-columns:minmax(240px,380px) 1fr;gap:12px;padding:0 12px 12px}
+.studio-preview{display:flex;flex-direction:column;gap:6px;min-height:0}
+.studio-preview canvas{max-width:100%;max-height:calc(100% - 90px);aspect-ratio:9/16;margin:0 auto;background:#000;border-radius:10px;touch-action:none}
+.studio-tools{overflow-y:auto;min-height:0;display:flex;flex-direction:column;gap:10px;padding-bottom:env(safe-area-inset-bottom)}
+.studio fieldset{border:1px solid #2a2e3a;border-radius:10px;display:flex;flex-direction:column;gap:8px;min-width:0;margin:0;padding:10px}
+.studio-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.studio-button,.studio select,.studio textarea,.studio-clips button{background:#232734;color:inherit;border:1px solid #3a3f4f;border-radius:8px;padding:8px 10px;font:inherit;font-size:14px;cursor:pointer;max-width:100%}
+.studio textarea{flex:1;min-width:0;min-height:52px}
+.studio-button.primary,.studio-clips button[aria-pressed=true]{background:#5b5bf0;border-color:#5b5bf0}
+.studio-button:disabled{opacity:.45;cursor:default}
+.studio-button input[type=file]{position:absolute;width:1px;height:1px;opacity:0}
+.studio-clips{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px}
+.studio-range{display:grid;grid-template-columns:110px 1fr;gap:8px;align-items:center;font-size:13px}
+.studio-range input{width:100%;min-width:0}
+.studio-result{width:100%;max-width:270px;border-radius:10px;align-self:center;flex-shrink:0}
+@media (max-width:760px){
+  .studio-body{grid-template-columns:1fr;grid-template-rows:auto 1fr}
+  .studio-preview canvas{height:36vh;max-height:36vh}
+}

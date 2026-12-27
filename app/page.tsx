@@ -1,5 +1,7 @@
 'use client';
 
+import { createPortal } from 'react-dom';
+
 import { AppForm, FormInput, FormSelect, FormTextarea } from '../components/FormControls';
 
 import { ChangeEvent, FormEvent, Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type TouchEvent as ReactTouchEvent, type VideoHTMLAttributes } from 'react';
@@ -848,7 +850,7 @@ function FeedAutoVideo({ src, poster, className, homeFeed = false }: { src: stri
   }, []);
 
   return <div className="feed-autoplay-video-wrap">
-    <video ref={videoRef} className={className} src={src} poster={poster ?? undefined} muted={activeMuted} playsInline loop preload="none" />
+       <video ref={videoRef} className={className} src={src} poster={poster ?? undefined} muted={activeMuted} playsInline loop preload="auto" />
     {homeFeed ? <div className="home-feed-volume-control" role="group" aria-label="Home feed video volume" onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
       <button type="button" className="feed-video-volume" aria-label={activeMuted ? 'Unmute home feed videos' : 'Mute home feed videos'} aria-pressed={activeMuted} title={activeMuted ? 'Unmute videos' : 'Mute videos'} onClick={() => setHomeFeedVolumePreference({ ...sharedVolume, muted: !sharedVolume.muted, volume: sharedVolume.muted && sharedVolume.volume === 0 ? 0.7 : sharedVolume.volume })}>
         <Icon name={activeMuted ? 'volume-x' : 'volume'} size={18} />
@@ -2174,6 +2176,7 @@ function ReelsViewer({
             const repostCount = reposts.filter(item => item.post_id === post.id).length;
             const isReposted = reposts.some(item => item.post_id === post.id && item.user_id === currentUserId);
             const active = activeReelId === post.id;
+            const isNext = postIndex === activeReelIndex + 1;
 
             return (
               <Fragment key={post.id}>
@@ -2185,10 +2188,10 @@ function ReelsViewer({
                   <video
                     className="reel-video"
                     tabIndex={active ? 0 : -1}
-                    src={active ? post.media_url ?? undefined : undefined}
+                    src={active || isNext ? post.media_url ?? undefined : undefined}
                     poster={post.thumbnail_url ?? undefined}
                     playsInline
-                    preload={active ? 'auto' : 'none'}
+                    preload={active || isNext ? 'auto' : 'none'}
                     onClick={event => handleVideoTap(event, post)}
                     onPlay={event => {
                       if (!active) return;
@@ -3171,7 +3174,11 @@ export default function Page() {
   const [shareRecipientIds, setShareRecipientIds] = useState<Set<string>>(new Set());
   const [shareRecipientsLoading, setShareRecipientsLoading] = useState(false);
   const [messageBusy, setMessageBusy] = useState(false);
-  const [conversationMembers, setConversationMembers] = useState<ConversationMember[]>([]);
+  const [allConversationMembers, setConversationMembers] = useState<ConversationMember[]>([]);
+  const conversationMembers = useMemo(
+    () => allConversationMembers.filter(member => member.conversation_id === activeConversation),
+    [allConversationMembers, activeConversation],
+  );
   const [conversationUserSettings, setConversationUserSettings] = useState<Record<string, { muted_messages: boolean; muted_calls: boolean; theme: string; cleared_at: string | null; hidden_at: string | null }>>({});
   const [conversationNicknames, setConversationNicknames] = useState<{ setter_user_id: string; target_user_id: string; nickname: string }[]>([]);
   const [chatDetailsOpen, setChatDetailsOpen] = useState(false);
@@ -3461,53 +3468,41 @@ export default function Page() {
     }
   }
 
-  async function rememberAccountSession(nextSession: Session) {
-    if (!db) return;
+   const rememberedTokenRef = useRef('');
+
+   async function rememberAccountSession(nextSession: Session) {
+    if (!db || rememberedTokenRef.current === nextSession.access_token) return;
+    rememberedTokenRef.current = nextSession.access_token;
     try {
-      const client = getAccountAuthClient(nextSession.user.id);
-      const { data: existingResult, error: existingError } = await client.auth.getSession();
-      if (existingError) throw existingError;
-      if (existingResult.session?.access_token !== nextSession.access_token) {
-        const { error } = await client.auth.setSession({
-          access_token: nextSession.access_token,
-          refresh_token: nextSession.refresh_token,
-        });
-        if (error) throw error;
-      }
+      const userId = nextSession.user.id;
+      // Sirf save karo, koi refresh request nahi
+      localStorage.setItem(`trelqo-account-${userId}`, JSON.stringify(nextSession));
 
       const accounts = parseDeviceAccounts(localStorage.getItem(deviceAccountsStorageKey));
-      let account = accounts.find(item => item.id === nextSession.user.id);
+      let account = accounts.find(item => item.id === userId);
       if (!account) {
-        const { data, error } = await client.from('profiles')
+        const { data } = await db.from('profiles')
           .select('id,name,username,avatar_url')
-          .eq('id', nextSession.user.id)
+          .eq('id', userId)
           .maybeSingle();
-        if (error) throw error;
         const meta = nextSession.user.user_metadata ?? {};
-        const fallbackName = String(meta.name ?? meta.full_name ?? nextSession.user.email?.split('@')[0] ?? 'Member').slice(0, 60);
-        const fallbackAvatar = typeof meta.avatar_url === 'string' ? meta.avatar_url
-          : typeof meta.picture === 'string' ? meta.picture : null;
         account = {
-          id: nextSession.user.id,
-          name: data?.name ?? fallbackName,
+          id: userId,
+          name: data?.name ?? String(meta.name ?? meta.full_name ?? 'Member').slice(0, 60),
           username: data?.username ?? '',
-          avatar_url: data?.avatar_url ?? fallbackAvatar,
+          avatar_url: data?.avatar_url ?? null,
         };
       }
-      const { data: activeResult, error: activeError } = await db.auth.getSession();
-      if (activeError) throw activeError;
-      const updatedAccounts = [...accounts.filter(item => item.id !== account?.id), account];
+      const updatedAccounts = [...accounts.filter(item => item.id !== userId), account];
       storeDeviceAccounts(updatedAccounts);
       setDeviceAccounts(updatedAccounts);
-      if (activeResult.session?.user.id === nextSession.user.id) {
-        localStorage.setItem(activeDeviceAccountStorageKey, account.id);
-        setActiveAccountId(account.id);
-      }
+      localStorage.setItem(activeDeviceAccountStorageKey, userId);
+      setActiveAccountId(userId);
     } catch (error) {
-      setMessage(error instanceof Error ? `Could not securely save this account on the device: ${error.message}` : 'Could not save this account on the device.');
+      rememberedTokenRef.current = '';
+      console.warn('Account save failed:', error);
     }
   }
-
   async function checkSessionMfa(nextSession: Session | null) {
     if (!db || !nextSession) {
       setMfaRequired(false);
@@ -3712,7 +3707,8 @@ export default function Page() {
   }
 
   const loadStories = useCallback(async (userId: string) => {
-    if (!db) return;
+  
+if (!db) return;if (!db) return;
     const { data, error } = await db.from('stories').select('id,owner,caption,media_url,media_type,audio_url,shared_post_id,created_at,expires_at')
       .gt('expires_at', new Date().toISOString())
       .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(100);
@@ -4005,7 +4001,7 @@ export default function Page() {
     let active = true;
     void Promise.all(conversations.map(async conversation => {
       const clearedAt = conversationUserSettings[conversation.id]?.cleared_at ?? '1970-01-01T00:00:00.000Z';
-      const ownMember = conversationMembers.find(member => member.conversation_id === conversation.id && member.user_id === session.user.id);
+      const ownMember = allConversationMembers.find(member => member.conversation_id === conversation.id && member.user_id === session.user.id);
       const [lastResult, unreadResult] = await Promise.all([
         db.from('messages').select('id,conversation_id,sender,content,message_type,created_at')
           .eq('conversation_id', conversation.id).gt('created_at', clearedAt)
@@ -4034,7 +4030,7 @@ export default function Page() {
       await Promise.all(rows.filter(item => item.incoming).map(item => db.rpc('mark_conversation_delivered', { target_conversation: item.id })));
     });
     return () => { active = false; };
-  }, [currentPath, floatingMessagesOpen, session?.user.id, conversations, conversationUserSettings, conversationMembers]);
+  }, [currentPath, floatingMessagesOpen, session?.user.id, conversations, conversationUserSettings, allConversationMembers]);
 
   useEffect(() => {
     if (!db || !session?.user.id) { setStories([]); return; }
@@ -5600,8 +5596,8 @@ useEffect(() => {
           const trackStatus = await channel.track({ user_id: session.user.id, online_at: new Date().toISOString() });
           if (trackStatus !== 'ok') setMessage(`Could not publish online status: ${trackStatus}`);
         } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          setMessage('Online status is temporarily unavailable.');
-        }
+          console.warn('Presence channel:', status);
+                }
       });
 
   return () => {
@@ -9188,22 +9184,39 @@ useEffect(() => {
                       <section className="chat-detail-section"><h3>Privacy &amp; management</h3>{!selectedConversation.is_group && <><button type="button" className="chat-detail-action danger" onClick={() => void blockConversationUser(selectedConversation)}>Block user</button><button type="button" className="chat-detail-action" onClick={() => setReportTarget({ userId: selectedConversation.other_id })}>Report user</button></>}<button type="button" className="chat-detail-action" onClick={() => void clearConversationForMe()}>Clear chat for me</button><button type="button" className="chat-detail-action danger" onClick={() => void deleteConversationForMe()}>Delete chat from inbox</button></section>
                       </div>
                     </aside>}
-                    {groupMembersOpen && selectedConversation?.is_group && <section className="group-members-panel">
-                      {conversationMembers.some(member => member.user_id === session.user.id && member.role === 'admin') && (
-                        <div className="group-title-edit"><FormInput aria-label="Group name" value={newGroupTitle} onChange={event => setNewGroupTitle(event.target.value)} maxLength={80} placeholder="Group name" /><button className="button button-small" disabled={!newGroupTitle.trim()} onClick={() => void updateGroupTitle()}>Save name</button></div>
-                      )}
-                      {conversationMembers.filter(member => member.status !== 'declined').map(member => {
-                        const person = profilesById[member.user_id];
-                        const ownRole = conversationMembers.find(item => item.user_id === session.user.id)?.role;
-                        return <div className="group-member-row" key={member.user_id}>
-                          <Avatar name={person?.name ?? 'Member'} src={person?.avatar_url} />
-                          <span className="grow"><strong>{person?.name ?? 'Member'}</strong><small className="muted">{member.role}{member.status === 'pending' ? ' · invited' : ''}</small></span>
-                          {(ownRole === 'admin' && member.user_id !== session.user.id || member.user_id === session.user.id && member.role !== 'admin') &&
-                            <button className="text-button danger" onClick={() => void manageGroupMember(member.user_id, 'remove')}>{member.user_id === session.user.id ? 'Leave' : 'Remove'}</button>}
-                        </div>;
-                      })}
-                      {conversationMembers.some(member => member.user_id === session.user.id && member.role === 'admin') && <button className="button button-outline button-small" onClick={() => { setGroupInviteMode(true); setNewGroupOpen(true); }}>＋ Add member</button>}
-                    </section>}
+                    {groupMembersOpen && selectedConversation?.is_group && createPortal(
+  <div className="modal-backdrop" role="presentation" onClick={() => setGroupMembersOpen(false)}>
+    <section className="modal card" role="dialog" aria-modal="true" aria-label="Group members" onClick={event => event.stopPropagation()}
+      style={{ display: 'flex', flexDirection: 'column', gap: 12, width: 'min(440px, 92vw)', maxHeight: '80dvh', overflowY: 'auto' }}>
+      <div className="profile-section-heading" style={{ flexShrink: 0 }}>
+        <h2>Members ({conversationMembers.filter(member => member.status !== 'declined').length})</h2>
+        <button type="button" className="text-button" onClick={() => setGroupMembersOpen(false)}>Close</button>
+      </div>
+      {conversationMembers.some(member => member.user_id === session.user.id && member.role === 'admin') && (
+        <div className="group-title-edit" style={{ flexShrink: 0 }}>
+          <FormInput aria-label="Group name" value={newGroupTitle} onChange={event => setNewGroupTitle(event.target.value)} maxLength={80} placeholder="Group name" />
+          <button className="button button-small" disabled={!newGroupTitle.trim()} onClick={() => void updateGroupTitle()}>Save name</button>
+        </div>
+      )}
+      {conversationMembers.filter(member => member.status !== 'declined').map(member => {
+        const person = profilesById[member.user_id];
+        const ownRole = conversationMembers.find(item => item.user_id === session.user.id)?.role;
+        return <div className="group-member-row" key={member.user_id} style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0, minHeight: 48 }}>
+          <Avatar name={person?.name ?? 'Member'} src={person?.avatar_url} />
+          <span style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+            <strong>{person?.name ?? 'Member'}</strong>
+            <small className="muted">{member.role}{member.status === 'pending' ? ' · invited' : ''}</small>
+          </span>
+          {(ownRole === 'admin' && member.user_id !== session.user.id || member.user_id === session.user.id && member.role !== 'admin') &&
+            <button className="text-button danger" onClick={() => void manageGroupMember(member.user_id, 'remove')}>{member.user_id === session.user.id ? 'Leave' : 'Remove'}</button>}
+        </div>;
+      })}
+      {conversationMembers.some(member => member.user_id === session.user.id && member.role === 'admin') &&
+        <button className="button button-outline button-small" style={{ flexShrink: 0 }} onClick={() => { setGroupMembersOpen(false); setGroupInviteMode(true); setNewGroupOpen(true); }}>＋ Add member</button>}
+    </section>
+  </div>,
+  document.body
+)}
                     <div className="chat-search-row"><label className="conversation-search"><span aria-hidden="true">⌕</span><FormInput aria-label="Search messages" value={messageSearch} onChange={event => setMessageSearch(event.target.value)} placeholder="Search in conversation" /></label></div>
                     {messageSearch.trim() && <p className={messageSearchError ? 'status-message' : 'muted small'} role={messageSearchError ? 'alert' : 'status'}>
                       {messageSearchError
