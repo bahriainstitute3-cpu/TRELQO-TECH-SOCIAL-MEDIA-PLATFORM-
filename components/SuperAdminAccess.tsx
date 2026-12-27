@@ -135,11 +135,11 @@ export function SuperAdminAccess({ db, userId, email, onGranted, onReturn, onLog
   async function sendAccountPasswordReset() {
     setBusy(true); setError(''); setNotice('');
     try {
-      const { error: resetError } = await db.auth.resetPasswordForEmail(AUTHORIZED_ADMIN_EMAIL, {
+      const { error: resetError } = await db.auth.resetPasswordForEmail(email, {
         redirectTo: `${window.location.origin}/`,
       });
       if (resetError) throw resetError;
-      setNotice(`If Supabase Auth can deliver mail for ${AUTHORIZED_ADMIN_EMAIL}, a password reset link is on its way. Check Inbox, Spam, and Promotions.`);
+      setNotice(`If Supabase Auth can deliver mail for ${email}, a password reset link is on its way. Check Inbox, Spam, and Promotions.`);
     } catch (cause) {
       setError(cause instanceof Error ? `Reset email could not be requested: ${cause.message}` : 'Reset email could not be requested. Try again.');
     } finally {

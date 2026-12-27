@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { supabase, getAccounts, switchAccount, logoutCurrent, SavedAccount } from "@/lib/accounts";
+import { supabase, getAccounts, switchAccount, logoutCurrent, type SavedAccount } from "../lib/accounts";
 
 export default function AccountSwitcher() {
   const [open, setOpen] = useState(false);

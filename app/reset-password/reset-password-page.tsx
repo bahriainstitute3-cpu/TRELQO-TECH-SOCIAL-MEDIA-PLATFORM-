@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { supabase } from "@/lib/accounts";
+import { supabase } from "../../lib/accounts";
 
 const field = "w-full rounded-lg border border-[#D4AF37]/40 bg-transparent p-3 text-white";
 
