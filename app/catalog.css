@@ -1,0 +1,70 @@
+/* Marketplace, Services, Jobs: mobile + desktop layout. Loaded after premium.css. */
+.marketplace-section, .services-section, .stack:has(.job-card):not(.saved-library) {
+  --hit: 44px; width: 100%; min-width: 0; container-type: inline-size;
+}
+.marketplace-section > *, .services-section > * { min-width: 0; }
+
+.marketplace-section .catalog-grid, .services-section .catalog-grid {
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; align-items: stretch;
+}
+.stack:not(.saved-library) > .listing-grid { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
+.job-card { min-width: 0; padding: 18px; overflow-wrap: anywhere; }
+.job-card .catalog-actions { margin-top: auto; }
+.catalog-body h3 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.catalog-actions, .job-card .chip-row { flex-wrap: wrap; }
+
+:is(.marketplace-section, .services-section, .stack:has(.job-card)) .filter-bar {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px;
+}
+:is(.marketplace-section, .services-section, .stack:has(.job-card)) .filter-bar > * { width: 100%; min-width: 0; }
+
+/* Desktop popups: centred, scroll inside */
+:is(.marketplace-section, .services-section, .stack) > .modal-backdrop {
+  position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 24px;
+}
+:is(.marketplace-section, .services-section, .stack) > .modal-backdrop > .modal {
+  width: min(720px, 100%); max-height: calc(100dvh - 48px); margin: 0; overflow-y: auto; overscroll-behavior: contain;
+}
+
+@media (min-width: 1100px) {
+  .marketplace-section .filter-bar > input:first-child, .services-section .filter-bar > input:first-child { grid-column: span 2; }
+}
+
+@media (max-width: 720px) {
+  :is(.marketplace-section, .services-section, .stack:has(.job-card)) :is(input, select, textarea) { font-size: 16px; min-height: var(--hit, 44px); }
+  :is(.marketplace-section, .services-section, .stack:has(.job-card)) :is(input[type="checkbox"], input[type="radio"]) { min-height: 0; }
+
+  /* Tabs scroll sideways instead of wrapping */
+  :is(.marketplace-section, .services-section) .location-bar { display: grid; grid-template-columns: minmax(0, 1fr); }
+  :is(.marketplace-section, .services-section) .location-bar select { width: 100%; }
+  :is(.marketplace-section, .services-section) .location-bar > .row,
+  .stack:has(.job-card) > .row:first-child {
+    flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px;
+  }
+  :is(.marketplace-section, .services-section) .location-bar > .row > *,
+  .stack:has(.job-card) > .row:first-child > .button { flex: 0 0 auto; }
+  .stack:has(.job-card) > .row:first-child > .grow { display: none; }
+
+  :is(.marketplace-section, .services-section, .stack:has(.job-card)) .filter-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  :is(.marketplace-section, .services-section, .stack:has(.job-card)) .filter-bar > input:first-child { grid-column: 1 / -1; }
+  :is(.marketplace-section, .services-section) .form-grid-2, .stack > .modal-backdrop .form-grid-2 { grid-template-columns: minmax(0, 1fr); }
+
+  .marketplace-section .catalog-grid, .services-section .catalog-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .marketplace-section .catalog-actions, .services-section .catalog-actions { align-items: stretch; }
+  .marketplace-section .catalog-actions .button, .services-section .catalog-actions .button { flex: 1 1 100%; min-height: 40px; }
+  .stack:not(.saved-library) > .listing-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .job-card .catalog-actions .button { min-height: 44px; flex: 1 1 auto; }
+  .cart-row, .order-contact-row { flex-wrap: wrap; }
+
+  /* Popups become bottom sheets */
+  :is(.marketplace-section, .services-section, .stack) > .modal-backdrop { align-items: flex-end; padding: 0; }
+  :is(.marketplace-section, .services-section, .stack) > .modal-backdrop > .modal {
+    width: 100%; max-width: 100%; max-height: 92dvh; border-radius: 18px 18px 0 0;
+    padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+  .stack > .modal-backdrop .detail-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 359px) {
+  .marketplace-section .catalog-grid, .services-section .catalog-grid { grid-template-columns: minmax(0, 1fr); }
+}

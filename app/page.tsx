@@ -55,6 +55,9 @@ import { Icon, type IconName } from '../components/Icon';
 import { Tooltip } from '../components/Tooltip';
 import { AVATAR_VARIANT_WIDTHS, createImageVariants, responsiveImageSizes, responsiveImageVariantPaths, responsiveImageVariantUrls } from '../lib/media-variants';
 import { getCachedSignedStorageUrl, getCachedSignedStorageUrls } from '../lib/signed-media';
+import { useSaveCount } from '../lib/save-counts';
+import { TotalLikes } from '../components/TotalLikes';
+import CreatorStudio from '../components/studio/CreatorStudio';
 
 const url = supabaseUrl;
 const key = supabaseKey;
@@ -722,6 +725,18 @@ function SignedVideo({ src, className, ...props }: { src?: string | null; classN
   const [signFailed, setSignFailed] = useState(false);
   const [nearViewport, setNearViewport] = useState(false);
   const placeholderRef = useRef<HTMLSpanElement>(null);
+  const [signedPoster, setSignedPoster] = useState<string | undefined>(undefined);
+  const poster = props.poster;
+  useEffect(() => {
+    setSignedPoster(undefined);
+    if (!poster || !nearViewport) return;
+    const bucket = storageBucketFromUrl(poster);
+    const path = bucket ? storagePathFromPublicUrl(poster, bucket) : null;
+    if (!path) { setSignedPoster(poster); return; }
+    let active = true;
+    void cachedSignedImageUrl(bucket!, path).then(url => { if (active) setSignedPoster(url ?? undefined); });
+    return () => { active = false; };
+  }, [poster, nearViewport]);
   useEffect(() => {
     setNearViewport(false);
     if (!placeholderRef.current || typeof IntersectionObserver === 'undefined') { setNearViewport(true); return; }
@@ -763,7 +778,7 @@ function SignedVideo({ src, className, ...props }: { src?: string | null; classN
   }, [src, nearViewport]);
   if (signFailed) return <span className={`media-unavailable ${className ?? ''}`} role="img" aria-label="Video unavailable" />;
   if (!signedUrl) return <span ref={placeholderRef} className={`media-loading ${className ?? ''}`} role="status" aria-label="Loading video" />;
-  return <video {...props} src={signedUrl} preload={props.preload ?? 'none'} className={className} />;
+  return <video {...props} poster={signedPoster} src={signedUrl} preload={props.preload ?? 'none'} className={className} />;
 }
 
 const feedVideoVisibility = new Map<HTMLVideoElement, number>();
@@ -1089,6 +1104,7 @@ function PostCard({
   onToggleComments?: (post: Post) => void;
   onBlock?: (userId: string) => void;
 }) {
+  const saveCount = useSaveCount(db, post.id, saved);
   const [showComments, setShowComments] = useState(false);
   const [comment, setComment] = useState('');
   const [replyingTo, setReplyingTo] = useState<string | null>(null);
@@ -1207,7 +1223,7 @@ function PostCard({
         )}
         <button className="action" onClick={() => { const opening = !showComments; setShowComments(opening); if (opening && !commentsLoaded) onLoadComments(); }}><Icon name="message" /> <span>{post.allow_comments === false ? 'Comments off' : commentCount === null ? 'Comments' : `${commentCount} comments`}</span></button>
         {onShare && <button className="action" onClick={onShare}><Icon name="send" /> Share</button>}
-        <button className={saved ? 'action active' : 'action'} onClick={onSave}><Icon name="bookmark" /> {saved ? 'Saved' : 'Save'}</button>
+        <button className={saved ? 'action active' : 'action'} onClick={onSave}><Icon name="bookmark" /> {!!saveCount && <span>{saveCount}</span>} {saved ? 'Saved' : 'Save'}</button>
       </div>
       {homeFeedPost && <div className="home-feed-post-caption">
         {post.owner_username && <strong>@{post.owner_username}</strong>}
@@ -3139,6 +3155,7 @@ export default function Page() {
   const [postDrafts, setPostDrafts] = useState<PostDraft[]>([]);
   const [postDraftsLoading, setPostDraftsLoading] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [studioOpen, setStudioOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(true);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -8730,7 +8747,7 @@ useEffect(() => {
           <button className="icon-button theme-button" aria-label="Toggle color theme" onClick={() => setDarkMode(!darkMode)}><Icon name={darkMode ? 'sun' : 'moon'} /></button>
           <button className="profile-trigger" aria-label="Open account menu" aria-expanded={accountMenuOpen} onClick={() => { setMenuOpen(false); setAccountMenuOpen(open => !open); }}><Avatar name={profile?.name ?? 'Member'} src={profile?.avatar_url} /></button>
         </div>
-        {menuOpen && <div className="create-menu card">{createOptions.map(option => <button key={option.kind} onClick={() => { setMenuOpen(false); if (option.kind === 'job') navigate('/jobs'); else setCreateKind(option.kind); }}>{option.label}</button>)}</div>}
+        {menuOpen && <div className="create-menu card">{createOptions.map(option => <button key={option.kind} onClick={() => { setMenuOpen(false); if (option.kind === 'job') navigate('/jobs'); else setCreateKind(option.kind); }}>{option.label}</button>)}<button type="button" onClick={() => { setMenuOpen(false); setStudioOpen(true); }}>Creator Studio</button></div>}
         {accountMenuOpen && <div className="account-menu card">
           <button type="button" className="account-menu-current" aria-label="Visit your profile" onClick={() => { setAccountMenuOpen(false); navigate('/profile'); }}><Avatar name={profile?.name ?? 'Member'} src={profile?.avatar_url} /><span><strong>{profile?.name ?? 'Your account'}</strong><small>@{profile?.username || 'member'} · Active</small></span></button>
           <button onClick={() => openAccountManager('login')}>Switch accounts{deviceAccounts.length ? ` (${deviceAccounts.length})` : ''}</button>
@@ -8774,6 +8791,7 @@ useEffect(() => {
                   return sidebarCollapsed ? <Tooltip key={navKey} label={item.label}>{navButton}</Tooltip> : navButton;
                 })}
                 {group.title === 'MAIN' && sidebarCreateOpen && <div className="sidebar-create-menu" aria-label="Create menu">
+                  <button type="button" onClick={() => { setSidebarCreateOpen(false); setSidebarOpen(false); setStudioOpen(true); }}><Icon name="camera" /><span>Creator Studio</span></button>
                   <button type="button" onClick={() => openSidebarCreate('post')}><Icon name="plus" /><span>Create post</span></button>
                   <button type="button" onClick={() => openSidebarCreate('post')}><Icon name="clapperboard" /><span>Upload reel / video</span></button>
                   <button type="button" onClick={() => openSidebarCreate('story')}><Icon name="camera" /><span>Create story</span></button>
@@ -8908,6 +8926,7 @@ useEffect(() => {
                             <span><strong>{viewedStats.posts}</strong><small>posts</small></span>
                             <button onClick={() => void showConnections('followers', viewedProfile.id)}><strong>{viewedStats.followers}</strong><small>followers</small></button>
                             <button onClick={() => void showConnections('following', viewedProfile.id)}><strong>{viewedStats.following}</strong><small>following</small></button>
+                            <TotalLikes db={db} userId={viewedProfile.id} />
                           </div>
                         </div>
                         {viewingOwnProfile
@@ -9525,16 +9544,19 @@ useEffect(() => {
                   {!posts.some(post => savedItems.has(`post:${post.id}`) && post.media_type !== 'video') && <EmptyState title="No saved posts" text="Save posts from the feed to view them here." />}
                 </div>
               }
-              reelsContent={
-                <div className="stack">
-                  {posts.filter(post => savedItems.has(`post:${post.id}`) && post.media_type === 'video').map(post => (
-                    <PostCard key={post.id} post={post} comments={comments[post.id] ?? []} commentCount={commentCounts[post.id] ?? null} commentsLoaded={commentsLoaded.has(post.id)} commentsLoading={commentsLoading.has(post.id)} hasMoreComments={commentsHaveMore[post.id] ?? false} onLoadComments={() => void loadPostComments(post.id)} liked={likedPosts.has(post.id)} saved following={following.has(post.owner)} canFollow={post.owner !== session.user.id} isOwner={post.owner === session.user.id} currentUserId={session.user.id}
-                      onLike={() => void toggleLike(post)} onSave={() => void toggleSaved('post', post.id)}
-                      onFollow={() => void toggleFollow(post.owner)} onComment={(content, parentId) => addComment(post.id, content, parentId)} onDeletePost={() => void deletePost(post)} onDeleteComment={commentId => void deleteComment(post.id, commentId)} onEditComment={(commentId, content) => editComment(post.id, commentId, content)} onProfile={openProfile} onOpenReel={openReel} onShare={() => shareReel(post)} onShowLikes={() => void showPostLikes(post.id)} onReport={() => void reportEntity('reel', post.id, post.owner)} onHashtag={tag => searchForHashtag(tag, true)} {...postCardMenuProps(post)} />
+              reelsContent={(() => {
+                const savedReels = posts.filter(post => savedItems.has(`post:${post.id}`) && post.media_type === 'video');
+                if (!savedReels.length) return <EmptyState title="No saved reels" text="Save reels to view them here." />;
+                return <div className="profile-media-grid profile-reels-grid">
+                  {savedReels.map(post => (
+                    <button type="button" key={post.id} className="profile-media-tile" onClick={() => openReel(post.id)} aria-label={`Open reel by ${post.owner_name}`}>
+                      <SignedVideo src={post.media_url} muted playsInline preload={post.thumbnail_url ? 'none' : 'metadata'} poster={post.thumbnail_url ?? undefined} />
+                      <span className="profile-reel-play" aria-hidden="true">▶</span>
+                      <span className="profile-media-overlay"><span>♥ {post.like_count}</span><span>▢ {comments[post.id]?.length ?? 0}</span></span>
+                    </button>
                   ))}
-                  {!posts.some(post => savedItems.has(`post:${post.id}`) && post.media_type === 'video') && <EmptyState title="No saved reels" text="Save reels while watching to find them here." />}
-                </div>
-              }
+                </div>;
+              })()}
             />
           ) : currentPath === '/drafts' ? (
             <section className="post-drafts-page">
@@ -9594,7 +9616,7 @@ useEffect(() => {
                   <button type="button" className="explore-search-trigger" onClick={() => { setExploreSearchOpen(true); window.setTimeout(() => exploreSearchInputRef.current?.focus(), 0); }}><Icon name="search"/><span>{search || 'Search reels, people or topics'}</span></button>
                   <div className="explore-reel-grid">
                     {visibleFeedPosts.filter(post => post.media_type === 'video' && post.media_url).map(post => <button type="button" className="explore-reel-tile" key={post.id} onClick={() => openReel(post.id)} aria-label={`Watch reel by ${post.owner_name}: ${post.content || 'Video'}`}>
-                      <video src={post.media_url ?? undefined} poster={post.thumbnail_url ?? undefined} muted playsInline preload="none"/>
+                      <SignedVideo src={post.media_url} poster={post.thumbnail_url ?? undefined} muted playsInline preload={post.thumbnail_url ? 'none' : 'metadata'}/>
                       <span className="explore-reel-meta"><strong>{post.owner_name}</strong><small>◉ {Number(post.view_count || 0).toLocaleString()}</small></span>
                     </button>)}
                     {!visibleFeedPosts.some(post => post.media_type === 'video' && post.media_url) && <p className="muted small explore-no-reels">{search.trim() ? 'No reels match your search.' : 'No reels to show yet.'}</p>}
@@ -9611,14 +9633,14 @@ useEffect(() => {
                   <div className="explore-search-results" role="listbox" aria-label="Search results">
                     {search.trim().length < 2 ? <>
                       <h2>Discover</h2><p className="muted small">Search people, reel captions and hashtags.</p>
-                      {posts.filter(post => post.media_type === 'video' && post.media_url).slice(0, 8).map(post => <button type="button" role="option" aria-selected="false" className="explore-search-reel-result" key={post.id} onClick={() => { setExploreSearchOpen(false); setSearch(''); openReel(post.id); }}><video src={post.media_url ?? undefined} poster={post.thumbnail_url ?? undefined} muted playsInline preload="none"/><span><strong>{post.owner_name}</strong><small>{post.content || 'Reel'}</small></span></button>)}
+                      {posts.filter(post => post.media_type === 'video' && post.media_url).slice(0, 8).map(post => <button type="button" role="option" aria-selected="false" className="explore-search-reel-result" key={post.id} onClick={() => { setExploreSearchOpen(false); setSearch(''); openReel(post.id); }}><SignedVideo src={post.media_url} poster={post.thumbnail_url ?? undefined} muted playsInline preload={post.thumbnail_url ? 'none' : 'metadata'}/><span><strong>{post.owner_name}</strong><small>{post.content || 'Reel'}</small></span></button>)}
                     </> : <>
                       <p className="explore-search-section-label">Accounts</p>
                       {searchPeopleLoading && <p className="muted small">Searching accounts…</p>}
                       {searchPeopleError && <p className="status-message" role="status">Account search failed: {searchPeopleError}</p>}
                       {searchPeople.map(person => <button type="button" role="option" aria-selected="false" className="explore-search-person-result" key={person.id} onClick={() => { setExploreSearchOpen(false); setSearch(''); openProfile(person.id); }}><Avatar name={person.name} src={person.avatar_url}/><span><strong>{person.name}</strong><small>@{person.username}</small></span></button>)}
                       <p className="explore-search-section-label">Reels</p>
-                      {posts.filter(post => post.media_type === 'video' && post.media_url && normalizeSearchText(`${post.content} ${post.owner_name}`).includes(normalizeSearchText(search))).slice(0, 20).map(post => <button type="button" role="option" aria-selected="false" className="explore-search-reel-result" key={post.id} onClick={() => { setExploreSearchOpen(false); setSearch(''); openReel(post.id); }}><video src={post.media_url ?? undefined} poster={post.thumbnail_url ?? undefined} muted playsInline preload="none"/><span><strong>{post.owner_name}</strong><small>{post.content || 'Reel'}</small></span></button>)}
+                      {posts.filter(post => post.media_type === 'video' && post.media_url && normalizeSearchText(`${post.content} ${post.owner_name}`).includes(normalizeSearchText(search))).slice(0, 20).map(post => <button type="button" role="option" aria-selected="false" className="explore-search-reel-result" key={post.id} onClick={() => { setExploreSearchOpen(false); setSearch(''); openReel(post.id); }}><SignedVideo src={post.media_url} poster={post.thumbnail_url ?? undefined} muted playsInline preload={post.thumbnail_url ? 'none' : 'metadata'}/><span><strong>{post.owner_name}</strong><small>{post.content || 'Reel'}</small></span></button>)}
                       {!searchPeopleLoading && !searchPeople.length && !posts.some(post => post.media_type === 'video' && post.media_url && normalizeSearchText(`${post.content} ${post.owner_name}`).includes(normalizeSearchText(search))) && <p className="muted small">No accounts or reels found for “{search}”.</p>}
                     </>}
                   </div>
@@ -9639,7 +9661,7 @@ useEffect(() => {
                             <div className="suggested-reels-heading"><strong>Suggested reels</strong><button type="button" onClick={() => navigate('/reels')}>See all</button></div>
                             <div className="suggested-reels-track">
                               {reelPosts.slice(0, 8).map(reel => <button type="button" className="suggested-reel-tile" key={reel.id} onClick={() => openReel(reel.id)} aria-label={`Watch reel by ${reel.owner_name}`}>
-                                <video src={reel.media_url ?? undefined} poster={reel.thumbnail_url ?? undefined} muted playsInline preload="none" />
+                                <SignedVideo src={reel.media_url} poster={reel.thumbnail_url ?? undefined} muted playsInline preload={reel.thumbnail_url ? 'none' : 'metadata'} />
                                 <span className="suggested-reel-play"><Icon name="play" /></span>
                               </button>)}
                             </div>
@@ -9822,6 +9844,17 @@ useEffect(() => {
           </button>
         </section>
       </div>}
+      {studioOpen && db && session && <CreatorStudio
+        db={db}
+        userId={session.user.id}
+        upload={async (bucket, path, file, onProgress) => {
+          const { data } = await db.auth.getSession();
+          if (!data.session) throw new Error('Please sign in again.');
+          await uploadStorageObject(db, bucket, path, file, data.session.access_token, onProgress);
+        }}
+        onClose={() => setStudioOpen(false)}
+        onPublished={() => { window.location.reload(); }}
+      />}
       {createKind && <CreateDialog kind={createKind} busy={busy} message={message} sharedReel={storyReelPost} editingPost={editingPost} initialDraft={postDraftToEdit} initialStep={postEditorStep} initialContent={homeComposerText} uploadIntent={postUploadIntent} onSavePostDraft={savePostDraft} onClearMessage={clearMessage} onClose={() => { setCreateKind(null); setPostUploadIntent(null); setStoryReelPost(null); setEditingPost(null); setPostDraftToEdit(null); setPostEditorStep(0); }} onSubmit={event => void submitCreate(event)} />}
       {reportRequest && <ReportDialog targetType={reportRequest.targetType} onClose={() => setReportRequest(null)} onSubmit={async (category, subcategory, explanation) => {
         if (!db || !session) return;
@@ -10234,13 +10267,13 @@ function SearchResultsSection({
     {!loading && !error && tab === 'top' && people.length > 0 && <section className="search-result-section"><div className="search-result-section-heading"><h3>People</h3><button className="text-button" onClick={() => chooseTab('people')}>See all people</button></div><div className="search-people-list">{people.slice(0, 3).map(person => <article className="card search-person-card" key={person.id}><button className="search-person-identity" onClick={() => onOpenProfile(person.id)}><Avatar name={person.name} src={person.avatar_url} size="large"/><span><strong>{person.name} <VerifiedMark badge={person.verification_badge} rewardBadge={person.reward_badge}/></strong><small>@{person.username}</small><small className="search-person-bio">{person.bio || 'TRELQO member'}</small><small>{person.followers.toLocaleString()} followers</small></span></button><div className="search-person-actions"><button className={`button button-small ${following.has(person.id) ? 'button-outline' : ''}`} onClick={() => onFollow(person.id)}>{following.has(person.id) ? 'Following' : pendingFollowTargets.has(person.id) ? 'Requested' : 'Follow'}</button><button className="button button-outline button-small" onClick={() => onOpenProfile(person.id)}>View profile</button></div></article>)}</div></section>}
     {!loading && !error && tab === 'people' && people.length > 0 && <div className="search-people-list">{people.map(person => <article className="card search-person-card" key={person.id}><button className="search-person-identity" onClick={() => onOpenProfile(person.id)}><Avatar name={person.name} src={person.avatar_url} size="large"/><span><strong>{person.name} <VerifiedMark badge={person.verification_badge} rewardBadge={person.reward_badge}/></strong><small>@{person.username}</small><small className="search-person-bio">{person.bio || 'TRELQO member'}</small><small>{person.followers.toLocaleString()} followers</small></span></button><div className="search-person-actions"><button className={`button button-small ${following.has(person.id) ? 'button-outline' : ''}`} onClick={() => onFollow(person.id)}>{following.has(person.id) ? 'Following' : pendingFollowTargets.has(person.id) ? 'Requested' : 'Follow'}</button><button className="button button-outline button-small" onClick={() => onOpenProfile(person.id)}>View profile</button></div></article>)}</div>}
     {!loading && !error && (tab === 'posts' || (tab === 'top' && postResults.length > 0)) && <div className="search-post-results">{postResults.map(post => <div className="search-post-result" key={post.id}><PostCard post={post} comments={comments[post.id] ?? []} commentCount={commentCounts[post.id] ?? null} commentsLoaded={commentsLoaded.has(post.id)} commentsLoading={commentsLoading.has(post.id)} hasMoreComments={commentsHaveMore[post.id] ?? false} onLoadComments={() => onLoadComments(post.id)} liked={likedPosts.has(post.id)} saved={savedItems.has(`post:${post.id}`)} following={following.has(post.owner)} canFollow={post.owner !== currentUserId} isOwner={post.owner === currentUserId} currentUserId={currentUserId} onLike={() => void onLike(post)} onSave={() => onSave(post.id)} onFollow={() => onFollow(post.owner)} onComment={(content, parentId) => onComment(post.id, content, parentId)} onDeletePost={() => onDeletePost(post)} onDeleteComment={commentId => onDeleteComment(post.id, commentId)} onEditComment={(commentId, content) => onEditComment(post.id, commentId, content)} onProfile={onOpenProfile} onOpenReel={() => onOpenReel(post)} onShare={() => onShare(post)} onReport={() => onReport(post)} onHashtag={onHashtag}/><button type="button" className="button button-outline button-small search-post-open" onClick={() => onOpenPost(post)}>Open post details</button></div>)}</div>}
-    {!loading && !error && tab === 'reels' && reelResults.length > 0 && <div className="search-reels-grid">{reelResults.map(post => <button type="button" className="search-reel-tile" key={post.id} onClick={() => onOpenReel(post)} aria-label={`Play reel by ${post.owner_name}`}><video src={post.media_url ?? undefined} poster={post.thumbnail_url ?? undefined} muted playsInline preload="none" onMouseEnter={event => { void event.currentTarget.play().catch(() => undefined); }} onMouseLeave={event => { event.currentTarget.pause(); event.currentTarget.currentTime = 0; }}/><span className="search-reel-overlay"><span className="search-reel-play"><Icon name="play" size={22}/></span><span><strong>@{post.owner_username || post.owner_name}</strong><small>{post.content}</small></span><b>{post.view_count.toLocaleString()} views</b></span></button>)}</div>}
+    {!loading && !error && tab === 'reels' && reelResults.length > 0 && <div className="search-reels-grid">{reelResults.map(post => <button type="button" className="search-reel-tile" key={post.id} onClick={() => onOpenReel(post)} aria-label={`Play reel by ${post.owner_name}`}><SignedVideo src={post.media_url} poster={post.thumbnail_url ?? undefined} muted playsInline preload={post.thumbnail_url ? 'none' : 'metadata'} onMouseEnter={event => { void event.currentTarget.play().catch(() => undefined); }} onMouseLeave={event => { event.currentTarget.pause(); event.currentTarget.currentTime = 0; }}/><span className="search-reel-overlay"><span className="search-reel-play"><Icon name="play" size={22}/></span><span><strong>@{post.owner_username || post.owner_name}</strong><small>{post.content}</small></span><b>{post.view_count.toLocaleString()} views</b></span></button>)}</div>}
     {!loading && !error && tab === 'hashtags' && hashtags.length > 0 && <div className="search-hashtag-list">{hashtags.map(tag => <button className="card search-hashtag-row" key={tag.tag} onClick={() => onHashtag(tag.tag)}><span className="search-hashtag-mark">#</span><span><strong>#{tag.tag}</strong><small>{tag.posts.toLocaleString()} matching posts</small></span><Icon name="arrow-right"/></button>)}</div>}
     {!loading && !error && (tab === 'marketplace' || (tab === 'top' && productResults.length > 0)) && <section className="search-result-section"><div className="search-result-section-heading"><h3>Marketplace</h3>{tab === 'top' && <button className="text-button" onClick={() => chooseTab('marketplace')}>See all results</button>}</div><div className="search-catalog-grid">{productResults.map(product => <button type="button" className="card search-catalog-card" key={product.id} onClick={() => onOpenProduct(product)}>{product.images?.[0] ? <SignedImage src={product.images[0]} alt=""/> : <span className="search-catalog-placeholder"><Icon name="shopping-bag" size={25}/></span>}<span><strong>{product.name}</strong><small>{product.brand}{product.city ? ` · ${product.city}, ${product.country}` : ''}</small><b>{product.discount_price ?? product.price}</b></span></button>)}</div></section>}
     {!loading && !error && (tab === 'services' || (tab === 'top' && serviceResults.length > 0)) && <section className="search-result-section"><div className="search-result-section-heading"><h3>Services</h3>{tab === 'top' && <button className="text-button" onClick={() => chooseTab('services')}>See all results</button>}</div><div className="search-catalog-grid">{serviceResults.map(service => <button type="button" className="card search-catalog-card" key={service.id} onClick={() => onOpenService(service)}>{service.images?.[0] ? <SignedImage src={service.images[0]} alt=""/> : <span className="search-catalog-placeholder"><Icon name="briefcase" size={25}/></span>}<span><strong>{service.title}</strong><small>{service.category} · {service.delivery_method} · {service.city}, {service.country}</small><b>{service.price}</b></span></button>)}</div></section>}
     {!loading && !error && tab === 'communities' && communityResults.length > 0 && <div className="search-community-grid">{communityResults.map(community => <article className="card search-community-card" key={community.id}><span className="search-catalog-placeholder"><Icon name="users" size={23}/></span><div><h3>{community.title}</h3><p className="muted">{community.description}</p><small>{community.category} · {community.city}</small></div><button className="button button-outline button-small" onClick={() => onOpenCommunity(community)}>View community</button></article>)}</div>}
     {!loading && !error && tab === 'top' && hashtags.length > 0 && <section className="search-result-section"><div className="search-result-section-heading"><h3>Hashtags</h3></div><div className="search-hashtag-list">{hashtags.slice(0, 4).map(tag => <button className="card search-hashtag-row" key={tag.tag} onClick={() => onHashtag(tag.tag)}><span className="search-hashtag-mark">#</span><span><strong>#{tag.tag}</strong><small>{tag.posts.toLocaleString()} matching posts</small></span><Icon name="arrow-right"/></button>)}</div></section>}
-    {!loading && !error && tab === 'top' && reelResults.length > 0 && <section className="search-result-section"><div className="search-result-section-heading"><h3>Reels</h3></div><div className="search-reels-grid">{reelResults.slice(0, 3).map(post => <button type="button" className="search-reel-tile" key={post.id} onClick={() => onOpenReel(post)} aria-label={`Play reel by ${post.owner_name}`}><video src={post.media_url ?? undefined} poster={post.thumbnail_url ?? undefined} muted playsInline preload="none"/><span className="search-reel-overlay"><span className="search-reel-play"><Icon name="play" size={22}/></span><span><strong>@{post.owner_username || post.owner_name}</strong><small>{post.content}</small></span><b>{post.view_count.toLocaleString()} views</b></span></button>)}</div></section>}
+    {!loading && !error && tab === 'top' && reelResults.length > 0 && <section className="search-result-section"><div className="search-result-section-heading"><h3>Reels</h3></div><div className="search-reels-grid">{reelResults.slice(0, 3).map(post => <button type="button" className="search-reel-tile" key={post.id} onClick={() => onOpenReel(post)} aria-label={`Play reel by ${post.owner_name}`}><SignedVideo src={post.media_url} poster={post.thumbnail_url ?? undefined} muted playsInline preload={post.thumbnail_url ? 'none' : 'metadata'}/><span className="search-reel-overlay"><span className="search-reel-play"><Icon name="play" size={22}/></span><span><strong>@{post.owner_username || post.owner_name}</strong><small>{post.content}</small></span><b>{post.view_count.toLocaleString()} views</b></span></button>)}</div></section>}
     {!loading && !error && tab === 'top' && jobResults.length > 0 && <section className="search-result-section"><div className="search-result-section-heading"><h3>Jobs</h3><button className="text-button" onClick={() => onOpenJob(jobResults[0])}>View matching jobs</button></div><div className="search-job-list">{jobResults.map(job => <button className="card search-job-row" key={job.id} onClick={() => onOpenJob(job)}><span className="search-catalog-placeholder"><Icon name="briefcase"/></span><span><strong>{job.title}</strong><small>{job.company_name} · {job.city} · {job.work_mode}</small></span><Icon name="arrow-right"/></button>)}</div></section>}
     {!loading && !error && hasMore && <button type="button" className="button button-outline search-load-more" disabled={loading} onClick={() => setPage(value => value + 1)}>Load more results</button>}
   </section>;

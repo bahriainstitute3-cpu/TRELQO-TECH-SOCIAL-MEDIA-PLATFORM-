@@ -5,6 +5,36 @@ const clientCaches = new WeakMap<SupabaseClient, Map<string, SignedUrlEntry>>();
 const SIGNING_BATCH_SIZE = 100;
 const MAX_CACHE_ENTRIES = 2000;
 
+// Keep the same signed URL across page reloads so the browser can reuse its
+// cached file instead of downloading it again. Private chat files are excluded.
+const PRIVATE_BUCKETS = new Set(['trelqo-dm']);
+const REUSABLE_URL_SECONDS = 24 * 60 * 60;
+const STORE_PREFIX = 'trelqo-signed:';
+
+function readStored(key: string): SignedUrlEntry | null {
+  try {
+    const raw = globalThis.localStorage?.getItem(STORE_PREFIX + key);
+    if (!raw) return null;
+    const { url, expiresAt } = JSON.parse(raw) as { url: string; expiresAt: number };
+    if (expiresAt > Date.now()) return { expiresAt, request: Promise.resolve(url) };
+    globalThis.localStorage.removeItem(STORE_PREFIX + key);
+  } catch { /* storage unavailable */ }
+  return null;
+}
+
+function writeStored(key: string, url: string, expiresAt: number) {
+  try {
+    globalThis.localStorage?.setItem(STORE_PREFIX + key, JSON.stringify({ url, expiresAt }));
+  } catch {
+    // Storage full: drop our old entries; the next request stores again.
+    try {
+      Object.keys(globalThis.localStorage)
+        .filter(item => item.startsWith(STORE_PREFIX))
+        .forEach(item => globalThis.localStorage.removeItem(item));
+    } catch { /* storage unavailable */ }
+  }
+}
+
 function cacheFor(client: SupabaseClient) {
   let cache = clientCaches.get(client);
   if (!cache) {
@@ -21,6 +51,8 @@ export async function getCachedSignedStorageUrls(
   paths: Iterable<string>,
   expiresIn = 3600,
 ): Promise<Map<string, string>> {
+  const persist = !PRIVATE_BUCKETS.has(bucket);
+  if (persist) expiresIn = Math.max(expiresIn, REUSABLE_URL_SECONDS);
   const uniquePaths = [...new Set(Array.from(paths).filter(path => Boolean(path)))];
   if (!uniquePaths.length) return new Map();
 
@@ -35,8 +67,9 @@ export async function getCachedSignedStorageUrls(
 
   for (const path of uniquePaths) {
     const key = `${accountId}:${bucket}:${expiresIn}:${path}`;
-    const cached = cache.get(key);
+    const cached = cache.get(key) ?? (persist ? readStored(key) : null);
     if (cached && cached.expiresAt > now) {
+      cache.set(key, cached);
       entries.set(path, cached);
       continue;
     }
@@ -77,6 +110,7 @@ export async function getCachedSignedStorageUrls(
         for (const item of batch) {
           const url = signed.get(item.path) ?? null;
           item.resolve(url);
+          if (url && persist) writeStored(`${accountId}:${bucket}:${expiresIn}:${item.path}`, url, Date.now() + ttl);
           if (!url) cache.delete(`${accountId}:${bucket}:${expiresIn}:${item.path}`);
         }
       })

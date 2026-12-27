@@ -72,3 +72,9 @@ body { background: var(--bg); }
 
 /* White accent: keep content on white fills dark */
 .global-search-submit, .top-action-badge, .unread-badge, .messages-account-unread, .story-add-plus, .story-add-plus svg, .global-search-submit svg, .chat-mine, .chat-mine * { color: #09090b !important; }
+/* Like: red filled heart. Save: white filled bookmark. */
+.post-actions .action.active:has(.lucide-heart), .reel-action.active:has(.lucide-heart) { color: #ff3040; }
+.post-actions .action.active:has(.lucide-bookmark), .reel-action.active:has(.lucide-bookmark) { color: #fff; }
+:root[data-theme='light'] .post-actions .action.active:has(.lucide-bookmark) { color: var(--ink); }
+.action.active .lucide-heart, .action.active .lucide-bookmark,
+.reel-action.active .lucide-heart, .reel-action.active .lucide-bookmark { fill: currentColor; }

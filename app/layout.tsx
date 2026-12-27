@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import './style.css';
 import './premium.css';
+import './catalog.css';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 

@@ -36,6 +36,9 @@ export default function CreatorStudio({ db, userId, upload, onClose, onPublished
   const [target, setTarget] = useState<Target>('reel');
   const [failed, setFailed] = useState(false);
   const [media, setMedia] = useState(0);
+  const [tool, setTool] = useState('edit');
+  const [zoom, setZoom] = useState(40);
+  const dragClip = useRef('');
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const blobs = useRef<Blobs>(new Map());
   const videos = useRef(new Map<string, HTMLVideoElement>());
@@ -320,52 +323,60 @@ export default function CreatorStudio({ db, userId, upload, onClose, onPublished
     <label className="studio-button">{label}<input type="file" aria-label={label} accept={accept} multiple={multiple} disabled={busy || recording} onChange={event => void addFiles(event, kind, use)} /></label>
   );
 
+  const video = project.mode === 'video';
+  const tools = [['edit', '✂️', 'Edit'], ['audio', '🎵', 'Audio'], ['text', '🔤', 'Text'], ['look', '🎨', 'Filters'], ['publish', '🚀', 'Publish']];
+  const panel = (name: string, content: React.ReactNode) => tool === name && <fieldset disabled={busy || (recording && name !== 'audio')}>{content}</fieldset>;
+  const block = (left: number, width: number) => ({ left: left * zoom, width: Math.max(24, width * zoom) });
+
   return (
     <div className="studio" role="dialog" aria-modal="true" aria-label="Creator Studio">
       <header>
+        <button type="button" className="studio-button" aria-label="Close" onClick={() => { if (!dirty.current || window.confirm('Close without saving your changes?')) onClose(); }}>✕</button>
         <strong>Creator Studio</strong>
         <button type="button" className="studio-button" onClick={() => void doSave()} disabled={busy || recording || (!project.clips.length && !project.photoAssetId)}>Save draft</button>
-        <button type="button" className="studio-button" onClick={() => { if (!dirty.current || window.confirm('Close without saving your changes?')) onClose(); }}>Close</button>
+        <button type="button" className="studio-button primary" onClick={() => setTool('publish')}>Next</button>
       </header>
       <p className="studio-status" role="status">{status}</p>
-      <div className="studio-body">
-        <section className="studio-preview">
-          <canvas ref={canvasRef} width={FRAME.width / 2} height={FRAME.height / 2} onPointerDown={dragOverlay} onPointerMove={dragOverlay} />
-          {project.mode === 'video' && duration > 0 && <>
-            <div className="studio-row">
-              <button type="button" className="studio-button" onClick={() => playing ? stop() : void play(time).catch(error => setStatus(reason(error)))} disabled={recording}>{playing ? 'Pause' : 'Play'}</button>
-              <span>{clock(Math.min(time, duration))} / {clock(duration)}</span>
-            </div>
-            {range('Playhead', Math.min(time, duration), 0, duration, 0.01, value => { stop(); setTime(value); })}
-          </>}
-        </section>
-        <section className="studio-tools">
-          <fieldset disabled={busy}>
-            <legend>Media</legend>
-            <div className="studio-row">
-              {picker('Add videos', 'video/mp4,video/webm,video/quicktime', true, 'video', 'clips')}
-              {picker('Choose photo', 'image/jpeg,image/png,image/webp,image/gif', false, 'image', 'photo')}
-              {drafts.length > 0 && <select aria-label="Open draft" value="" onChange={event => { const draft = drafts.find(item => item.id === event.target.value); if (draft) void openDraft(draft); }}>
-                <option value="">Open draft ({drafts.length})</option>
-                {drafts.map(draft => <option key={draft.id} value={draft.id}>{draft.title} · {new Date(draft.updated_at).toLocaleString()}</option>)}
-              </select>}
-              {drafts.some(draft => draft.id === draftId.current) && <button type="button" className="studio-button" onClick={() => {
-                const draft = drafts.find(item => item.id === draftId.current);
-                if (draft && window.confirm('Delete this saved draft?')) void run('Deleting draft…', async () => { await deleteDraft(db, draft); uploaded.current.clear(); draftId.current = newId(); dirty.current = true; await refreshDrafts(); setStatus('Draft deleted.'); });
-              }}>Delete draft</button>}
-            </div>
-          </fieldset>
-
-          {project.mode === 'video' && project.clips.length > 0 && <fieldset disabled={busy || recording}>
-            <legend>Clips</legend>
-            <ol className="studio-clips">
-              {placeClips(project.clips).map(({ clip: item, start }, index) => <li key={item.id}>
-                <button type="button" aria-pressed={item.id === selectedClip} onClick={() => { setSelectedClip(item.id); stop(); setTime(start); }}>
-                  {index + 1}. {project.assets.find(asset => asset.id === item.assetId)?.name} ({clock(clipLength(item))})
-                </button>
-              </li>)}
-            </ol>
-            <div className="studio-row">
+      <div className="studio-stage">
+        <canvas ref={canvasRef} width={FRAME.width / 2} height={FRAME.height / 2} onPointerDown={dragOverlay} onPointerMove={dragOverlay} />
+      </div>
+      <div className="studio-bar">
+        {picker('+ Videos', 'video/mp4,video/webm,video/quicktime', true, 'video', 'clips')}
+        {picker('+ Photo', 'image/jpeg,image/png,image/webp,image/gif', false, 'image', 'photo')}
+        <button type="button" className="studio-button" aria-label={playing ? 'Pause' : 'Play'} disabled={!duration || recording} onClick={() => playing ? stop() : void play(time >= duration ? 0 : time).catch(error => setStatus(reason(error)))}>{playing ? '❚❚' : '▶'}</button>
+        <span>{clock(Math.min(time, duration))} / {clock(duration)}</span>
+        <input type="range" aria-label="Timeline zoom" min={15} max={120} value={zoom} onChange={event => setZoom(Number(event.target.value))} />
+      </div>
+      {video && duration > 0 && <div className="studio-timeline">
+        <div className="studio-tracks" style={{ width: duration * zoom }} onClick={event => { stop(); setTime(Math.min(duration, Math.max(0, (event.clientX - event.currentTarget.getBoundingClientRect().left) / zoom))); }}>
+          <i className="studio-head" style={{ left: Math.min(time, duration) * zoom }} />
+          <div className="studio-track video">
+            {placeClips(project.clips).map(({ clip: item, start }, index) => <button type="button" key={item.id} draggable aria-pressed={item.id === selectedClip} style={block(start, clipLength(item))}
+              onClick={() => { setSelectedClip(item.id); setTool('edit'); }}
+              onDragStart={() => { dragClip.current = item.id; }}
+              onDragOver={event => event.preventDefault()}
+              onDrop={() => edit(current => {
+                const clips = [...current.clips];
+                const from = clips.findIndex(c => c.id === dragClip.current);
+                if (from < 0) return current;
+                clips.splice(index, 0, ...clips.splice(from, 1));
+                return { ...current, clips };
+              })}>{index + 1}. {project.assets.find(asset => asset.id === item.assetId)?.name}</button>)}
+          </div>
+          <div className="studio-track text">
+            {project.overlays.map(item => <button type="button" key={item.id} aria-pressed={item.id === selectedOverlay} style={block(item.start, Math.min(item.end, duration) - item.start)} onClick={() => { setSelectedOverlay(item.id); setTool('text'); }}>{item.text}</button>)}
+          </div>
+          <div className="studio-track audio">
+            {project.music && <button type="button" style={block(0, duration)} onClick={() => setTool('audio')}>♪ Music</button>}
+          </div>
+          <div className="studio-track audio">
+            {project.voiceovers.map(voice => <button type="button" key={voice.id} style={block(voice.start, voice.duration)} onClick={() => setTool('audio')}>🎙 Voice</button>)}
+          </div>
+        </div>
+      </div>}
+      <section className="studio-tools">
+        {panel('edit', <>
+          {!video || !project.clips.length ? <p>Add videos to start editing.</p> : <div className="studio-row">
               <button type="button" className="studio-button" onClick={() => edit(current => ({ ...current, clips: splitAt(current.clips, timeRef.current, newId) }))}>Split at playhead</button>
               {clip && <>
                 <button type="button" className="studio-button" disabled={!canMerge(clip, project.clips[clipIndex + 1])} onClick={() => edit(current => ({ ...current, clips: mergeWithNext(current.clips, clip.id) }))}>Merge with next</button>
@@ -373,31 +384,36 @@ export default function CreatorStudio({ db, userId, upload, onClose, onPublished
                 <button type="button" className="studio-button" disabled={clipIndex === project.clips.length - 1} onClick={() => edit(current => ({ ...current, clips: moveClip(current.clips, clip.id, 1) }))}>Move later</button>
                 <button type="button" className="studio-button" onClick={() => { edit(current => ({ ...current, clips: current.clips.filter(item => item.id !== clip.id) })); setTime(0); }}>Remove</button>
               </>}
-            </div>
+              {clip && <button type="button" className="studio-button" onClick={() => edit(current => {
+                const clips = [...current.clips];
+                clips.splice(clipIndex + 1, 0, { ...clip, id: newId() });
+                return { ...current, clips };
+              })}>Duplicate</button>}
+          </div>}
             {clip && clipAsset && <>
               {range('Trim start', clip.in, 0, clipAsset.duration, 0.05, value => edit(current => ({ ...current, clips: trimClip(current.clips, clip.id, value, clip.out, clipAsset.duration) })))}
               {range('Trim end', clip.out, 0, clipAsset.duration, 0.05, value => edit(current => ({ ...current, clips: trimClip(current.clips, clip.id, clip.in, value, clipAsset.duration) })))}
               {range('Clip volume', clip.volume, 0, 1, 0.05, value => edit(current => ({ ...current, clips: current.clips.map(item => item.id === clip.id ? { ...item, volume: value } : item) })))}
             </>}
-          </fieldset>}
-
-          <fieldset disabled={busy}>
-            <legend>Look</legend>
+        </>)}
+        {panel('audio', <>
+          {!video || !project.clips.length ? <p>Add a video first.</p> : <>
             <div className="studio-row">
-              <select aria-label="Filter" value={project.filter} onChange={event => edit({ filter: event.target.value as FilterName })}>{FILTERS.map(name => <option key={name}>{name}</option>)}</select>
-              <button type="button" className="studio-button" onClick={() => edit({ rotate: ((project.rotate + 90) % 360) as Project['rotate'] })}>Rotate</button>
-              <button type="button" className="studio-button" onClick={() => edit({ fit: project.fit === 'cover' ? 'contain' : 'cover' })}>{project.fit === 'cover' ? 'Show whole frame' : 'Fill frame'}</button>
+              {picker('Add music', 'audio/*', false, 'audio', 'music')}
+              <button type="button" className="studio-button" onClick={() => void toggleRecording()}>{recording ? 'Stop recording' : 'Record voiceover'}</button>
             </div>
-            {range('Brightness', project.brightness, -0.4, 0.4, 0.02, brightness => edit({ brightness }))}
-            {range('Contrast', project.contrast, 0.5, 1.5, 0.05, contrast => edit({ contrast }))}
-            {range('Saturation', project.saturation, 0, 2, 0.05, saturation => edit({ saturation }))}
-            {range('Zoom', project.zoom, 1, 3, 0.05, zoom => edit({ zoom }))}
-            {range('Move left and right', project.panX, -0.5, 0.5, 0.01, panX => edit({ panX }))}
-            {range('Move up and down', project.panY, -0.5, 0.5, 0.01, panY => edit({ panY }))}
-          </fieldset>
-
-          <fieldset disabled={busy}>
-            <legend>Text and stickers</legend>
+            {range('Original volume', project.originalVolume, 0, 1, 0.05, originalVolume => edit({ originalVolume }))}
+            {project.music && <>
+              {range('Music volume', project.music.volume, 0, 1, 0.05, volume => edit(current => ({ ...current, music: current.music && { ...current.music, volume } })))}
+              <button type="button" className="studio-button" onClick={() => edit({ music: null })}>Remove music</button>
+            </>}
+            {project.voiceovers.map((voice, index) => <div className="studio-row" key={voice.id}>
+              <span>Voiceover {index + 1} at {clock(voice.start)} ({clock(voice.duration)})</span>
+              <button type="button" className="studio-button" onClick={() => edit(current => ({ ...current, voiceovers: current.voiceovers.filter(item => item.id !== voice.id) }))}>Delete</button>
+            </div>)}
+          </>}
+        </>)}
+        {panel('text', <>
             <div className="studio-row">
               <button type="button" className="studio-button" onClick={() => addOverlay('text', 'Your text')}>Add text</button>
               {STICKERS.map(sticker => <button type="button" key={sticker} className="studio-button" aria-label={`Sticker ${sticker}`} onClick={() => addOverlay('sticker', sticker)}>{sticker}</button>)}
@@ -413,27 +429,21 @@ export default function CreatorStudio({ db, userId, upload, onClose, onPublished
               {project.mode === 'video' && range('Shows until', Math.min(overlay.end, duration), 0, duration, 0.1, end => updateOverlay({ end: Math.max(end, overlay.start + 0.1) }))}
               <button type="button" className="studio-button" onClick={() => edit(current => ({ ...current, overlays: current.overlays.filter(item => item.id !== overlay.id) }))}>Delete layer</button>
             </>}
-          </fieldset>
-
-          {project.mode === 'video' && project.clips.length > 0 && <fieldset disabled={busy}>
-            <legend>Sound</legend>
+        </>)}
+        {panel('look', <>
             <div className="studio-row">
-              {picker('Add music', 'audio/*', false, 'audio', 'music')}
-              <button type="button" className="studio-button" onClick={() => void toggleRecording()}>{recording ? 'Stop recording' : 'Record voiceover'}</button>
+              <select aria-label="Filter" value={project.filter} onChange={event => edit({ filter: event.target.value as FilterName })}>{FILTERS.map(name => <option key={name}>{name}</option>)}</select>
+              <button type="button" className="studio-button" onClick={() => edit({ rotate: ((project.rotate + 90) % 360) as Project['rotate'] })}>Rotate</button>
+              <button type="button" className="studio-button" onClick={() => edit({ fit: project.fit === 'cover' ? 'contain' : 'cover' })}>{project.fit === 'cover' ? 'Show whole frame' : 'Fill frame'}</button>
             </div>
-            {range('Original volume', project.originalVolume, 0, 1, 0.05, originalVolume => edit({ originalVolume }))}
-            {project.music && <>
-              {range('Music volume', project.music.volume, 0, 1, 0.05, volume => edit(current => ({ ...current, music: current.music && { ...current.music, volume } })))}
-              <button type="button" className="studio-button" onClick={() => edit({ music: null })}>Remove music</button>
-            </>}
-            {project.voiceovers.map((voice, index) => <div className="studio-row" key={voice.id}>
-              <span>Voiceover {index + 1} at {clock(voice.start)} ({clock(voice.duration)})</span>
-              <button type="button" className="studio-button" onClick={() => edit(current => ({ ...current, voiceovers: current.voiceovers.filter(item => item.id !== voice.id) }))}>Delete</button>
-            </div>)}
-          </fieldset>}
-
-          <fieldset disabled={busy || recording}>
-            <legend>Publish</legend>
+            {range('Brightness', project.brightness, -0.4, 0.4, 0.02, brightness => edit({ brightness }))}
+            {range('Contrast', project.contrast, 0.5, 1.5, 0.05, contrast => edit({ contrast }))}
+            {range('Saturation', project.saturation, 0, 2, 0.05, saturation => edit({ saturation }))}
+            {range('Zoom', project.zoom, 1, 3, 0.05, zoom => edit({ zoom }))}
+            {range('Move left and right', project.panX, -0.5, 0.5, 0.01, panX => edit({ panX }))}
+            {range('Move up and down', project.panY, -0.5, 0.5, 0.01, panY => edit({ panY }))}
+        </>)}
+        {panel('publish', <>
             <textarea aria-label="Caption" placeholder="Write a caption…" maxLength={3000} value={project.caption} onChange={event => { const caption = event.target.value; dirty.current = true; setProject(current => ({ ...current, caption })); }} />
             <div className="studio-row">
               <select aria-label="Publish to" value={target} onChange={event => { setTarget(event.target.value as Target); publishId.current = newId(); setFailed(false); }}>
@@ -447,13 +457,25 @@ export default function CreatorStudio({ db, userId, upload, onClose, onPublished
               <button type="button" className="studio-button" onClick={() => void doExport()} disabled={!project.clips.length && !project.photoAssetId}>Export</button>
               <button type="button" className="studio-button primary" onClick={() => void doPublish()} disabled={!exported}>{failed ? 'Retry upload' : 'Publish'}</button>
             </div>
-          </fieldset>
+          <div className="studio-row">
+              {drafts.length > 0 && <select aria-label="Open draft" value="" onChange={event => { const draft = drafts.find(item => item.id === event.target.value); if (draft) void openDraft(draft); }}>
+                <option value="">Open draft ({drafts.length})</option>
+                {drafts.map(draft => <option key={draft.id} value={draft.id}>{draft.title} · {new Date(draft.updated_at).toLocaleString()}</option>)}
+              </select>}
+              {drafts.some(draft => draft.id === draftId.current) && <button type="button" className="studio-button" onClick={() => {
+                const draft = drafts.find(item => item.id === draftId.current);
+                if (draft && window.confirm('Delete this saved draft?')) void run('Deleting draft…', async () => { await deleteDraft(db, draft); uploaded.current.clear(); draftId.current = newId(); dirty.current = true; await refreshDrafts(); setStatus('Draft deleted.'); });
+              }}>Delete draft</button>}
+          </div>
+        </>)}
           {busy && abort.current && !abort.current.signal.aborted && status.startsWith('Exporting') && <button type="button" className="studio-button" onClick={() => abort.current?.abort()}>Cancel export</button>}
           {exported && (exported.file.type.startsWith('video/')
             ? <video className="studio-result" data-testid="export-result" src={exported.url} controls playsInline />
             : <img className="studio-result" data-testid="export-result" src={exported.url} alt="Exported photo" />)}
-        </section>
-      </div>
+      </section>
+      <nav className="studio-nav">
+        {tools.map(([key, icon, label]) => <button type="button" key={key} aria-pressed={tool === key} onClick={() => setTool(key)}><span>{icon}</span>{label}</button>)}
+      </nav>
     </div>
   );
 }
