@@ -55,7 +55,7 @@ export const FormFileUpload = forwardRef<HTMLInputElement, FileUploadProps>(func
   return <span className="form-file-upload">
     <input {...props} ref={setRefs} type="file" multiple={multiple} className={withControlClass(className)} onChange={handleChange} />
     {previews.length > 0 && <span className="form-file-previews" aria-label="Selected files">{previews.map((item, index) => <span className="form-file-preview" key={`${item.file.name}-${item.file.lastModified}-${index}`}>
-      {item.url && item.file.type.startsWith('image/') ? <img src={item.url} alt={`Preview of ${item.file.name}`} /> : item.url && item.file.type.startsWith('video/') ? <video src={item.url} muted playsInline /> : <span className="form-file-generic" aria-hidden="true">▧</span>}
+      {item.url && item.file.type.startsWith('image/') ? <img src={item.url} alt={`Preview of ${item.file.name}`} /> : item.url && item.file.type.startsWith('video/') ? <video preload="none" src={item.url} muted playsInline /> : <span className="form-file-generic" aria-hidden="true">▧</span>}
       <span className="form-file-name" title={item.file.name}>{item.file.name}</span>
       <button type="button" className="form-file-remove" aria-label={`Remove ${item.file.name}`} onClick={event => removeFile(index, event)}>×</button>
     </span>)}</span>}

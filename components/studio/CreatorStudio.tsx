@@ -470,7 +470,7 @@ export default function CreatorStudio({ db, userId, upload, onClose, onPublished
         </>)}
           {busy && abort.current && !abort.current.signal.aborted && status.startsWith('Exporting') && <button type="button" className="studio-button" onClick={() => abort.current?.abort()}>Cancel export</button>}
           {exported && (exported.file.type.startsWith('video/')
-            ? <video className="studio-result" data-testid="export-result" src={exported.url} controls playsInline />
+            ? <video preload="none" className="studio-result" data-testid="export-result" src={exported.url} controls playsInline />
             : <img className="studio-result" data-testid="export-result" src={exported.url} alt="Exported photo" />)}
       </section>
       <nav className="studio-nav">

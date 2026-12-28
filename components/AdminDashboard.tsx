@@ -517,7 +517,7 @@ export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
             return <article className="card stack" key={campaign.id}>
               <div className="row"><div className="grow"><span className="eyebrow">{campaign.audience} · {campaign.placements.join(', ')}</span><h3>{campaign.title}</h3></div><span className={`status-badge ${campaign.review_status}`}>{campaign.review_status}</span></div>
               <p className="muted small">Advertiser: {campaign.owner} · Budget Rs {Number(campaign.budget).toLocaleString()} · Spent Rs {Number(stats?.spent ?? campaign.spent).toLocaleString()}</p>
-              {campaign.media_url && (campaign.media_type === 'video' ? <video className="campaign-preview" src={campaign.media_url} controls muted playsInline preload="none" /> : <img className="campaign-preview" src={campaign.media_url} alt={campaign.title} loading="lazy" decoding="async" />)}
+              {campaign.media_url && (campaign.media_type === 'video' ? <video preload="none" className="campaign-preview" src={campaign.media_url} controls muted playsInline /> : <img className="campaign-preview" src={campaign.media_url} alt={campaign.title} loading="lazy" decoding="async" />)}
               <p>{campaign.content}</p>
               {campaign.destination_url && <a href={safeHttpUrl(campaign.destination_url) ?? undefined} target="_blank" rel="noopener noreferrer">{campaign.destination_url}</a>}
               {campaign.rejection_reason && <p className="status-message">Review note: {campaign.rejection_reason}</p>}

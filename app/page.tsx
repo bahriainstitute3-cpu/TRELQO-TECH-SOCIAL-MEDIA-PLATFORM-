@@ -5,7 +5,7 @@ import { isAdmin as isAdminEmail } from '../lib/admins';
 import { createPortal } from 'react-dom';
 import { ReelComments } from '../components/ReelComments';
 import { AppForm, FormInput, FormSelect, FormTextarea } from '../components/FormControls';
-
+import { uploadMedia as uploadToCloudinary } from '../lib/uploadMedia';
 import { ChangeEvent, FormEvent, Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type TouchEvent as ReactTouchEvent, type VideoHTMLAttributes } from 'react';
 import { createClient, RealtimeChannel, Session, SupabaseClient } from '@supabase/supabase-js';
 import { Upload } from 'tus-js-client';
@@ -38,7 +38,7 @@ import { NotificationsSection } from '../components/NotificationsSection';
 import { SavedSection } from '../components/SavedSection';
 import { AdminDashboard } from '../components/AdminDashboard';
 import { VerificationHub } from '../components/VerificationHub';
-import { CreatorAnalytics } from '../components/CreatorAnalytics';
+import { CreatorAnalytics, type CreatorContent } from '../components/CreatorAnalytics';
 import { ReportDialog } from '../components/ReportDialog';
 import { hasNextPage, mergePageById, pageCursor, type PageCursor } from '../lib/pagination';
 import { matchesExactCatalogLocation } from '../lib/catalog-location';
@@ -778,7 +778,7 @@ function SignedVideo({ src, className, ...props }: { src?: string | null; classN
   }, [src, nearViewport]);
   if (signFailed) return <span className={`media-unavailable ${className ?? ''}`} role="img" aria-label="Video unavailable" />;
   if (!signedUrl) return <span ref={placeholderRef} className={`media-loading ${className ?? ''}`} role="status" aria-label="Loading video" />;
-  return <video {...props} poster={signedPoster} src={signedUrl} preload={props.preload ?? 'none'} className={className} />;
+  return <video preload="none" {...props} poster={signedPoster} src={signedUrl} className={className} />;
 }
 
 const feedVideoVisibility = new Map<HTMLVideoElement, number>();
@@ -836,8 +836,11 @@ function updateFeedVideoPlayback(video: HTMLVideoElement, ratio: number) {
     .filter(([, visibility]) => visibility >= 0.5)
     .sort((left, right) => right[1] - left[1])[0]?.[0];
   feedVideoVisibility.forEach((_, candidate) => {
-    if (candidate === activeVideo) void candidate.play().catch(() => {});
-    else candidate.pause();
+    candidate.dataset.active = String(candidate === activeVideo);
+    if (candidate !== activeVideo) candidate.pause();
+    else if (candidate.paused) setTimeout(() => {
+      if (candidate.dataset.active === 'true' && feedVideoVisibility.has(candidate)) void candidate.play().catch(() => {});
+    }, 1000);
   });
 }
 
@@ -874,7 +877,7 @@ function FeedAutoVideo({ src, poster, className, homeFeed = false }: { src: stri
   }, []);
 
   return <div className="feed-autoplay-video-wrap">
-       <video ref={videoRef} className={className} src={src} poster={poster ?? undefined} muted={activeMuted} playsInline loop preload="none" />
+       <video preload="none" ref={videoRef} className={className} src={src} poster={poster ?? undefined} muted={activeMuted} playsInline loop />
     {homeFeed ? <div className="home-feed-volume-control" role="group" aria-label="Home feed video volume" onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
       <button type="button" className="feed-video-volume" aria-label={activeMuted ? 'Unmute home feed videos' : 'Mute home feed videos'} aria-pressed={activeMuted} title={activeMuted ? 'Unmute videos' : 'Mute videos'} onClick={() => setHomeFeedVolumePreference({ ...sharedVolume, muted: !sharedVolume.muted, volume: sharedVolume.muted && sharedVolume.volume === 0 ? 0.7 : sharedVolume.volume })}>
         <Icon name={activeMuted ? 'volume-x' : 'volume'} size={18} />
@@ -1385,7 +1388,7 @@ function SponsoredAdCard({ ad, placement }: { ad: DeliveredAd; placement: 'feed'
   };
   return <article ref={cardRef} className={`card sponsored-ad-card ${placement === 'reels' ? 'sponsored-reel-card reel-slide' : ''}`}>
     <span className="sponsored-label">Sponsored</span>
-    {ad.media_url && ad.media_type === 'video' ? <video src={ad.media_url} controls muted playsInline preload="none" />
+    {ad.media_url && ad.media_type === 'video' ? <video preload="none" src={ad.media_url} controls muted playsInline />
       : ad.media_url ? <img src={ad.media_url} alt={ad.title} loading="lazy" decoding="async" /> : null}
     <div className="sponsored-copy"><h3>{ad.title}</h3><p>{ad.content}</p>
       {destination && <a className="button button-small self-start" href={destination} target="_blank" rel="noopener noreferrer" onClick={followClick}>{ad.call_to_action || 'Learn more'}</a>}
@@ -2266,13 +2269,12 @@ useEffect(() => {
                   if (frame) frameRefs.current.set(post.id, frame);
                   else frameRefs.current.delete(post.id);
                 }} onContextMenu={event => handleVideoContextMenu(event, post)} onTouchStart={event => { handleHorizontalGesture(event, 'start'); handleVideoLongPressStart(event, post); }} onTouchMove={handleVideoLongPressMove} onTouchEnd={event => { handleHorizontalGesture(event, 'end'); clearVideoLongPress(); }} onTouchCancel={clearVideoLongPress} onMouseDown={event => handleHorizontalMouse(event, 'start')} onMouseUp={event => handleHorizontalMouse(event, 'end')}>
-                  <video
+                  <video preload="none"
                     className="reel-video"
                     tabIndex={active ? 0 : -1}
                     src={active || isNext ? post.media_url ?? undefined : undefined}
                     poster={post.thumbnail_url ?? undefined}
                     playsInline
-                    preload={active ? 'auto' : isNext ? 'metadata' : 'none'}
                     onClick={event => handleVideoTap(event, post)}
                     onPlay={event => {
                       if (!active) return;
@@ -2637,6 +2639,7 @@ function CreateDialog({
     if (!isPost || editingPost || !onSavePostDraft || draftSavingRef.current || !formRef.current) return;
     const formData = new FormData(formRef.current);
     const files = [...selectedMedia, ...selectedCameraMedia];
+    if (files.length || selectedCover) return;
     const caption = String(formData.get('content') ?? '').trim();
     if (!draftId && !caption && !files.length && !savedMedia.length && !selectedCover && !savedCoverUrl) return;
     draftSavingRef.current = true;
@@ -2713,7 +2716,7 @@ function CreateDialog({
                   {initialDraft && <button type="button" aria-label={`Remove ${item.name}`} onClick={() => { setSavedMedia(current => current.filter(media => media.url !== item.url)); scheduleDraftAutosave(); }}>Remove</button>}
                 </div>)}
                 {allSelectedMedia.map((file, index) => <div className="create-media-preview" key={`${file.name}-${index}`}>
-                  {file.type.startsWith('video/') ? <video src={previewUrls[index]} controls playsInline preload="metadata" /> : <img src={previewUrls[index]} alt={`Selected image ${index + 1}`} />}
+                  {file.type.startsWith('video/') ? <video preload="none" src={previewUrls[index]} controls playsInline /> : <img src={previewUrls[index]} alt={`Selected image ${index + 1}`} />}
                   {canEdit(file) && <button type="button" onClick={() => setEditing({ file, index, target: 'post' })}>Edit</button>}
                   <button type="button" aria-label={`Remove ${file.name}`} onClick={() => { if (index < selectedMedia.length) setSelectedMedia(current => current.filter((_, itemIndex) => itemIndex !== index)); else setSelectedCameraMedia(current => current.filter((_, itemIndex) => itemIndex !== index - selectedMedia.length)); }}>Remove</button>
                 </div>)}
@@ -2760,7 +2763,7 @@ function CreateDialog({
             {!sharedReel && <>
             <FormInput ref={storyGalleryInputRef} className="composer-file-input" type="file" name="story_media" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" onChange={event => { const file = event.currentTarget.files?.[0] ?? null; setSelectedStoryMedia(file); if (storyCameraInputRef.current) storyCameraInputRef.current.value = ''; if (file && canEdit(file)) setEditing({ file, index: 0, target: 'story' }); }} aria-label="Choose story photo or video" />
             <FormInput ref={storyCameraInputRef} className="composer-file-input" type="file" name="story_camera" accept="image/*,video/mp4,video/webm" capture="environment" onChange={event => { const file = event.currentTarget.files?.[0] ?? null; setSelectedStoryMedia(file); if (storyGalleryInputRef.current) storyGalleryInputRef.current.value = ''; }} aria-label="Take a story photo with camera" />
-            {selectedStoryMedia && <div className="create-media-preview story-create-preview">{selectedStoryMedia.type.startsWith('video/') ? <video src={storyPreviewUrl} controls playsInline preload="metadata" /> : <img src={storyPreviewUrl} alt="Story preview" />}{canEdit(selectedStoryMedia) && <button type="button" onClick={() => setEditing({ file: selectedStoryMedia!, index: 0, target: 'story' })}>Edit</button>}<button type="button" onClick={() => { setSelectedStoryMedia(null); if (storyGalleryInputRef.current) storyGalleryInputRef.current.value = ''; if (storyCameraInputRef.current) storyCameraInputRef.current.value = ''; }}>Remove</button></div>}
+            {selectedStoryMedia && <div className="create-media-preview story-create-preview">{selectedStoryMedia.type.startsWith('video/') ? <video preload="none" src={storyPreviewUrl} controls playsInline /> : <img src={storyPreviewUrl} alt="Story preview" />}{canEdit(selectedStoryMedia) && <button type="button" onClick={() => setEditing({ file: selectedStoryMedia!, index: 0, target: 'story' })}>Edit</button>}<button type="button" onClick={() => { setSelectedStoryMedia(null); if (storyGalleryInputRef.current) storyGalleryInputRef.current.value = ''; if (storyCameraInputRef.current) storyCameraInputRef.current.value = ''; }}>Remove</button></div>}
             <p className="muted tiny composer-media-hint">Stories expire after 24 hours. Camera access depends on your device and browser.</p>
             <label className="field-label">Add music / audio (optional)<FormInput type="file" name="story_audio" accept="audio/*" /><span className="muted tiny">Upload audio you have permission to use. Viewers can play it with the story.</span></label>
             </>}
@@ -2928,8 +2931,8 @@ function CameraCapture({ onClose, onCapture, onFallback }: { onClose: () => void
   return <div className="modal-backdrop camera-capture-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
     <section className="modal card camera-capture-dialog" role="dialog" aria-modal="true" aria-label="Camera" onMouseDown={event => event.stopPropagation()}>
       <div className="profile-section-heading"><div><p className="eyebrow">TRELQO CAMERA</p><h2>Capture media</h2></div><button type="button" className="icon-button" aria-label="Close camera" onClick={onClose}><Icon name="close"/></button></div>
-      {preview ? <div className="camera-capture-preview">{preview.type.startsWith('video/') ? <video src={previewUrl} controls playsInline /> : <img src={previewUrl} alt="Captured preview" />}<div className="row end"><button type="button" className="button button-outline" onClick={() => setPreview(null)}>Retake</button><button type="button" className="button" onClick={() => onCapture(preview)}>Use this media</button></div></div> : <>
-        {error ? <div className="camera-capture-error" role="status">{error}<button type="button" className="button button-outline button-small" onClick={() => { onClose(); onFallback(); }}>Use device camera or gallery</button></div> : <video ref={videoRef} className="camera-live-preview" autoPlay muted playsInline />}
+      {preview ? <div className="camera-capture-preview">{preview.type.startsWith('video/') ? <video preload="none" src={previewUrl} controls playsInline /> : <img src={previewUrl} alt="Captured preview" />}<div className="row end"><button type="button" className="button button-outline" onClick={() => setPreview(null)}>Retake</button><button type="button" className="button" onClick={() => onCapture(preview)}>Use this media</button></div></div> : <>
+        {error ? <div className="camera-capture-error" role="status">{error}<button type="button" className="button button-outline button-small" onClick={() => { onClose(); onFallback(); }}>Use device camera or gallery</button></div> : <video preload="none" ref={videoRef} className="camera-live-preview" muted playsInline />}
         <div className="camera-capture-actions"><button type="button" className="button button-outline" disabled={recording} onClick={() => setFacingMode(mode => mode === 'environment' ? 'user' : 'environment')}>Switch camera</button><button type="button" className="button" disabled={!streamReady || recording} onClick={capturePhoto}>Take photo</button>{recording ? <button type="button" className="button button-danger" onClick={stopRecording}>Stop recording</button> : <button type="button" className="button button-outline" disabled={!streamReady} onClick={startRecording}>Record video</button>}</div>
         <p className="muted small">Camera access needs permission and HTTPS, except on localhost. Video recording uses the camera video stream.</p>
       </>}
@@ -6553,12 +6556,19 @@ useEffect(() => {
           setBusy(false);
           return;
         }
+        const useCloud = (await db.from('profiles').select('is_private').eq('id', publisherId).single()).data?.is_private === false && !['private', 'only_me'].includes(field('visibility'));
+        console.log('CLOUD CHECK', useCloud, location.host);
         const bucket: MediaBucket = mediaType === 'video' ? 'videos' : 'posts';
         const { data: freshSessionData } = await db.auth.getSession();
         const accessToken = freshSessionData.session?.access_token ?? session.access_token;
         try {
           for (let index = 0; index < preparedFiles.length; index += 1) {
             const uploadMedia = preparedFiles[index];
+            if (useCloud) {
+              setMessage('Uploading...');
+              mediaUrls.push(await uploadToCloudinary(uploadMedia));
+              continue;
+            }
             const path = `${publisherId}/${mediaType}/${crypto.randomUUID()}-${sanitizeFileName(uploadMedia.name)}`;
             setMessage(`Uploading ${mediaType === 'video' ? 'video' : `image ${index + 1} of ${preparedFiles.length}`}…`);
             let deliveryPath = path;
@@ -6576,7 +6586,9 @@ useEffect(() => {
             }
             mediaUrls.push(db.storage.from(bucket).getPublicUrl(deliveryPath).data.publicUrl);
           }
-          if (mediaType === 'video') {
+          if (mediaType === 'video' && useCloud) {
+            thumbnailUrl = mediaUrls[0].replace('q_auto,', 'so_0,q_auto,').replace(/\.\w+$/, '.jpg');
+          } else if (mediaType === 'video') {
             const thumbnail = await createVideoThumbnail(preparedFiles[0]);
             if (thumbnail) {
               const thumbnailPath = `${publisherId}/thumbnails/${crypto.randomUUID()}-${sanitizeFileName(thumbnail.name)}`;
@@ -6682,6 +6694,7 @@ useEffect(() => {
         setPosts(current => [signedPost, ...current.filter(item => item.id !== post.id)]);
         setReelPosts(current => [signedPost, ...current.filter(item => item.id !== post.id)]);
         setProfileItems(current => current.map(item => item.id === post.id ? signedPost : item));
+        window.dispatchEvent(new Event('trelqo:post-updated'));
         setComments(current => ({ ...current, [post.id]: [] }));
         if (postDraftToEdit) {
           await db.from('post_drafts').delete().eq('id', postDraftToEdit.id).eq('owner', publisherId);
@@ -6716,9 +6729,7 @@ useEffect(() => {
         throw new Error('Choose at least one placement and a valid campaign schedule.');
       }
       const uploadMedia = await optimizePhotoForUpload(adFile);
-      const uploadPath = `${session.user.id}/ads/${crypto.randomUUID()}-${sanitizeFileName(uploadMedia.name)}`;
-      const { error: uploadError } = await db.storage.from('trelqo-media').upload(uploadPath, uploadMedia, { contentType: uploadMedia.type, cacheControl: '31536000' });
-      if (uploadError) throw uploadError;
+      const cloudUrl = await uploadToCloudinary(uploadMedia);
       const { data: savedCampaign, error } = await db.from('ad_campaigns').insert({
         owner: session.user.id,
         title: field('title'),
@@ -6726,7 +6737,7 @@ useEffect(() => {
         budget: Number(field('budget')),
         daily_budget: field('daily_budget') ? Number(field('daily_budget')) : null,
         audience: field('audience'),
-        media_url: db.storage.from('trelqo-media').getPublicUrl(uploadPath).data.publicUrl,
+        media_url: cloudUrl,
         media_type: adFile.type.startsWith('video/') ? 'video' : 'image',
         destination_url: destinationUrl,
         call_to_action: field('call_to_action') || 'Learn more',
@@ -6737,7 +6748,7 @@ useEffect(() => {
         review_status: 'submitted',
       }).select('*').single();
       if (error) {
-        await db.storage.from('trelqo-media').remove([uploadPath]);
+        
         throw error;
       }
       setCampaigns(current => [savedCampaign as Campaign, ...current]);
@@ -7225,13 +7236,13 @@ useEffect(() => {
     return true;
   }
 
-  async function deletePost(post: Post) {
-    if (!db || !session || post.owner !== session.user.id) return;
-    if (!window.confirm('Delete this post? This action cannot be undone.')) return;
+  async function deletePost(post: Post): Promise<boolean> {
+    if (!db || !session || post.owner !== session.user.id) return false;
+    if (!window.confirm('Delete this post? This action cannot be undone.')) return false;
     const { error } = await db.from('posts').delete().eq('id', post.id).eq('owner', session.user.id);
     if (error) {
       setMessage(error.message);
-      return;
+      return false;
     }
     const mediaUrls = [...new Set([post.media_url, ...(post.media_urls ?? []), post.thumbnail_url]
       .filter((value): value is string => Boolean(value))
@@ -7260,7 +7271,9 @@ useEffect(() => {
         },
       };
     });
+    window.dispatchEvent(new Event('trelqo:post-deleted'));
     if (!mediaUrls.length) setMessage('Post deleted.');
+    return true;
   }
 
   async function deleteComment(postId: string, commentId: string) {
@@ -8838,7 +8851,22 @@ useEffect(() => {
           ) : currentPath === '/verified' ? (
             <VerificationHub db={db} userId={session.user.id} name={profile?.name ?? ''} username={profile?.username ?? ''} />
           ) : currentPath === '/analytics' ? (
-            <CreatorAnalytics db={db} />
+            <CreatorAnalytics db={db} userId={session.user.id}
+              onEditContent={post => {
+                setEditingPost({ ...post, owner_name: profile?.name ?? 'Member', owner_username: profile?.username, owner_avatar_url: profile?.avatar_url ?? null });
+                setPostDraftToEdit(null);
+                setPostEditorStep(1);
+                setCreateKind('post');
+              }}
+              onOpenContent={post => {
+                if (post.media_type === 'video') {
+                  openReel(post.id);
+                  return;
+                }
+                setSearchResultPost({ ...post, owner_name: profile?.name ?? 'Member', owner_username: profile?.username, owner_avatar_url: profile?.avatar_url ?? null });
+                setProfilePostId(post.id);
+              }}
+              onDeleteContent={post => deletePost({ ...post, owner_name: profile?.name ?? 'Member', owner_username: profile?.username, owner_avatar_url: profile?.avatar_url ?? null })} />
           ) : currentPath === '/support' ? (
             <SupportCenter db={db} userId={session.user.id} isAdmin={isAdmin} />
           ) : currentPath === '/search' ? (
@@ -9369,7 +9397,7 @@ useEffect(() => {
                               <button className="button button-small">Save</button><button type="button" className="text-button" onClick={() => setEditingMessageId('')}>Cancel</button>
                             </AppForm> : <>
                               {item.message_type === 'image' && (item.attachment_url ? <img className="chat-attachment-image" src={item.attachment_url} alt="Shared image" loading="lazy" decoding="async" /> : <span>Image unavailable</span>)}
-                              {item.message_type === 'video' && (item.attachment_url ? <video className="chat-attachment-video" src={item.attachment_url} controls playsInline preload="none" /> : <span>Video unavailable</span>)}
+                              {item.message_type === 'video' && (item.attachment_url ? <video preload="none" className="chat-attachment-video" src={item.attachment_url} controls playsInline /> : <span>Video unavailable</span>)}
                               {item.message_type === 'file' && (item.attachment_url ? <a className="chat-file-attachment" href={item.attachment_url} target="_blank" rel="noopener noreferrer" download={item.content}><Icon name="link" size={18}/><span><strong>{item.content || 'Download file'}</strong><small>{item.attachment_mime ?? 'Document attachment'}</small></span></a> : <span>File unavailable</span>)}
                               {item.message_type === 'voice' && (item.attachment_url ? <div className="voice-message-player"><audio controls preload="metadata" src={item.attachment_url} onPlay={event => { setActiveVoiceId(item.id); event.currentTarget.playbackRate = voicePlaybackRate; }} onRateChange={event => { if (activeVoiceId === item.id) setVoicePlaybackRate(event.currentTarget.playbackRate); }} /><FormSelect aria-label="Voice note playback speed" value={activeVoiceId === item.id ? voicePlaybackRate : 1} onChange={event => { const rate = Number(event.target.value); setVoicePlaybackRate(rate); const audio = event.currentTarget.parentElement?.querySelector('audio'); if (audio) audio.playbackRate = rate; }}><option value="1">1×</option><option value="1.5">1.5×</option><option value="2">2×</option></FormSelect><small>{item.duration_seconds ?? 0}s</small></div> : <span>Voice note unavailable</span>)}
                               {(item.message_type === 'text' || item.message_type === 'link' || item.message_type === 'post' || item.message_type === 'reel') && <p className="chat-message-text">{item.content}</p>}
@@ -9431,7 +9459,7 @@ useEffect(() => {
               {campaigns.map(campaign => (
                 <article className="card campaign-card" key={campaign.id}>
                   <div className="row"><div className="grow"><span className="eyebrow">CAMPAIGN · {campaign.audience}</span><h3>{campaign.title}</h3></div><span className={`status-pill status-${campaign.review_status}`}>{campaign.review_status}</span></div>
-                  {campaign.media_url && (campaign.media_type === 'video' ? <video className="campaign-preview" src={campaign.media_url} controls muted playsInline preload="metadata" /> : <img className="campaign-preview" src={campaign.media_url} alt={campaign.title} />)}
+                  {campaign.media_url && (campaign.media_type === 'video' ? <video preload="none" className="campaign-preview" src={campaign.media_url} controls muted playsInline /> : <img className="campaign-preview" src={campaign.media_url} alt={campaign.title} />)}
                   <p>{campaign.content}</p><p className="muted">Budget Rs {Number(campaign.budget).toLocaleString()} · Spent Rs {Number(campaign.spent ?? 0).toLocaleString()} · Ends {campaign.ends_at ? new Date(campaign.ends_at).toLocaleDateString() : 'not scheduled'}</p>
                   {campaign.rejection_reason && <p className="status-message">Review note: {campaign.rejection_reason}</p>}
                   {campaign.destination_url && <a href={safeHttpUrl(campaign.destination_url) ?? undefined} target="_blank" rel="noopener noreferrer">{campaign.destination_url}</a>}
@@ -9562,7 +9590,7 @@ useEffect(() => {
             <section className="post-drafts-page">
               <div className="post-drafts-heading"><div><p className="eyebrow">YOUR CONTENT</p><h2>Post drafts</h2><p className="muted small">Continue editing a saved post whenever you’re ready.</p></div><button type="button" className="button" onClick={() => { setEditingPost(null); setPostDraftToEdit(null); setCreateKind('post'); }}>Create post</button></div>
               {postDraftsLoading ? <div className="post-drafts-grid" aria-label="Loading drafts">{[0,1,2].map(item => <div className="post-draft-skeleton" key={item}/>)}</div> : postDrafts.length ? <div className="post-drafts-grid">{postDrafts.map(draft => <article className="card post-draft-card" key={draft.id}>
-                {draft.media[0] && (draft.media[0].media_type === 'video' ? <video className="post-draft-thumb" src={draft.media[0].url} poster={draft.media[0].thumbnail_url ?? undefined} muted playsInline preload="metadata"/> : <SignedImage className="post-draft-thumb" src={draft.media[0].url} alt="Draft preview"/>)}
+                {draft.media[0] && (draft.media[0].media_type === 'video' ? <video preload="none" className="post-draft-thumb" src={draft.media[0].url} poster={draft.media[0].thumbnail_url ?? undefined} muted playsInline/> : <SignedImage className="post-draft-thumb" src={draft.media[0].url} alt="Draft preview"/>)}
                 <div className="post-draft-copy"><span className="muted tiny">Updated {formatDate(draft.updated_at)}</span><p>{draft.content || 'Untitled post'}</p><small className="muted">{draft.media.length} media · {draft.visibility === 'private' ? 'Followers' : draft.visibility === 'only_me' ? 'Only me' : 'Public'}</small></div>
                 <div className="post-draft-actions"><button type="button" className="button button-small" onClick={() => { setPostDraftToEdit(draft); setEditingPost(null); setCreateKind('post'); }}>Continue editing</button><button type="button" className="text-button danger" onClick={() => void deletePostDraft(draft)}>Delete</button></div>
               </article>)}</div> : <div className="card post-drafts-empty"><EmptyState title="No drafts yet" text="Your saved post drafts will appear here."/><button type="button" className="button button-small" onClick={() => { setPostDraftToEdit(null); setCreateKind('post'); }}>Create a post</button></div>}
@@ -9712,7 +9740,7 @@ useEffect(() => {
               {messages.slice(-30).map(item => <article className={`floating-chat-bubble ${item.sender === session.user.id ? 'own' : ''}`} key={item.id}>
                 {item.shared_post_id && <button type="button" className="floating-shared-reel" onClick={() => void openSharedPost(item)}>{sharedPostDetails[item.shared_post_id]?.thumbnail_url && <SignedImage src={sharedPostDetails[item.shared_post_id].thumbnail_url!} alt=""/>}<span><strong>{item.message_type === 'reel' ? 'Shared Reel' : 'Shared post'}</strong><small>{sharedPostDetails[item.shared_post_id]?.owner_name ?? 'Tap to open'}</small></span><Icon name="arrow-up-right" size={15}/></button>}
                 {!item.shared_post_id && item.message_type === 'image' && item.attachment_url && <img src={item.attachment_url} alt="Shared image" loading="lazy" decoding="async"/>}
-                {!item.shared_post_id && item.message_type === 'video' && item.attachment_url && <video src={item.attachment_url} controls playsInline preload="none"/>}
+                {!item.shared_post_id && item.message_type === 'video' && item.attachment_url && <video preload="none" src={item.attachment_url} controls playsInline/>}
                 {!item.shared_post_id && item.message_type !== 'image' && item.message_type !== 'video' && <p>{item.content}</p>}
                 <time>{formatMessageTime(item.created_at)}</time>
               </article>)}

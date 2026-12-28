@@ -1,0 +1,166 @@
+﻿--- UPLOAD ---
+  client: SupabaseClient,
+  bucket: MediaBucket,
+  path: string,
+  file: File,
+  accessToken: string,
+  onProgress?: (percent: number) => void,
+) {
+  if (file.size > 6 * 1024 * 1024) {
+    await uploadResumableMedia(file, path, accessToken, percent => onProgress?.(percent), bucket);
+    return;
+  }
+  let lastError: Error | null = null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const { error } = await client.storage.from(bucket).upload(path, file, {
+      contentType: file.type,
+      cacheControl: '31536000',
+      upsert: true,
+    });
+    if (!error) { onProgress?.(100); return; }
+    lastError = error;
+    if (attempt < 2) await new Promise(resolve => window.setTimeout(resolve, 350 * (attempt + 1)));
+  }
+  throw lastError ?? new Error('Upload failed. Please try again.');
+}
+
+async function uploadResponsiveImage(
+  client: SupabaseClient,
+  bucket: MediaBucket,
+  basePath: string,
+  file: File,
+  accessToken: string,
+  onProgress?: (percent: number) => void,
+  variantWidths?: readonly number[],
+): Promise<{ primaryPath: string; paths: string[] }> {
+  const variants = await createImageVariants(file, variantWidths);
+  if (!variants.length) {
+--- POSTS ---
+        else localStorage.removeItem(activeDeviceAccountStorageKey);
+        setActiveAccountId(nextActiveId);
+      }
+      setMessage('Account removed from this device. The TRELQO account itself was not deleted.');
+    } catch (error) {
+      setMessage(error instanceof Error ? `Account logout/removal failed: ${error.message}` : 'Account logout/removal failed.');
+    } finally {
+      setAccountBusy(false);
+    }
+  }
+
+  async function signOut() {
+    if (!db || !session) return;
+    await removeDeviceAccount(session.user.id);
+  }
+
+  async function savePostDraft(
+    formData: FormData,
+    existingId: string | null,
+    savedMedia: DraftMedia[],
+    selectedFiles: File[],
+    selectedCover: File | null,
+    savedCoverUrl: string | null,
+  ): Promise<PostDraft> {
+    if (!db || !session) throw new Error('Sign in to save a post draft.');
+    const draftId = existingId ?? crypto.randomUUID();
+    const media = [...savedMedia];
+    const uploaded: { bucket: 'posts' | 'videos'; path: string }[] = [];
+    let coverUrl = savedCoverUrl;
+    const files = selectedFiles.filter(file => file.size > 0);
+    if (media.length + files.length > 10) throw new Error('A post draft can contain up to 10 images, or one video.');
+    if (files.some(file => !(ALLOWED_POST_MEDIA_TYPES as readonly string[]).includes(file.type))) throw new Error('Choose JPG, PNG, WebP, GIF, MP4 or WebM files.');
+    const hasVideo = media.some(item => item.media_type === 'video') || files.some(file => file.type.startsWith('video/'));
+    if (hasVideo && media.length + files.length > 1) throw new Error('A video post can contain one video only.');
+    try {
+      const { data: authData } = await db.auth.getSession();
+      const accessToken = authData.session?.access_token ?? session.access_token;
+      for (const originalFile of files) {
+        const file = originalFile.type.startsWith('image/') ? await optimizePhotoForUpload(originalFile) : originalFile;
+        const mediaType = file.type.startsWith('video/') ? 'video' : 'image';
+        const bucket: 'posts' | 'videos' = mediaType === 'video' ? 'videos' : 'posts';
+        const path = `${session.user.id}/drafts/${draftId}/${crypto.randomUUID()}-${sanitizeFileName(file.name)}`;
+        await uploadStorageObject(db, bucket, path, file, accessToken);
+        uploaded.push({ bucket, path });
+        let thumbnailUrl: string | null = null;
+        if (mediaType === 'video') {
+          const thumbnail = await createVideoThumbnail(file);
+          if (thumbnail) {
+            const thumbnailPath = `${session.user.id}/drafts/${draftId}/${crypto.randomUUID()}-${sanitizeFileName(thumbnail.name)}`;
+            await uploadStorageObject(db, 'posts', thumbnailPath, thumbnail, accessToken);
+            uploaded.push({ bucket: 'posts', path: thumbnailPath });
+            thumbnailUrl = db.storage.from('posts').getPublicUrl(thumbnailPath).data.publicUrl;
+          }
+        }
+        media.push({ bucket, path, url: db.storage.from(bucket).getPublicUrl(path).data.publicUrl, media_type: mediaType, name: file.name, thumbnail_url: thumbnailUrl });
+      }
+      if (selectedCover?.size) {
+        if (!(ALLOWED_POST_MEDIA_TYPES as readonly string[]).includes(selectedCover.type) || !selectedCover.type.startsWith('image/')) throw new Error('Choose a supported image file for the cover.');
+        const cover = await optimizePhotoForUpload(selectedCover);
+        const path = `${session.user.id}/drafts/${draftId}/${crypto.randomUUID()}-${sanitizeFileName(cover.name)}`;
+        await uploadStorageObject(db, 'posts', path, cover, accessToken);
+        uploaded.push({ bucket: 'posts', path });
+        coverUrl = db.storage.from('posts').getPublicUrl(path).data.publicUrl;
+      }
+      const get = (name: string) => String(formData.get(name) ?? '').trim();
+      const draftValues = {
+        id: draftId,
+        owner: session.user.id,
+        content: get('content').slice(0, 3000),
+        visibility: (['public', 'private', 'only_me'].includes(get('visibility')) ? get('visibility') : 'public') as PostDraft['visibility'],
+        allow_comments: formData.get('allow_comments') === 'on',
+        allow_sharing: formData.get('allow_sharing') === 'on',
+        allow_repost: formData.get('allow_repost') === 'on',
+        allow_download: formData.get('allow_download') === 'on',
+        hide_like_count: formData.get('hide_like_count') === 'on',
+        location: get('location').slice(0, 160),
+--- REELS ---
+            const path = storagePathFromPublicUrl(postDraftToEdit.cover_url, 'posts');
+            if (path) oldDraftObjects.push(db.storage.from('posts').remove([path]));
+          }
+          await Promise.all(oldDraftObjects);
+          setPostDrafts(current => current.filter(item => item.id !== postDraftToEdit.id));
+          setPostDraftToEdit(null);
+        }
+        if (editingPost) setEditingPost(null);
+        setMessage(editingPost ? 'Post updated.' : 'Post published.');
+        created = true;
+      }
+    } else if (createKind === 'ad') {
+      const adFile = formData.get('ad_media');
+      const destinationUrl = safeHttpUrl(field('destination_url'));
+      const placements = formData.getAll('placements').map(String).filter(value => ['feed', 'reels', 'explore'].includes(value));
+      const startsAt = new Date(field('starts_at'));
+      const endsAt = new Date(field('ends_at'));
+      if (!(adFile instanceof File) || !adFile.size) throw new Error('Choose an image or video for your advertisement.');
+      if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'video/mp4', 'video/webm'].includes(adFile.type) || adFile.size > 30 * 1024 * 1024) {
+        throw new Error('Ad media must be JPG, PNG, WebP, GIF, MP4 or WebM and 30 MB or smaller.');
+      }
+      if (!destinationUrl) throw new Error('Enter a valid HTTP or HTTPS destination URL.');
+      if (!placements.length || Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime()) || endsAt <= startsAt) {
+        throw new Error('Choose at least one placement and a valid campaign schedule.');
+      }
+      const uploadMedia = await optimizePhotoForUpload(adFile);
+      const uploadPath = `${session.user.id}/ads/${crypto.randomUUID()}-${sanitizeFileName(uploadMedia.name)}`;
+      const { error: uploadError } = await db.storage.from('trelqo-media').upload(uploadPath, uploadMedia, { contentType: uploadMedia.type, cacheControl: '31536000' });
+      if (uploadError) throw uploadError;
+      const { data: savedCampaign, error } = await db.from('ad_campaigns').insert({
+        owner: session.user.id,
+        title: field('title'),
+        content: field('content'),
+        budget: Number(field('budget')),
+        daily_budget: field('daily_budget') ? Number(field('daily_budget')) : null,
+        audience: field('audience'),
+        media_url: db.storage.from('trelqo-media').getPublicUrl(uploadPath).data.publicUrl,
+        media_type: adFile.type.startsWith('video/') ? 'video' : 'image',
+        destination_url: destinationUrl,
+        call_to_action: field('call_to_action') || 'Learn more',
+        placements,
+        starts_at: startsAt.toISOString(),
+        ends_at: endsAt.toISOString(),
+        status: 'paused',
+        review_status: 'submitted',
+      }).select('*').single();
+      if (error) {
+        await db.storage.from('trelqo-media').remove([uploadPath]);
+        throw error;
+      }
+      setCampaigns(current => [savedCampaign as Campaign, ...current]);

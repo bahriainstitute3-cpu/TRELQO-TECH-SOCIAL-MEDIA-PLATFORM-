@@ -713,7 +713,7 @@ export function MarketplaceSection({
                     ))}
                   </div>
                 )}
-                {selectedProduct.video_url && <video controls playsInline preload="none" src={selectedProduct.video_url} />}
+                {selectedProduct.video_url && <video preload="none" controls playsInline src={selectedProduct.video_url} />}
               </div>
               <div className="stack">
                 <div className="price-row">
