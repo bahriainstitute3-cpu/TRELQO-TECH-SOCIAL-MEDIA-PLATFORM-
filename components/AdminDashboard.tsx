@@ -5,6 +5,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { VerifiedActivityAdmin } from './VerifiedActivityAdmin';
 import { AdminScreenTime } from './AdminScreenTime';
 import { VerificationApplicationsAdmin } from './VerificationApplicationsAdmin';
+import { AdminPerson } from './AdminPerson';
+import { SupportCenter } from './SupportCenter';
 import { RewardsAdminPanel } from './RewardsAdminPanel';
 import { NewYearCountdownAdmin } from './NewYearCountdown';
 import {
@@ -56,7 +58,7 @@ type AdminAdCampaign = {
   rejection_reason: string | null;
 };
 
-type AdminTab = 'overview' | 'users' | 'verified' | 'verification-applications' | 'screen-time' | 'orders' | 'bookings' | 'applications' | 'ads' | 'reports' | 'logs' | 'rewards' | 'new-year-countdown';
+type AdminTab = 'overview' | 'users' | 'verified' | 'verification-applications' | 'screen-time' | 'orders' | 'bookings' | 'applications' | 'ads' | 'reports' | 'support' | 'logs' | 'rewards' | 'new-year-countdown';
 
 type Props = {
   db: SupabaseClient;
@@ -66,6 +68,7 @@ type Props = {
 
 export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
   const [verified, setVerified] = useState<boolean | null>(null);
+  const [adminId, setAdminId] = useState('');
   const [tab, setTab] = useState<AdminTab>('overview');
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [users, setUsers] = useState<AdminUserRow[]>([]);
@@ -90,7 +93,7 @@ export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
   const [detailLogs, setDetailLogs] = useState<AdminLogRecord[]>([]);
   const [detailReports, setDetailReports] = useState<ReportRecord[]>([]);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [messageReports, setMessageReports] = useState<{ id: string; reason: string; reported_user_id: string; message_id: string | null; created_at: string }[]>([]);
+  const [messageReports, setMessageReports] = useState<{ id: string; reason: string; reporter_id: string; reported_user_id: string; message_id: string | null; created_at: string }[]>([]);
   const [reviewedMessage, setReviewedMessage] = useState<{ report_id: string; message_id: string; sender_name: string; message_type: string; content: string; created_at: string } | null>(null);
   const [reviewingMessageId, setReviewingMessageId] = useState('');
   const [logs, setLogs] = useState<AdminLogRecord[]>([]);
@@ -117,6 +120,8 @@ export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
       setLoading(false);
       return;
     }
+    const { data: authData } = await db.auth.getUser();
+    setAdminId(authData.user?.id ?? '');
     setVerified(true);
     const [ovRes, uRes, oRes, bRes, aRes, adRes, adAnalyticsRes, rRes, mrRes, lRes] = await Promise.all([
       db.rpc('admin_get_overview'),
@@ -127,7 +132,7 @@ export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
       db.from('ad_campaigns').select('*').order('created_at', { ascending: false }).limit(200),
       db.rpc('get_admin_ad_analytics'),
       db.from('reports').select('*').order('created_at', { ascending: false }).limit(200),
-      db.from('message_reports').select('id,reason,reported_user_id,message_id,created_at').order('created_at', { ascending: false }).limit(100),
+      db.from('message_reports').select('id,reason,reporter_id,reported_user_id,message_id,created_at').order('created_at', { ascending: false }).limit(100),
       db.from('admin_logs').select('*').order('created_at', { ascending: false }).limit(150),
     ]);
 
@@ -166,7 +171,7 @@ export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
     }
     if (adAnalyticsRes.data) setAdAnalytics(adAnalyticsRes.data as { campaign_id: string; impressions: number; clicks: number; spent: number }[]);
     if (rRes.data) setReports(rRes.data as ReportRecord[]);
-    if (mrRes.data) setMessageReports(mrRes.data as { id: string; reason: string; reported_user_id: string; message_id: string | null; created_at: string }[]);
+    if (mrRes.data) setMessageReports(mrRes.data as { id: string; reason: string; reporter_id: string; reported_user_id: string; message_id: string | null; created_at: string }[]);
     if (lRes.data) setLogs(lRes.data as AdminLogRecord[]);
     setLoading(false);
   }
@@ -234,7 +239,7 @@ export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
     const nextStatus = user.account_status === 'suspended' ? 'active' : 'suspended';
     if (!window.confirm(`${nextStatus === 'suspended' ? 'Suspend' : 'Restore'} @${user.username}? This changes the account's access.`)) return;
     const reason = window.prompt(`${nextStatus === 'suspended' ? 'Suspend' : 'Restore'} @${user.username}? Optional reason:`, '') ?? '';
-    const { error } = await db.rpc('admin_set_user_status', { target_user: user.id, new_status: nextStatus, reason });
+    const { error } = await db.rpc('admin_set_user_access', { target_user: user.id, action: nextStatus === 'suspended' ? 'suspend' : 'restore', reason });
     if (error) onNotify(error.message);
     else {
       onNotify(`User @${user.username} is now ${nextStatus}.`);
@@ -300,13 +305,37 @@ export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
   }
 
   async function reviewReport(reportId: string, status: ReportRecord['status']) {
-    const note = window.prompt('Resolution note:', '') ?? '';
+    const note = window.prompt('Resolution note (optional):', '');
+    if (note === null) return;
     const { error } = await db.rpc('admin_review_report', { target_report: reportId, new_status: status, note });
     if (error) onNotify(error.message);
     else {
       onNotify(`Report marked ${status}.`);
       await verifyAndLoad();
     }
+  }
+
+  async function removeReport(table: 'reports' | 'message_reports', reportId: string) {
+    if (!window.confirm('Remove this report permanently?')) return;
+    const { data, error } = await db.from(table).delete().eq('id', reportId).select('id');
+    if (error || !data?.length) onNotify(`Remove failed: ${error?.message ?? 'Nothing was deleted. Check admin session and migration 081.'}`);
+    else {
+      onNotify('Report removed.');
+      if (reviewedMessage?.report_id === reportId) setReviewedMessage(null);
+      await verifyAndLoad();
+    }
+  }
+
+  async function deleteReportedPost(postId: string) {
+    if (!window.confirm('Delete the reported post permanently?')) return;
+    const { data, error } = await db.rpc('admin_delete_post', { target_post: postId });
+    if (error) { onNotify(error.message); return; }
+    for (const link of (data ?? []) as string[]) {
+      const match = link.match(/\/storage\/v1\/object\/(?:public|sign)\/([^/]+)\/([^?]+)/);
+      if (match) await db.storage.from(match[1]).remove([decodeURIComponent(match[2])]);
+    }
+    onNotify('Post deleted.');
+    await verifyAndLoad();
   }
 
   async function reviewReportedMessage(reportId: string) {
@@ -355,6 +384,7 @@ export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
           ['applications', `Applications (${applications.length})`],
           ['ads', `Ads (${adCampaigns.filter(campaign => campaign.review_status === 'submitted').length} pending)`],
           ['reports', `Reports (${reports.filter(r => r.status === 'open').length})`],
+          ['support', 'Help & Support'],
           ['logs', 'Audit Logs'],
           ['rewards', 'Rewards Management'],
           ['new-year-countdown', 'New Year Countdown'],
@@ -415,6 +445,7 @@ export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
                     <td><span className={`status-badge ${u.account_status}`}>{u.account_status}</span></td>
                     <td>
                       <button type="button" className="text-button" onClick={() => void openUserDetails(u)}>Details</button>
+                      <AdminPerson db={db} userId={u.id} label="Manage" onOpenProfile={onOpenProfile} onChanged={() => void verifyAndLoad()} />
                       {u.role !== 'admin' && (
                         <button type="button" className="text-button danger" onClick={() => void toggleUserStatus(u)}>
                           {u.account_status === 'suspended' ? 'Restore' : 'Suspend'}
@@ -431,8 +462,9 @@ export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
       )}
 
       {tab === 'verified' && <VerifiedActivityAdmin db={db} onNotify={onNotify} />}
-      {tab === 'verification-applications' && <VerificationApplicationsAdmin db={db} onNotify={onNotify} />}
+      {tab === 'verification-applications' && <VerificationApplicationsAdmin db={db} onNotify={onNotify} onOpenProfile={onOpenProfile} />}
       {tab === 'screen-time' && <AdminScreenTime db={db} />}
+      {tab === 'support' && adminId && <SupportCenter db={db} userId={adminId} isAdmin onOpenProfile={onOpenProfile} />}
 
       {tab === 'orders' && (
         <div className="card table-wrap">
@@ -544,6 +576,9 @@ export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
                   <span className="eyebrow">{r.category || r.target_type} · {r.subcategory || r.target_type}</span>
                   <div>{r.explanation || r.reason}</div>
                   <div className="muted tiny">Target {r.target_type} · {r.target_id} · {new Date(r.created_at).toLocaleString()}</div>
+                  <AdminPerson db={db} userId={r.reporter_id} label="Reported by" onOpenProfile={onOpenProfile} onChanged={() => void verifyAndLoad()} />
+                  {r.reported_user_id && <AdminPerson db={db} userId={r.reported_user_id} label="Reported user" onOpenProfile={onOpenProfile} onChanged={() => void verifyAndLoad()} />}
+                  {(r.target_type === 'post' || r.target_type === 'reel') && <button type="button" className="text-button danger" onClick={() => void deleteReportedPost(r.target_id)}>Delete reported post</button>}
                   {r.resolution_note && <div className="muted tiny">Note: {r.resolution_note}</div>}
                 </div>
                 <div className="row">
@@ -551,6 +586,9 @@ export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
                   <select value={r.status} onChange={e => void reviewReport(r.id, e.target.value as ReportRecord['status'])}>
                     {['open', 'reviewed', 'resolved', 'dismissed'].map(st => <option key={st} value={st}>{st}</option>)}
                   </select>
+                  <button type="button" className="button button-small" disabled={r.status === 'resolved'} onClick={() => void reviewReport(r.id, 'resolved')}>Accept</button>
+                  <button type="button" className="button button-outline button-small danger" disabled={r.status === 'dismissed'} onClick={() => void reviewReport(r.id, 'dismissed')}>Reject</button>
+                  <button type="button" className="text-button danger" onClick={() => void removeReport('reports', r.id)}>Remove</button>
                 </div>
               </div>
             ))}
@@ -562,8 +600,11 @@ export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
               <div className="spec-row" key={mr.id}>
                 <div className="stack" style={{ gap: 6 }}>
                   <span>{mr.reason}</span>
-                  <span className="muted tiny">Reported user: {mr.reported_user_id} · {new Date(mr.created_at).toLocaleString()}</span>
+                  <span className="muted tiny">{new Date(mr.created_at).toLocaleString()}</span>
+                  <AdminPerson db={db} userId={mr.reporter_id} label="Reported by" onOpenProfile={onOpenProfile} />
+                  <AdminPerson db={db} userId={mr.reported_user_id} label="Reported user" onOpenProfile={onOpenProfile} />
                 </div>
+                <button type="button" className="text-button danger" onClick={() => void removeReport('message_reports', mr.id)}>Remove</button>
                 {mr.message_id && <button type="button" className="button button-outline button-small" disabled={reviewingMessageId === mr.id} onClick={() => void reviewReportedMessage(mr.id)}>{reviewingMessageId === mr.id ? 'Loading…' : 'Review reported text'}</button>}
               </div>
             ))}

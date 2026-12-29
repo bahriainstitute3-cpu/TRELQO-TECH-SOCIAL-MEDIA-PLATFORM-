@@ -1,5 +1,6 @@
 'use client';
 
+import { AdminPerson } from './AdminPerson';
 import { AppForm, FormInput, FormSelect, FormTextarea } from './FormControls';
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
@@ -11,7 +12,7 @@ const categories = ['Account problems', 'Login problems', 'Profile problems', 'P
 const priorities = ['Low', 'Normal', 'High', 'Urgent'];
 const statuses = ['new', 'in_progress', 'waiting_user', 'resolved', 'closed'];
 
-export function SupportCenter({ db, userId, isAdmin }: { db: SupabaseClient; userId: string; isAdmin: boolean }) {
+export function SupportCenter({ db, userId, isAdmin, onOpenProfile }: { db: SupabaseClient; userId: string; isAdmin: boolean; onOpenProfile?: (userId: string) => void }) {
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [selected, setSelected] = useState<Ticket | null>(null);
   const [replies, setReplies] = useState<Reply[]>([]);
@@ -125,20 +126,15 @@ export function SupportCenter({ db, userId, isAdmin }: { db: SupabaseClient; use
       }
     };
 
-    const [saveResult, sendResult] = await Promise.allSettled([saveTicket(), sendReport()]);
-    const ticket = saveResult.status === 'fulfilled' ? saveResult.value : null;
-    const saveIssue = saveResult.status === 'rejected'
-      ? saveResult.reason instanceof Error ? saveResult.reason.message : 'Support ticket could not be saved.'
-      : '';
-    if (sendResult.status === 'rejected') {
-      const sendIssue = sendResult.reason instanceof Error ? sendResult.reason.message : 'Report could not be sent.';
-      setError(saveIssue ? `${sendIssue} Ticket saving also failed: ${saveIssue}` : sendIssue);
-      if (ticket) {
-        await load();
-      }
+    let ticket: Ticket;
+    try { ticket = await saveTicket(); }
+    catch (cause) {
+      setError((cause as { message?: string })?.message ?? 'Support ticket could not be saved.');
       setBusy(false);
       return;
     }
+    // The saved ticket is what reaches the admin; the email copy is best-effort.
+    void sendReport().catch(cause => console.warn('Support email was not sent.', cause));
 
     submissionId.current = '';
     setCategory(categories[0]);
@@ -148,10 +144,42 @@ export function SupportCenter({ db, userId, isAdmin }: { db: SupabaseClient; use
     setPage('');
     setAttachment(null);
     if (attachmentInputRef.current) attachmentInputRef.current.value = '';
-    setStatus(saveIssue ? `Report sent. The app could not save a support ticket: ${saveIssue}` : 'Report sent');
+    setStatus(`Ticket #${ticket.ticket_number} was submitted to the admin.`);
     if (ticket) {
       await load();
       await openTicket(ticket);
+    }
+    setBusy(false);
+  }
+
+  async function decide(decision: 'accept' | 'reject') {
+    if (!selected || !isAdmin) return;
+    setBusy(true); setError(''); setStatus('');
+    const value = decision === 'accept' ? 'in_progress' : 'closed';
+    // The reply goes first: sending it changes the status, so the final status is set afterwards.
+    const { error: replyError } = await db.rpc('send_support_message', { target_ticket: selected.id, body: decision === 'accept' ? 'Your request has been accepted.' : 'Your request has been rejected.', internal_note: false });
+    const { error: updateError } = await db.from('support_tickets').update({ status: value, updated_at: new Date().toISOString(), resolved_at: null }).eq('id', selected.id).select('id').single();
+    if (updateError) setError(updateError.message);
+    else {
+      const next = { ...selected, status: value };
+      await load();
+      await openTicket(next);
+      if (replyError) setError(`Status saved, but the user was not messaged: ${replyError.message}`);
+      else setStatus(decision === 'accept' ? 'Request accepted.' : 'Request rejected.');
+    }
+    setBusy(false);
+  }
+
+  async function removeTicket() {
+    if (!selected || !isAdmin || !window.confirm(`Remove ticket #${selected.ticket_number} permanently?`)) return;
+    setBusy(true); setError(''); setStatus('');
+    const { data, error: deleteError } = await db.from('support_tickets').delete().eq('id', selected.id).select('id');
+    if (deleteError || !data?.length) setError(deleteError?.message ?? 'Nothing was deleted. Check admin session and migration 081.');
+    else {
+      setSelected(null);
+      setReplies([]);
+      await load();
+      setStatus('Ticket removed.');
     }
     setBusy(false);
   }
@@ -188,9 +216,12 @@ export function SupportCenter({ db, userId, isAdmin }: { db: SupabaseClient; use
       <button className="button self-start" disabled={busy}>{busy ? 'Sending...' : 'Send report'}</button>
     </AppForm>}
     {isAdmin && error && <p role="alert" className="status-message">{error}</p>}
+    {isAdmin && status && <p role="status">{status}</p>}
     <div className="support-layout">
       <div className="card support-ticket-list"><h2>{isAdmin ? 'All support tickets' : 'Your tickets'}</h2>{!tickets.length && <p className="muted">No support tickets yet.</p>}{tickets.map(ticket => <button className={`support-ticket-link ${selected?.id === ticket.id ? 'support-ticket-active' : ''}`} key={ticket.id} onClick={() => void openTicket(ticket)}><strong>#{ticket.ticket_number} · {ticket.subject}</strong><small>{ticket.category} · {ticket.status.replace('_', ' ')} · {new Date(ticket.created_at).toLocaleDateString()}{isAdmin && ticket.email_delivery_status ? ` · email ${ticket.email_delivery_status}` : ''}</small></button>)}</div>
       {selected && <div className="card support-ticket-detail"><div className="support-ticket-title"><div><p className="eyebrow">TICKET #{selected.ticket_number}</p><h2>{selected.subject}</h2></div>{isAdmin && <FormSelect value={selected.status} onChange={event => void updateStatus(event.target.value)} aria-label="Ticket status">{statuses.map(item => <option key={item} value={item}>{item.replace('_', ' ')}</option>)}</FormSelect>}<span className="badge">{selected.status.replace('_', ' ')}</span></div><p className="muted small">{selected.category} · Submitted {new Date(selected.created_at).toLocaleString()}</p><p className="support-description">{selected.description}</p>
+        {isAdmin && <AdminPerson key={selected.user_id} db={db} userId={selected.user_id} label="Sent by" onOpenProfile={onOpenProfile} />}
+        {isAdmin && <div className="row"><button type="button" className="button button-small" disabled={busy} onClick={() => void decide('accept')}>Accept</button><button type="button" className="button button-outline button-small danger" disabled={busy || selected.status === 'closed'} onClick={() => void decide('reject')}>Reject</button><button type="button" className="text-button danger" disabled={busy} onClick={() => void removeTicket()}>Remove</button></div>}
         {selected.attachment_path && <button className="text-button" onClick={async () => { const { data, error: urlError } = await db.storage.from('support-attachments').createSignedUrl(selected.attachment_path!, 60); if (urlError) setError(urlError.message); else window.open(data.signedUrl, '_blank', 'noopener,noreferrer'); }}>Open attached screenshot</button>}
         {!isAdmin && selected.email_delivery_status !== 'sent' && <div className="status-message">Email delivery: {selected.email_delivery_status ?? 'pending'} <button type="button" className="text-button" disabled={busy} onClick={() => void sendEmail(selected.id)}>Retry</button></div>}
         <div className="support-conversation">{replies.filter(message => isAdmin || !message.is_internal).map(message => <article className={`support-message ${message.sender_id === userId ? 'support-message-own' : ''}`} key={message.id}><small>{message.is_internal ? 'Admin note' : message.sender_id === userId ? 'You' : 'TRELQO Support'} · {new Date(message.created_at).toLocaleString()}</small><p>{message.message}</p></article>)}</div>

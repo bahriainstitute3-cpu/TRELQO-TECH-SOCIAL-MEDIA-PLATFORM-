@@ -1,8 +1,10 @@
+import { AccountGuard } from '../components/AccountGuard';
 import QuickEditor from '../components/QuickEditor';
 import type { ReactNode } from 'react';
 import './style.css';
 import './premium.css';
 import './catalog.css';
+import './badges.css';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 
@@ -32,7 +34,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         />
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
-      <body>{children}<QuickEditor /></body>
+      <body>{children}<QuickEditor /><AccountGuard /></body>
     </html>
   );
 }

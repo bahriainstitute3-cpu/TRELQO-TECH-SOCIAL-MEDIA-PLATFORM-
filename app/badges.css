@@ -1,0 +1,9 @@
+/* Verification tick colours */
+.verified-badge { display: inline-flex; align-items: center; justify-content: center; width: 1.1em; height: 1.1em; margin-left: 4px; border-radius: 50%; font-size: .85em; font-weight: 800; line-height: 1; vertical-align: middle; flex: none; color: #fff; background: #1d9bf0; border: 1px solid transparent; }
+.verified-badge.verified-golden { background: #f5b301; color: #111; }
+.verified-badge.verified-blue { background: #1d9bf0; color: #fff; }
+.verified-badge.verified-black { background: #000; color: #fff; border-color: #8b98a5; }
+.verified-badge.verified-silver { background: #aab4c0; color: #111; }
+.verified-badge.verified-white { background: #fff; color: #111; border-color: #8b98a5; }
+.verified-badge.verified-red { background: #e5243b; color: #fff; }
+.verified-badge.verified-diamond-reward { background: linear-gradient(135deg, #7ee8fa, #6a5cff); color: #fff; }
