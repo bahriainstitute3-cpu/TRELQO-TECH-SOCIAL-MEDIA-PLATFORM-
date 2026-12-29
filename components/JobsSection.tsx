@@ -1,5 +1,6 @@
 'use client';
 
+import { BodyPortal } from './BodyPortal';
 import { AppForm, FormInput, FormSelect, FormTextarea } from './FormControls';
 
 
@@ -158,13 +159,14 @@ export function JobsSection({
         benefits: String(fd.get('benefits') ?? '').trim(),
         application_instructions: [String(fd.get('application_instructions') ?? '').trim(), 'WhatsApp: ' + String(fd.get('job_whatsapp') ?? '').trim()].filter(Boolean).join('\n'),
         status: isAdmin ? String(fd.get('status') ?? 'open') : 'open',
+        contact_email: String(fd.get('contact_email') ?? '').trim(),
         updated_at: new Date().toISOString(),
       };
       const { error } = editingJob
         ? await db.from('jobs').update(payload).eq('id', editingJob.id)
         : await db.from('jobs').insert(payload);
       if (error) throw error;
-      onNotify(editingJob ? 'Job updated.' : 'Job published.');
+      onNotify(editingJob ? 'Job updated.' : 'Job sent to admin. It goes live after approval.');
       setJobFormOpen(false);
       setEditingJob(null);
       await loadAll();
@@ -204,7 +206,7 @@ export function JobsSection({
         <button type="button" className={`button button-small ${tab === 'browse' ? '' : 'button-outline'}`} onClick={() => setTab('browse')}>Open Jobs</button>
         <button type="button" className={`button button-small ${tab === 'applications' ? '' : 'button-outline'}`} onClick={() => setTab('applications')}>My Applications ({applications.length})</button>
         <span className="grow" />
-        <button type="button" className="button button-small" onClick={() => { setEditingJob(null); setJobFormOpen(true); }}>＋ Post a job</button>
+        <BodyPortal><button type="button" className="listing-fab" onClick={() => { setEditingJob(null); setJobFormOpen(true); }}><i aria-hidden="true">＋</i><span>Post a job</span></button></BodyPortal>
       </div>
 
       {tab === 'browse' ? (
@@ -350,6 +352,7 @@ export function JobsSection({
             <label className="field-label">Responsibilities<FormTextarea name="responsibilities" rows={2} defaultValue={editingJob?.responsibilities ?? ''} /></label>
             <label className="field-label">Qualifications<FormTextarea name="qualifications" rows={2} defaultValue={editingJob?.qualifications ?? ''} /></label>
             <label className="field-label">Benefits<FormTextarea name="benefits" rows={2} defaultValue={editingJob?.benefits ?? ''} /></label>
+            <label className="field-label">Contact email<FormInput name="contact_email" type="email" required maxLength={200} defaultValue={(editingJob as { contact_email?: string } | null)?.contact_email ?? ''} /></label>
             <label className="field-label">WhatsApp number for applications<FormInput name="job_whatsapp" type="tel" required minLength={10} maxLength={20} placeholder="+92 300 1234567" defaultValue={editingJob?.application_instructions?.match(/WhatsApp:[ \t]*([+\d][\d \t()-]{8,})/i)?.[1]?.trim() ?? ''} /></label>
             <label className="field-label">Application instructions<FormTextarea name="application_instructions" rows={2} defaultValue={editingJob?.application_instructions?.replace(/\n?WhatsApp:.*$/im, '') ?? ''} /></label>
             {isAdmin && <label className="field-label">Company logo upload<FormInput type="file" name="logo_file" accept="image/*" /></label>}

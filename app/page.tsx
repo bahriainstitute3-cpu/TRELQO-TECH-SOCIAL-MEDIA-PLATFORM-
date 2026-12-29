@@ -1,6 +1,4 @@
 'use client';
-import { BusinessNavButton } from '../components/BusinessNavButton';
-import { BusinessPanel } from './business/dashboard/BusinessPanel';
 import { DailyLimit, CollabLine, CollabPicker, inviteCollaborators, MentionField } from '../components/Social';
 import { ProfileCompletion, ProfileDetailsEditor } from '../components/ProfileAbout';
 import MediaEditor from '../components/studio/MediaEditor';
@@ -38,7 +36,6 @@ import {
 import { safeHttpUrl, type FollowRequestRecord, type JobRecord, type NotificationRecord, type ProductRecord, type ServiceCatalogRecord } from '../lib/types';
 import { detectUserLocation, readStoredCity, readStoredCountry, writeStoredLocation } from '../lib/location';
 import { MarketplaceSection } from '../components/MarketplaceSection';
-import { ServicesSection } from '../components/ServicesSection';
 import { JobsSection } from '../components/JobsSection';
 import { NotificationsSection } from '../components/NotificationsSection';
 import { SavedSection } from '../components/SavedSection';
@@ -284,7 +281,6 @@ const navigation = [
   { path: '/explore', label: 'Explore', icon: '⌕' },
   { path: '/reels', label: 'Reels', icon: '▷' },
   { path: '/marketplace', label: 'Marketplace', icon: '▦' },
-  { path: '/services', label: 'Services', icon: '✳' },
   { path: '/jobs', label: 'Jobs', icon: '▣' },
   { path: '/notifications', label: 'Notifications', icon: '◈' },
   { path: '/messages', label: 'Inbox', icon: '◌' },
@@ -314,7 +310,7 @@ const sidebarGroups: { title: string; items: SidebarEntry[] }[] = [
     { action: 'story', label: 'Create story', icon: 'camera' }, { path: '/saved', label: 'Saved collections', icon: 'bookmark' },
   ] },
   { title: 'DISCOVER', items: [
-    { path: '/marketplace', label: 'Marketplace', icon: 'shopping-bag' }, { path: '/services', label: 'Services', icon: 'briefcase' },
+    { path: '/marketplace', label: 'Marketplace', icon: 'shopping-bag' },
     { path: '/jobs', label: 'Jobs', icon: 'briefcase' },
   ] },
   { title: 'CREATOR TOOLS', items: [
@@ -702,6 +698,7 @@ function SignedImage({ src, alt, className, onError }: { src?: string | null; al
       if (!signed) {
         setFailed(true);
         setSignedUrl(null);
+        onError?.();
       } else {
         setSignedUrl(signed);
         if (variantPaths.length > 1) {
@@ -1229,13 +1226,11 @@ function PostCard({
       {db && <PostPoll key={post.id} db={db} postId={post.id} userId={currentUserId} isOwner={isOwner} />}
       <div className="post-actions">
         <button className={liked ? 'action active' : 'action'} onClick={onLike}><Icon name="heart" /> {!post.hide_like_count && <span>{post.like_count}</span>}</button>
-        {!post.hide_like_count && post.like_count > 0 && onShowLikes && (
-          <button className="action" onClick={onShowLikes} title="See who liked">Liked by</button>
-        )}
         <button className="action" onClick={() => { const opening = !showComments; setShowComments(opening); if (opening && !commentsLoaded) onLoadComments(); }}><Icon name="message" /> <span>{post.allow_comments === false ? 'Comments off' : commentCount === null ? 'Comments' : `${commentCount} comments`}</span></button>
         {onShare && <button className="action" onClick={onShare}><Icon name="send" /> Share</button>}
         <button className={saved ? 'action active' : 'action'} onClick={onSave}><Icon name="bookmark" /> {!!saveCount && <span>{saveCount}</span>} {saved ? 'Saved' : 'Save'}</button>
       </div>
+      {!post.hide_like_count && post.like_count > 0 && onShowLikes && <button type="button" className="liked-by-line" onClick={onShowLikes}>{liked ? (post.like_count > 1 ? <>Liked by <b>you</b> and <b>{post.like_count - 1} others</b></> : <>Liked by <b>you</b></>) : <>Liked by <b>{post.like_count} {post.like_count > 1 ? 'people' : 'person'}</b></>}</button>}
       {homeFeedPost && <div className="home-feed-post-caption">
         {post.owner_username && <strong>@{post.owner_username}</strong>}
         <CaptionWithHashtags content={post.content} onHashtag={onHashtag} />
@@ -1250,7 +1245,7 @@ function PostCard({
                   <FormInput autoFocus value={editingCommentText} onChange={event => setEditingCommentText(event.target.value)} maxLength={1000} aria-label="Edit comment" />
                   <button type="submit" className="button button-small" disabled={savingCommentEdit || !editingCommentText.trim()}>{savingCommentEdit ? 'Saving…' : 'Save'}</button>
                   <button type="button" className="text-button" onClick={() => setEditingCommentId(null)}>Cancel</button>
-                </AppForm> : <span><strong>{item.owner_name} <VerifiedMark badge={item.owner_verification_badge} rewardBadge={item.owner_reward_badge} /></strong> {item.content}</span>}
+                </AppForm> : <span className="comment-body"><Avatar name={item.owner_name} src={item.owner_avatar_url} /><strong>{item.owner_name} <VerifiedMark badge={item.owner_verification_badge} rewardBadge={item.owner_reward_badge} /></strong> {item.content}</span>}
                 <span className="row" style={{ gap: 6 }}>
                   <button type="button" className="text-button comment-delete" onClick={() => { setReplyingTo(replyingTo === item.id ? null : item.id); setReplyText(''); }}>Reply</button>
                   {item.owner === currentUserId && (
@@ -1269,7 +1264,7 @@ function PostCard({
                         <FormInput autoFocus value={editingCommentText} onChange={event => setEditingCommentText(event.target.value)} maxLength={1000} aria-label="Edit reply" />
                         <button type="submit" className="button button-small" disabled={savingCommentEdit || !editingCommentText.trim()}>{savingCommentEdit ? 'Saving…' : 'Save'}</button>
                         <button type="button" className="text-button" onClick={() => setEditingCommentId(null)}>Cancel</button>
-                      </AppForm> : <span><strong>{reply.owner_name} <VerifiedMark badge={reply.owner_verification_badge} rewardBadge={reply.owner_reward_badge} /></strong> {reply.content}</span>}
+                      </AppForm> : <span className="comment-body"><Avatar name={reply.owner_name} src={reply.owner_avatar_url} /><strong>{reply.owner_name} <VerifiedMark badge={reply.owner_verification_badge} rewardBadge={reply.owner_reward_badge} /></strong> {reply.content}</span>}
                       {reply.owner === currentUserId && (
                         <button type="button" className="text-button comment-delete" onClick={() => { setEditingCommentId(reply.id); setEditingCommentText(reply.content); }}>Edit</button>
                       )}
@@ -2211,6 +2206,11 @@ useEffect(() => {
   const contextMenuVideo = contextMenuPost ? videoRefs.current.get(contextMenuPost.id) : null;
   const contextCaptionsAvailable = Boolean(contextMenuVideo && Array.from(contextMenuVideo.textTracks).some(track => track.kind === 'captions' || track.kind === 'subtitles'));
   const activeReelIndex = feedPosts.findIndex(post => post.id === activeReelId);
+  const reelAd = (index: number) => {
+    if (!sponsoredAds.length || !((index + 1) % 3 === 0 || index === feedPosts.length - 1)) return null;
+    const ad = sponsoredAds[Math.floor(index / 3) % sponsoredAds.length];
+    return <SponsoredAdCard key={`reel-ad-${index}-${ad.id}`} ad={ad} placement="reels" />;
+  };
 
   return (
     <section className="reels-viewer" aria-label="Reels">
@@ -2231,8 +2231,7 @@ useEffect(() => {
           {!feedPosts.length && reelMode === 'forYou' && promotedJobs.slice(0, 10).map(job => <ReelJobCard key={`job-${job.id}`} job={job} onOpen={onOpenJob} />)}
           {!feedPosts.length && reelMode === 'forYou' && sponsoredAds.map(ad => <SponsoredAdCard key={`ad-${ad.id}`} ad={ad} placement="reels" />)}
           {feedPosts.map((post, postIndex) => {
-           if (post.media_type === 'image') return <ReelPhotoSlide
-  key={post.id}
+           if (post.media_type === 'image') return <Fragment key={post.id}><ReelPhotoSlide
   post={post}
   liked={likedPosts.has(post.id)}
   saved={savedItems.has(`post:${post.id}`)}
@@ -2261,7 +2260,7 @@ useEffect(() => {
     onSend={(content, parentId) => onComment(post.id, content, parentId)}
     onDelete={id => onDeleteComment(post.id, id)}
     onClose={close} />}
-/>;
+/>{reelAd(postIndex)}</Fragment>;
             const postComments = comments[post.id] ?? [];
             const repostCount = reelCounts[post.id]?.reposts ?? 0;
             const isReposted = reposts.some(item => item.post_id === post.id && item.user_id === currentUserId);
@@ -2452,7 +2451,7 @@ useEffect(() => {
                 const job = promotedJobs[Math.floor(postIndex / 4)];
                 return <ReelJobCard key={`job-${job.id}`} job={job} onOpen={onOpenJob} />;
               })()}
-              {((postIndex + 1) % 6 === 0 || postIndex === feedPosts.length - 1) && sponsoredAds.length > 0 && <SponsoredAdCard key={`reel-ad-${postIndex}-${sponsoredAds[Math.floor(postIndex / 6) % sponsoredAds.length].id}`} ad={sponsoredAds[Math.floor(postIndex / 6) % sponsoredAds.length]} placement="reels" />}
+              {reelAd(postIndex)}
               </Fragment>
             );
           })}
@@ -3660,7 +3659,7 @@ export default function Page() {
         const hashRoute = /^#settings-[a-z0-9-]+$/i.test(window.location.hash) ? '/settings' : null;
         const route = params.get('view') ?? (pathnameRoute.startsWith('/admin/') ? pathnameRoute : null) ?? hashRoute;
         const adminRoutes = ['/admin/login', '/admin/dashboard', '/admin/users', '/admin/content', '/admin/reports', '/admin/messages', '/admin/rewards', '/admin/subscriptions', '/admin/notifications', '/admin/analytics', '/admin/roles', '/admin/security', '/admin/settings'];
-        const path = route && (navigation.some(item => item.path === route) || adminRoutes.includes(route) || route === '/business') ? route : '/';
+        const path = route && (navigation.some(item => item.path === route) || adminRoutes.includes(route)) ? route : '/';
         setCurrentPath(current => current === path ? current : path);
         if (path === '/search') setSearch(params.get('q') ?? '');
         if (path === '/settings') {
@@ -4857,11 +4856,11 @@ if (!db) return;if (!db) return;
       setActiveConversation(notif.target_id);
       setMobileChatOpen(true);
     } else if (notif.target_type === 'order') navigate('/marketplace');
-    else if (notif.target_type === 'booking') navigate('/services');
+    else if (notif.target_type === 'booking') navigate('/notifications');
     else if (notif.target_type === 'application') navigate('/jobs');
     else if (notif.target_type === 'admin_review') navigate('/admin');
-    else if (notif.target_type === 'business_application') navigate(isAdmin ? '/admin' : '/business');
-    else if (['business_applicant', 'listing', 'products', 'services_catalog', 'jobs'].includes(notif.target_type)) navigate('/business');
+    else if (notif.target_type === 'business_application') navigate(isAdmin ? '/admin' : '/notifications');
+    else if (['listing', 'products', 'jobs'].includes(notif.target_type)) navigate(notif.target_type === 'jobs' ? '/jobs' : '/marketplace');
     else if (notif.target_type === 'post') navigate('/');
   }
 
@@ -8883,7 +8882,6 @@ useEffect(() => {
                 </div>}
               </div> : null;
             })}
-            <BusinessNavButton active={currentPath === '/business'} onOpen={() => { setSidebarOpen(false); navigate('/business'); }} />
           </nav>
           {sidebarMoreOpen && <div className="sidebar-more-menu card" role="menu" aria-label="More navigation options">
             <button type="button" role="menuitem" onClick={() => { setSidebarMoreOpen(false); navigate('/settings'); }}><Icon name="settings"/><span>Settings</span></button>
@@ -8909,7 +8907,6 @@ useEffect(() => {
           </div>
           {message && !createKind && <p role="status" className="status-message">{message}</p>}
           {loading && <p className="muted loading-message">Syncing your workspace…</p>}
-          {currentPath === '/' && db && <NewYearCountdownBanner db={db} />}
           {loading && currentPath === '/' && posts.length === 0 && <div className="feed-initial-skeleton" role="status" aria-label="Loading home feed">
             {[0, 1, 2].map(item => <article className="feed-skeleton-card" key={item} aria-hidden="true"><div className="feed-skeleton-author"><span/><i/><i/></div><div className="feed-skeleton-copy"/><div className="feed-skeleton-media"/><div className="feed-skeleton-actions"/></article>)}
           </div>}
@@ -8949,7 +8946,7 @@ useEffect(() => {
               onComment={(id, content, parentId) => addComment(id, content, parentId)} onDeleteComment={(id, commentId) => void deleteComment(id, commentId)} onEditComment={editComment} onDeletePost={post => void deletePost(post)}
               onOpenProfile={openProfile} onOpenPost={post => { setSearchResultPost(post); setProfilePostId(post.id); }} onOpenReel={openSearchReel}
               onShare={post => void shareReel(post)} onReport={post => void reportEntity('post', post.id, post.owner)}
-              onOpenProduct={product => { setCatalogSearch(product.name); setSearchResultProductId(product.id); navigate('/marketplace'); }} onOpenService={service => { setCatalogSearch(service.title); setSearchResultServiceId(service.id); navigate('/services'); }}
+              onOpenProduct={product => { setCatalogSearch(product.name); setSearchResultProductId(product.id); navigate('/marketplace'); }} onOpenService={service => { setCatalogSearch(service.title); setSearchResultServiceId(service.id); navigate('/notifications'); }}
               onOpenJob={job => { setJobTargetId(job.id); navigate('/jobs'); }} onOpenCommunity={community => { setCatalogSearch(community.title); navigate('/communities'); }} onHashtag={tag => submitGlobalSearch(`#${tag}`)} enrichPosts={enrichPostRows}
             />
           ) : currentPath === '/reels' ? (
@@ -9577,24 +9574,6 @@ useEffect(() => {
               initialSearch={catalogSearch}
               initialProductId={searchResultProductId}
             />
-          ) : currentPath === '/services' ? (
-            <ServicesSection
-              db={db}
-              userId={session.user.id}
-              isAdmin={isAdmin}
-              userCity={userCity}
-              userCountry={userCountry}
-              cityDetecting={cityDetecting}
-              onDetectCity={() => void handleDetectCity()}
-              onCityChange={handleCityChange}
-              onCountryChange={handleCountryChange}
-              savedServiceIds={savedServiceIds}
-              onToggleSaveService={id => toggleCatalogSaved('service', id)}
-              onOpenConversation={openMarketplaceOrderConversation}
-              onNotify={setMessage}
-              initialSearch={catalogSearch}
-              initialServiceId={searchResultServiceId}
-            />
           ) : currentPath === '/jobs' ? (
             <JobsSection
               db={db}
@@ -9626,8 +9605,6 @@ useEffect(() => {
           ) : currentPath === '/admin' || currentPath === '/admin/dashboard' ? (
             isAdmin ? <section className="admin-protected-view"><div className="admin-session-strip"><span><strong>Super Admin</strong><small>Session expires automatically after 30 minutes</small></span><button type="button" className="button button-outline button-small" onClick={async () => { const { error } = await db.rpc('logout_super_admin'); if (error) setMessage(`Secure admin logout failed: ${error.message}`); else { setIsAdmin(false); navigate('/admin/login'); } }}>Admin logout</button></div><AdminDashboard db={db} onNotify={setMessage} onOpenProfile={openProfile} /></section>
               : <SuperAdminAccess db={db} userId={session.user.id} email={session.user.email ?? ''} onGranted={() => { setIsAdmin(true); navigate('/admin/dashboard'); }} onReturn={() => navigate('/')} />
-          ) : currentPath === '/business' ? (
-            <BusinessPanel key={session.user.id} db={db} />
           ) : currentPath === '/saved' ? (
             <SavedSection
               db={db}
@@ -9671,13 +9648,12 @@ useEffect(() => {
                 <div className="post-draft-actions"><button type="button" className="button button-small" onClick={() => { setPostDraftToEdit(draft); setEditingPost(null); setCreateKind('post'); }}>Continue editing</button><button type="button" className="text-button danger" onClick={() => void deletePostDraft(draft)}>Delete</button></div>
               </article>)}</div> : <div className="card post-drafts-empty"><EmptyState title="No drafts yet" text="Your saved post drafts will appear here."/><button type="button" className="button button-small" onClick={() => { setPostDraftToEdit(null); setCreateKind('post'); }}>Create a post</button></div>}
             </section>
-          ) : currentPath === '/communities' || currentPath === '/business' ? (
+          ) : currentPath === '/communities' ? (
             <section className="stack">
-              {currentPath === '/business' && <div className="card info-card"><strong>Your business presence</strong><p className="muted small">Create a business page to describe what you do and help customers find you.</p><button className="button button-small self-start" onClick={() => setCreateKind('business')}>Create business page</button></div>}
               <div className="listing-grid">
-                {(currentPath === '/communities' ? communities : businesses).map(listing => listingCard(listing))}
+                {communities.map(listing => listingCard(listing))}
               </div>
-              {!(currentPath === '/communities' ? communities : businesses).length &&
+              {!communities.length &&
                 <EmptyState title="Nothing here yet" text="Be the first to publish something in this section." />}
             </section>
           ) : (
@@ -9705,6 +9681,7 @@ useEffect(() => {
                   })}
                   {!stories.length && <span className="muted tiny story-empty">Stories and statuses disappear after 24 hours.</span>}
                 </div>}
+                {currentPath === '/' && db && <NewYearCountdownBanner db={db} />}
                 {currentPath === '/' && <AppForm className="card home-post-composer" onSubmit={event => { event.preventDefault(); setPostUploadIntent(null); setCreateKind('post'); }}>
                   <Avatar name={profile?.name ?? 'Member'} src={profile?.avatar_url} size="large" />
                   <div className="home-composer-main"><FormTextarea value={homeComposerText} onChange={event => setHomeComposerText(event.target.value)} maxLength={3000} rows={2} placeholder="What are you working on today?" aria-label="Post caption" />
@@ -9797,7 +9774,7 @@ useEffect(() => {
                   <button className="button button-outline button-small" onClick={() => navigate('/profile')}>View profile</button>
                   <button className="button button-outline button-small" onClick={() => navigate('/settings')}>Edit profile</button>
                 </div>
-                <div className="card quick-links"><h3>Grow on TRELQO</h3><button onClick={() => navigate('/services')}>Offer a service <span>→</span></button><button onClick={() => navigate('/jobs')}>Find opportunities <span>→</span></button><button onClick={() => navigate('/business')}>Build your business page <span>→</span></button></div>
+                <div className="card quick-links"><h3>Grow on TRELQO</h3><button onClick={() => navigate('/jobs')}>Find opportunities <span>→</span></button><button onClick={() => navigate('/business')}>Build your business page <span>→</span></button></div>
                 <p className="muted tiny">TRELQO · Connect. Discover. Grow.</p>
               </aside>}
             </section>
@@ -10123,7 +10100,7 @@ function SearchResultsSection({
   const tabs: { id: SearchTab; label: string }[] = [
     { id: 'top', label: 'Top' }, { id: 'people', label: 'People' }, { id: 'posts', label: 'Posts' },
     { id: 'reels', label: 'Reels' }, { id: 'hashtags', label: 'Hashtags' }, 
-    { id: 'marketplace', label: 'Marketplace' }, { id: 'services', label: 'Services' },
+    { id: 'marketplace', label: 'Marketplace' },
   ];
   const [tab, setTab] = useState<SearchTab>('top');
   const [page, setPage] = useState(0);

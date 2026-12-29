@@ -5,7 +5,6 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { VerifiedActivityAdmin } from './VerifiedActivityAdmin';
 import { AdminScreenTime } from './AdminScreenTime';
 import { ListingReviewAdmin } from './ListingReviewAdmin';
-import { BusinessApplicationsAdmin } from './BusinessApplicationsAdmin';
 import { VerificationApplicationsAdmin } from './VerificationApplicationsAdmin';
 import { AdminPerson } from './AdminPerson';
 import { SupportCenter } from './SupportCenter';
@@ -380,7 +379,6 @@ export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
           ['users', `Users (${users.length})`],
           ['verified', 'Verified Activity'],
           ['verification-applications', 'Verification applications'],
-          ['business', 'Business applications'],
           ['listings', 'Pending listings'],
           ['screen-time', 'User Analytics · Screen Time'],
           ['orders', `Orders (${orders.length})`],
@@ -467,7 +465,6 @@ export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
 
       {tab === 'verified' && <VerifiedActivityAdmin db={db} onNotify={onNotify} />}
       {tab === 'listings' && <ListingReviewAdmin db={db} onNotify={onNotify} />}
-      {tab === 'business' && <BusinessApplicationsAdmin db={db} onNotify={onNotify} />}
       {tab === 'verification-applications' && <VerificationApplicationsAdmin db={db} onNotify={onNotify} onOpenProfile={onOpenProfile} />}
       {tab === 'screen-time' && <AdminScreenTime db={db} />}
       {tab === 'support' && adminId && <SupportCenter db={db} userId={adminId} isAdmin onOpenProfile={onOpenProfile} />}

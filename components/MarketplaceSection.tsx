@@ -1,9 +1,12 @@
 'use client';
 
+import { BodyPortal } from './BodyPortal';
+import { MySales } from './MySales';
+import './marketplace.css';
 import { AppForm, FormInput, FormSelect, FormTextarea } from './FormControls';
 import { WhatsAppForm } from './WhatsAppForm';
 
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState, useRef } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   CartItem,
@@ -17,7 +20,7 @@ import { COUNTRIES, DEFAULT_COUNTRY } from '../lib/countries';
 import { matchesExactCatalogLocation } from '../lib/catalog-location';
 import { catalogSaveErrorMessage, removeCatalogMedia, uploadCatalogMedia } from '../lib/catalog-media';
 import { responsiveImageSizes, responsiveImageSrcSet } from '../lib/media-variants';
-import { whatsappChatUrl } from '../lib/whatsapp';
+import { whatsappChatUrl } from '../lib/whatsapp-url';
 
 type OrderSellerContact = {
   userId: string;
@@ -78,6 +81,9 @@ export function MarketplaceSection({
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('');
   const [maxPrice, setMaxPrice] = useState('');
+  const [minPrice, setMinPrice] = useState('');
+  const [area, setArea] = useState('');
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [sortBy, setSortBy] = useState<'newest' | 'price_asc' | 'price_desc'>('newest');
 
   useEffect(() => {
@@ -103,8 +109,9 @@ export function MarketplaceSection({
   const [orderFollowup, setOrderFollowup] = useState<OrderFollowup | null>(null);
   const [sendingOrderDm, setSendingOrderDm] = useState('');
 
+  const openedLinkRef = useRef('');
   async function loadAll() {
-    setLoading(true);
+    if (!products.length) setLoading(true);
     const [pRes, cRes, oRes] = await Promise.all([
       db.from('products').select('*').eq('review_status', 'approved').order('created_at', { ascending: false }),
       db.from('carts').select('*').eq('user_id', userId),
@@ -113,7 +120,8 @@ export function MarketplaceSection({
     if (pRes.error) onNotify(`Marketplace load failed: ${pRes.error.message}`);
     const prodList = (pRes.data ?? []) as ProductRecord[];
     setProducts(prodList);
-    if (initialProductId) {
+    if (initialProductId && openedLinkRef.current !== initialProductId) {
+      openedLinkRef.current = initialProductId;
       const target = prodList.find(item => item.id === initialProductId);
       if (target) void openProduct(target);
     }
@@ -166,9 +174,17 @@ export function MarketplaceSection({
     setReviews(rows.map(r => ({ ...r, reviewer_name: nameMap.get(r.user_id) ?? 'Member' })));
   }
 
+  const [toast, setToast] = useState('');
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(''), 7000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+  function say(text: string) { setToast(text); onNotify(text); }
+
   async function addToCart(product: ProductRecord, quantity = 1, size = '', color = '') {
     if (product.availability_status === 'out_of_stock' || product.availability_status === 'discontinued') {
-      onNotify('This product is currently unavailable.');
+      say('This product is currently unavailable.');
       return;
     }
     const chosenSize = size || product.sizes[0] || '';
@@ -176,22 +192,24 @@ export function MarketplaceSection({
     const existing = cart.find(
       item => item.product_id === product.id && item.selected_size === chosenSize && item.selected_color === chosenColor,
     );
-    const nextQty = Math.min(99, (existing?.quantity ?? 0) + quantity);
-    const { error } = existing
-      ? await db.from('carts').update({ quantity: nextQty, updated_at: new Date().toISOString() }).eq('id', existing.id)
-      : await db.from('carts').insert({
-        user_id: userId,
-        product_id: product.id,
-        quantity: nextQty,
-        selected_size: chosenSize,
-        selected_color: chosenColor,
-      });
+    const { error } = await db.from('carts').upsert({
+      user_id: userId,
+      product_id: product.id,
+      quantity: Math.min(99, (existing?.quantity ?? 0) + quantity),
+      selected_size: chosenSize,
+      selected_color: chosenColor,
+      updated_at: new Date().toISOString(),
+    }, { onConflict: 'user_id,product_id,selected_size,selected_color' });
     if (error) {
-      onNotify(error.message);
+      say(`Add to cart failed: ${error.message}`);
       return;
     }
-    onNotify(`Added "${product.name}" to cart.`);
     await loadAll();
+    setSelectedProduct(null);
+    setShowMine(false);
+    setTab('cart');
+    say(`Added "${product.name}" to cart.`);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   async function updateCartQty(item: CartItem, nextQty: number) {
@@ -208,60 +226,66 @@ export function MarketplaceSection({
 
   async function submitCheckout(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setCheckoutBusy(true);
-    const orderedCart = cart.filter(item => item.product).map(item => ({
-      owner: item.product!.owner,
-      whatsapp_phone: item.product!.whatsapp_phone,
-      itemLine: `${item.product!.name} × ${item.quantity}${item.selected_size ? `, size ${item.selected_size}` : ''}${item.selected_color ? `, color ${item.selected_color}` : ''}`,
-    }));
+    if (checkoutBusy) return;
     const fd = new FormData(event.currentTarget);
-    const { data: orderId, error } = await db.rpc('place_order', {
-      ship_name: String(fd.get('ship_name') ?? '').trim(),
-      ship_phone: String(fd.get('ship_phone') ?? '').trim(),
-      ship_address: String(fd.get('ship_address') ?? '').trim(),
-      ship_city: String(fd.get('ship_city') ?? '').trim(),
-      pay_method: String(fd.get('pay_method') ?? 'cod'),
-      order_notes: String(fd.get('notes') ?? '').trim(),
-    });
-    setCheckoutBusy(false);
-    if (error) {
-      onNotify(`Checkout failed: ${error.message}`);
-      return;
-    }
-    let orderNumber = String(orderId ?? 'Order reference pending');
-    let placedTotal = cartSubtotal + cartDelivery;
-    if (typeof orderId === 'string') {
-      const { data: orderRow } = await db.from('orders').select('order_number,total').eq('id', orderId).maybeSingle();
-      if (orderRow) {
-        orderNumber = orderRow.order_number;
-        placedTotal = Number(orderRow.total);
+    setCheckoutBusy(true);
+    try {
+      const orderedCart = cart.filter(item => item.product).map(item => ({
+        owner: item.product!.owner,
+        whatsapp_phone: item.product!.whatsapp_phone,
+        itemLine: `${item.product!.name} × ${item.quantity}${item.selected_size ? `, size ${item.selected_size}` : ''}${item.selected_color ? `, color ${item.selected_color}` : ''}`,
+      }));
+      const { data: orderId, error } = await db.rpc('place_order', {
+        ship_name: String(fd.get('ship_name') ?? '').trim(),
+        ship_phone: String(fd.get('ship_phone') ?? '').trim(),
+        ship_address: String(fd.get('ship_address') ?? '').trim(),
+        ship_city: String(fd.get('ship_city') ?? '').trim(),
+        pay_method: String(fd.get('pay_method') ?? 'cod'),
+        order_notes: String(fd.get('notes') ?? '').trim(),
+      });
+      if (error) {
+        say(`Checkout failed: ${error.message}`);
+        return;
       }
+      let orderNumber = String(orderId ?? 'Order reference pending');
+      let placedTotal = cartSubtotal + cartDelivery;
+      if (typeof orderId === 'string') {
+        const { data: orderRow } = await db.from('orders').select('order_number,total').eq('id', orderId).maybeSingle();
+        if (orderRow) {
+          orderNumber = orderRow.order_number;
+          placedTotal = Number(orderRow.total);
+        }
+      }
+      const ownerIds = [...new Set(orderedCart.map(item => item.owner))];
+      const profilesResult = ownerIds.length
+        ? await db.from('profiles').select('id,name,username').in('id', ownerIds)
+        : { data: [], error: null };
+      const sellerProfiles = new Map(((profilesResult.data ?? []) as { id: string; name: string; username: string }[]).map(item => [item.id, item]));
+      const groupedContacts = new Map<string, OrderSellerContact>();
+      orderedCart.forEach(item => {
+        const seller = sellerProfiles.get(item.owner);
+        const current = groupedContacts.get(item.owner) ?? {
+          userId: item.owner,
+          name: seller?.name ?? 'Seller',
+          username: seller?.username ?? '',
+          whatsappPhones: [],
+          itemLines: [],
+          dmSent: false,
+        };
+        current.itemLines.push(item.itemLine);
+        if (item.whatsapp_phone && !current.whatsappPhones.includes(item.whatsapp_phone)) current.whatsappPhones.push(item.whatsapp_phone);
+        groupedContacts.set(item.owner, current);
+      });
+      const shippingCity = String(fd.get('ship_city') ?? '').trim();
+      setOrderFollowup({ orderNumber, total: placedTotal, city: `${shippingCity}${userCountry ? `, ${userCountry}` : ''}`, contacts: [...groupedContacts.values()] });
+      say('Order placed. Choose how to send its summary to the seller.');
+      setTab('orders');
+      await loadAll();
+    } catch (error) {
+      say(`Checkout failed: ${error instanceof Error ? error.message : 'Please try again.'}`);
+    } finally {
+      setCheckoutBusy(false);
     }
-    const ownerIds = [...new Set(orderedCart.map(item => item.owner))];
-    const profilesResult = ownerIds.length
-      ? await db.from('profiles').select('id,name,username').in('id', ownerIds)
-      : { data: [], error: null };
-    const sellerProfiles = new Map(((profilesResult.data ?? []) as { id: string; name: string; username: string }[]).map(item => [item.id, item]));
-    const groupedContacts = new Map<string, OrderSellerContact>();
-    orderedCart.forEach(item => {
-      const seller = sellerProfiles.get(item.owner);
-      const current = groupedContacts.get(item.owner) ?? {
-        userId: item.owner,
-        name: seller?.name ?? 'Seller',
-        username: seller?.username ?? '',
-        whatsappPhones: [],
-        itemLines: [],
-        dmSent: false,
-      };
-      current.itemLines.push(item.itemLine);
-      if (item.whatsapp_phone && !current.whatsappPhones.includes(item.whatsapp_phone)) current.whatsappPhones.push(item.whatsapp_phone);
-      groupedContacts.set(item.owner, current);
-    });
-    const shippingCity = String(fd.get('ship_city') ?? '').trim();
-    setOrderFollowup({ orderNumber, total: placedTotal, city: `${shippingCity}${userCountry ? `, ${userCountry}` : ''}`, contacts: [...groupedContacts.values()] });
-    onNotify('Order placed. Choose how to send its summary to the seller.');
-    setTab('orders');
-    await loadAll();
   }
 
   function orderMessage(contact: OrderSellerContact, followup = orderFollowup) {
@@ -344,6 +368,9 @@ export function MarketplaceSection({
       const fd = new FormData(formEl);
       const imageInput = formEl.querySelector<HTMLInputElement>('input[name="product_images"]');
       const videoInput = formEl.querySelector<HTMLInputElement>('input[name="product_video"]');
+      const urlCount = String(fd.get('images_text') ?? '').split(/\r?\n/).filter(line => safeHttpUrl(line)).length;
+      const imageCount = (imageInput?.files?.length ?? 0) + urlCount;
+      if (imageCount > 5 || (!imageCount && !editingProduct?.images.length)) throw new Error('Add 1 to 5 product images.');
       const imageUpload = await uploadCatalogMedia(db, imageInput?.files ?? [], 'products', userId);
       uploadedPaths.push(...imageUpload.paths);
       const videoUpload = await uploadCatalogMedia(db, videoInput?.files ?? [], 'products', userId);
@@ -356,7 +383,7 @@ export function MarketplaceSection({
         .map(line => safeHttpUrl(line))
         .filter((u): u is string => Boolean(u));
       const images = [...manualImages, ...uploadedImages];
-      const videoUrl = uploadedVideos[0] || safeHttpUrl(String(fd.get('video_url') ?? '')) || null;
+      const videoUrl = uploadedVideos[0] || editingProduct?.video_url || null;
 
       const specs: Record<string, string> = {};
       String(fd.get('specifications') ?? '').split(/\r?\n/).forEach(line => {
@@ -409,7 +436,7 @@ export function MarketplaceSection({
         ? await db.from('products').update(payload).eq('id', editingProduct.id)
         : await db.from('products').insert(payload);
       if (error) throw error;
-      onNotify(editingProduct ? 'Product updated.' : 'Product published.');
+      onNotify(editingProduct ? 'Product updated.' : 'Product sent to admin. It goes live after approval.');
       setProductFormOpen(false);
       setEditingProduct(null);
       await loadAll();
@@ -457,6 +484,21 @@ export function MarketplaceSection({
     if (selectedProduct) await openProduct(selectedProduct);
   }
 
+  const [myProducts, setMyProducts] = useState<(ProductRecord & { views?: number; review_status?: string })[]>([]);
+  const [showMine, setShowMine] = useState(false);
+  const [showSales, setShowSales] = useState(false);
+  async function openMine() {
+    setShowMine(true);
+    const { data, error } = await db.from('products').select('*').eq('owner', userId).order('created_at', { ascending: false });
+    if (error) onNotify(error.message);
+    setMyProducts(data ?? []);
+  }
+  useEffect(() => {
+    if (selectedProduct && selectedProduct.owner !== userId) void db.rpc('record_product_view', { p_product: selectedProduct.id }).then(() => {});
+  }, [selectedProduct?.id]);
+
+  useEffect(() => { if (productFormOpen) window.scrollTo({ top: 0 }); }, [productFormOpen]);
+
   async function messageSeller(product: ProductRecord) {
     const { data: conversationId, error } = await db.rpc('start_conversation', { other_user: product.owner, about_listing: null });
     if (error || typeof conversationId !== 'string') { onNotify(error?.message ?? 'Could not open the seller conversation.'); return; }
@@ -466,7 +508,7 @@ export function MarketplaceSection({
       content: `Hello, I’m interested in “${product.name}” (Rs ${Number(product.discount_price ?? product.price).toLocaleString()}). Product: ${productUrl}`,
       message_type: 'text',
     });
-    if (sendError) { onNotify(sendError.message); return; }
+    if (sendError) onNotify(sendError.message);
     const { data: member } = await db.from('conversation_members').select('status').eq('conversation_id', conversationId).eq('user_id', userId).maybeSingle();
     onOpenConversation(conversationId, member?.status === 'pending' ? 'pending' : 'accepted');
   }
@@ -487,13 +529,15 @@ export function MarketplaceSection({
       if (category && p.category !== category) return false;
       const effectivePrice = p.discount_price ?? p.price;
       if (maxPrice && effectivePrice > Number(maxPrice)) return false;
+      if (minPrice && effectivePrice < Number(minPrice)) return false;
+      if (area.trim() && !`${p.location ?? ''} ${p.city}`.toLowerCase().includes(area.trim().toLowerCase())) return false;
       if (q && !`${p.name} ${p.description} ${p.brand} ${p.category} ${p.subcategory} ${p.city}`.toLowerCase().includes(q)) return false;
       return true;
     });
     if (sortBy === 'price_asc') list = [...list].sort((a, b) => (a.discount_price ?? a.price) - (b.discount_price ?? b.price));
     else if (sortBy === 'price_desc') list = [...list].sort((a, b) => (b.discount_price ?? b.price) - (a.discount_price ?? a.price));
     return list;
-  }, [products, search, category, maxPrice, sortBy, userCity, userCountry]);
+  }, [products, search, category, maxPrice, minPrice, area, sortBy, userCity, userCountry]);
 
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
   const cartSubtotal = cart.reduce((sum, item) => {
@@ -507,45 +551,42 @@ export function MarketplaceSection({
   ));
 
   return (
-    <section className="stack marketplace-section">
-      <div className="location-bar">
-        <span> <strong>{userCity ? `Showing products in ${userCity}, ${userCountry}` : 'Showing all products · choose a location to filter'}</strong></span>
-        <FormSelect aria-label="Your country" value={userCountry || DEFAULT_COUNTRY} onChange={e => onCountryChange(e.target.value)}>
-          {COUNTRIES.map(country => <option key={country.code} value={country.name}>{country.name}</option>)}
-        </FormSelect>
-        <FormInput aria-label="Your city" value={userCity} onChange={e => onCityChange(e.target.value)} placeholder="City or locality" maxLength={80} />
-        <button type="button" className="button button-outline button-small" title="Allow location in your browser prompt. If blocked, change this site's Location permission to Allow in browser settings." disabled={cityDetecting} onClick={onDetectCity}>
-          {cityDetecting ? 'Detecting…' : 'Use my location'}
-        </button>
-        <span className="grow" />
-        <div className="row">
-          <button type="button" className={`button button-small ${tab === 'browse' ? '' : 'button-outline'}`} onClick={() => setTab('browse')}>Shop</button>
-          <button type="button" className={`button button-small ${tab === 'cart' ? '' : 'button-outline'}`} onClick={() => setTab('cart')}>Cart ({cartCount})</button>
-          <button type="button" className={`button button-small ${tab === 'orders' ? '' : 'button-outline'}`} onClick={() => setTab('orders')}>Orders ({orders.length})</button>
-          {userId && (
-            <button type="button" className="button button-small" onClick={() => { setEditingProduct(null); setProductFormOpen(true); }}>
-              ＋ Add product
-            </button>
-          )}
-        </div>
+    <section className={`stack marketplace-section ${productFormOpen ? 'selling' : ''} ${showMine ? 'viewing-mine' : ''}`}>
+      <header className="mk-hero"><h2>Marketplace</h2><p>Discover amazing products</p><span aria-hidden="true">🛍️</span></header>
+      <div className="mk-tabs">
+        <button type="button" className={tab === 'browse' ? 'active' : ''} onClick={() => setTab('browse')}>Shop</button>
+        <button type="button" className={tab === 'cart' ? 'active' : ''} onClick={() => setTab('cart')}>Cart ({cartCount})</button>
+        <button type="button" className={tab === 'orders' ? 'active' : ''} onClick={() => setTab('orders')}>Orders ({orders.length})</button>
+        {userId && <button type="button" onClick={() => void openMine()}>My products</button>}
+        {userId && <button type="button" onClick={() => setShowSales(true)}>My sales</button>}
       </div>
+      {userId && !productFormOpen && <BodyPortal><button type="button" className="listing-fab" onClick={() => { setEditingProduct(null); setProductFormOpen(true); }}><i aria-hidden="true">＋</i><span>Sell</span></button></BodyPortal>}
 
       {tab === 'browse' && (
         <>
-          <div className="filter-bar">
+          <div className="mk-search">
             <FormInput value={search} onChange={e => setSearch(e.target.value)} placeholder="Search products, brands…" aria-label="Search products" />
-            <FormSelect value={category} onChange={e => setCategory(e.target.value)} aria-label="Category">
-              <option value="">All categories</option>
-              {PRODUCT_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+            <button type="button" aria-label="Filters" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(open => !open)}>⚙{(userCity || area || minPrice || maxPrice) && <b />}</button>
+          </div>
+          {filtersOpen && <div className="mk-filters">
+            <FormSelect aria-label="Country" value={userCountry || DEFAULT_COUNTRY} onChange={e => onCountryChange(e.target.value)}>
+              {COUNTRIES.map(country => <option key={country.code} value={country.name}>{country.name}</option>)}
             </FormSelect>
+            <FormInput aria-label="City" value={userCity} onChange={e => onCityChange(e.target.value)} placeholder="City" maxLength={80} />
+            <FormInput aria-label="Area" value={area} onChange={e => setArea(e.target.value)} placeholder="Area / location" maxLength={80} />
+            <button type="button" disabled={cityDetecting} onClick={onDetectCity}>{cityDetecting ? 'Detecting…' : '📍 Use my location'}</button>
+            <FormInput type="number" min="0" value={minPrice} onChange={e => setMinPrice(e.target.value)} placeholder="Min price (Rs)" aria-label="Min price" />
             <FormInput type="number" min="0" value={maxPrice} onChange={e => setMaxPrice(e.target.value)} placeholder="Max price (Rs)" aria-label="Max price" />
             <FormSelect value={sortBy} onChange={e => setSortBy(e.target.value as typeof sortBy)} aria-label="Sort products">
               <option value="newest">Newest</option>
               <option value="price_asc">Price: Low to High</option>
               <option value="price_desc">Price: High to Low</option>
             </FormSelect>
+            <button type="button" onClick={() => { setMinPrice(''); setMaxPrice(''); setArea(''); setSearch(''); setCategory(''); onCityChange(''); }}>Clear all</button>
+          </div>}
+          <div className="market-cats">
+            {['', ...PRODUCT_CATEGORIES].map(c => <button key={c} type="button" className={category === c ? 'active' : ''} onClick={() => setCategory(c)}>{c || 'All'}</button>)}
           </div>
-
           {loading ? <p className="muted">Loading marketplace…</p> : !filteredProducts.length ? (
             <div className="card empty-state"><span className="empty-icon">▦</span><h2>{userCity ? `No products available in ${userCity}, ${userCountry}` : 'No products available yet'}</h2><p className="muted">{userCity ? 'There are no available products for this city right now. Try another city or check again later.' : 'No available products match your search right now.'}</p></div>
           ) : (
@@ -559,8 +600,7 @@ export function MarketplaceSection({
                   <article className="card product-card" key={product.id}>
                     <div className="catalog-media" role="button" tabIndex={0} onClick={() => void openProduct(product)} onKeyDown={e => { if (e.key === 'Enter') void openProduct(product); }}>
                       {product.images[0] ? <img src={product.images[0]} srcSet={responsiveImageSrcSet(product.images[0])} sizes={responsiveImageSizes()} alt={product.name} loading="lazy" decoding="async" /> : <span>No image</span>}
-                      {discountPct > 0 && <span className="catalog-badge">-{discountPct}%</span>}
-                      {userCity && product.city.toLowerCase() === userCity.toLowerCase() && <span className="catalog-badge city-badge">{product.city}</span>}
+                      <button type="button" className={`mk-heart ${saved ? 'active' : ''}`} aria-label={saved ? 'Unsave product' : 'Save product'} onClick={e => { e.stopPropagation(); void onToggleSaveProduct(product.id); }}>{saved ? '♥' : '♡'}</button>
                     </div>
                     <div className="catalog-body">
                       <span className="eyebrow">{product.category}</span>
@@ -568,12 +608,16 @@ export function MarketplaceSection({
                       <div className="price-row">
                         <span className="price-now">Rs {Number(product.discount_price ?? product.price).toLocaleString()}</span>
                         {product.discount_price !== null && <span className="price-old">Rs {Number(product.price).toLocaleString()}</span>}
+                        {discountPct > 0 && <span className="mk-off">{discountPct}% OFF</span>}
                       </div>
                       <span className="muted small">{product.city} · {product.stock_quantity > 0 ? `${product.stock_quantity} in stock` : product.availability_status.replace(/_/g, ' ')}</span>
-                      <span className="muted small">Delivery Rs {Number(product.delivery_charges).toLocaleString()}</span>
+                      <span className="muted small">{Number(product.delivery_charges) ? `Delivery Rs ${Number(product.delivery_charges).toLocaleString()}` : '🚚 Free Delivery'}</span>
                       <div className="catalog-actions">
                         <button type="button" className="button button-small grow" disabled={product.availability_status === 'out_of_stock' || product.availability_status === 'discontinued'} onClick={() => void addToCart(product)}>
                           Add to cart
+                        </button>
+                        <button type="button" className="button button-small grow mk-buy" disabled={product.owner === userId || product.availability_status === 'out_of_stock' || product.availability_status === 'discontinued'} onClick={() => void addToCart(product)}>
+                          Buy now
                         </button>
                         <button type="button" className={`icon-button ${saved ? 'active' : ''}`} aria-label={saved ? 'Unsave product' : 'Save product'} onClick={() => void onToggleSaveProduct(product.id)}>
                           {saved ? '♥' : '♡'}
@@ -614,7 +658,7 @@ export function MarketplaceSection({
                 </div>
               ))}
               <div className="spec-table">
-                {cartHasDifferentCity && <p className="status-message" role="alert">Your cart contains products from another city. Set your location to each product’s city or remove those items before checkout; delivery charges are calculated by product.</p>}
+                {cartHasDifferentCity && <p className="status-message" role="alert">Your cart contains products from another city. Please check the delivery address before placing the order; delivery charges are calculated by product.</p>}
                 <div className="spec-row"><span>Subtotal</span><strong>Rs {cartSubtotal.toLocaleString()}</strong></div>
                 <div className="spec-row"><span>Delivery charges</span><strong>Rs {cartDelivery.toLocaleString()}</strong></div>
                 <div className="spec-row"><span>Total</span><strong className="price-now">Rs {(cartSubtotal + cartDelivery).toLocaleString()}</strong></div>
@@ -636,7 +680,7 @@ export function MarketplaceSection({
                   </label>
                 </div>
                 <label className="field-label">Order notes (optional)<FormInput name="notes" maxLength={500} /></label>
-                <button className="button self-start" disabled={checkoutBusy || cartHasDifferentCity}>{checkoutBusy ? 'Placing order…' : 'Place order'}</button>
+                <button className="button self-start" type="submit" disabled={checkoutBusy}>{checkoutBusy ? 'Placing order…' : 'Place order'}</button>
               </AppForm>
             </>
           )}
@@ -688,9 +732,27 @@ export function MarketplaceSection({
         </div>
       )}
 
+      {toast && <BodyPortal><div className="mk-toast" role="status" onClick={() => setToast('')}>{toast}</div></BodyPortal>}
+      {showSales && <MySales db={db} onNotify={onNotify} onClose={() => setShowSales(false)} />}
+
+      {showMine && (
+        <div className="mine-page" aria-label="My products">
+          <div className="sell-head"><button type="button" aria-label="Back" onClick={() => setShowMine(false)}>←</button><h2>My products ({myProducts.length})</h2></div>
+          {!myProducts.length && <p className="muted">You have not added any product yet.</p>}
+          <div className="mine-grid">
+            {myProducts.map(p => <button type="button" key={p.id} className="mine-card card" onClick={() => void openProduct(p)}>
+              {p.images[0] ? <img src={p.images[0]} alt={p.name} loading="lazy" decoding="async" /> : <span className="mine-noimg">No image</span>}
+              <strong>{p.name}</strong>
+              <b>Rs {Number(p.discount_price ?? p.price).toLocaleString()}</b>
+              <small>{p.review_status === 'approved' ? '🟢 Live' : p.review_status === 'rejected' ? '🔴 Rejected' : '🟡 Waiting for approval'} · 👁 {p.views ?? 0} views</small>
+            </button>)}
+          </div>
+        </div>
+      )}
+
       {selectedProduct && (
         <div className="modal-backdrop" role="presentation" onClick={() => setSelectedProduct(null)}>
-          <section className="modal card detail-modal" role="dialog" aria-modal="true" aria-label={selectedProduct.name} onClick={e => e.stopPropagation()}>
+          <section className="modal card detail-modal product-detail" role="dialog" aria-modal="true" aria-label={selectedProduct.name} onClick={e => e.stopPropagation()}>
             <div className="row">
               <div className="grow"><span className="eyebrow">{selectedProduct.category}{selectedProduct.subcategory ? ` · ${selectedProduct.subcategory}` : ''}</span><h2>{selectedProduct.name}</h2></div>
               {(selectedProduct.owner === userId || isAdmin) && (
@@ -748,6 +810,9 @@ export function MarketplaceSection({
                   <button type="button" className="button grow" disabled={selectedProduct.availability_status === 'out_of_stock' || selectedProduct.availability_status === 'discontinued'} onClick={() => void addToCart(selectedProduct, qty, selSize, selColor)}>
                     Add to cart
                   </button>
+                  <button type="button" className="button grow mk-buy" disabled={selectedProduct.owner === userId || selectedProduct.availability_status === 'out_of_stock' || selectedProduct.availability_status === 'discontinued'} onClick={() => void addToCart(selectedProduct, qty, selSize, selColor)}>
+                    Buy now
+                  </button>
                   <button type="button" className={`icon-button ${savedProductIds.has(selectedProduct.id) ? 'active' : ''}`} onClick={() => void onToggleSaveProduct(selectedProduct.id)}>
                     {savedProductIds.has(selectedProduct.id) ? '♥' : '♡'}
                   </button>
@@ -791,26 +856,32 @@ export function MarketplaceSection({
       )}
 
       {productFormOpen && userId && (
-        <div className="modal-backdrop" role="presentation" onClick={() => setProductFormOpen(false)}>
-          <AppForm className="modal card detail-modal stack" onSubmit={e => void saveProduct(e)} onClick={e => e.stopPropagation()}>
-            <div className="row"><h2>{editingProduct ? 'Edit product' : 'Publish marketplace product'}</h2><button type="button" className="icon-button" onClick={() => setProductFormOpen(false)}>×</button></div>
+        <div className="sell-page card" aria-label="Sell your product">
+          <AppForm className="sell-form stack" onSubmit={e => void saveProduct(e)}>
+            <div className="sell-head"><button type="button" aria-label="Back" onClick={() => setProductFormOpen(false)}>←</button><h2>{editingProduct ? 'Edit product' : 'Sell your product'}</h2></div>
+            <p className="sell-note">Fill in the details below. Your product goes live after admin approval.</p>
+            <h3>Product details</h3>
             <div className="form-grid-2">
               <label className="field-label">Product name<FormInput name="name" required defaultValue={editingProduct?.name ?? ''} minLength={2} maxLength={140} /></label>
               <label className="field-label">Brand<FormInput name="brand" defaultValue={editingProduct?.brand ?? ''} /></label>
               <label className="field-label">Category<FormSelect name="category" defaultValue={editingProduct?.category ?? PRODUCT_CATEGORIES[0]}>{PRODUCT_CATEGORIES.map(c => <option key={c}>{c}</option>)}</FormSelect></label>
               <label className="field-label">Subcategory<FormInput name="subcategory" defaultValue={editingProduct?.subcategory ?? ''} /></label>
+            </div>
+            <h3>Price and stock</h3>
+            <div className="form-grid-2">
               <label className="field-label">Price (Rs)<FormInput name="price" type="number" min="0" step="0.01" required defaultValue={editingProduct?.price ?? ''} /></label>
               <label className="field-label">Discount price (optional)<FormInput name="discount_price" type="number" min="0" step="0.01" defaultValue={editingProduct?.discount_price ?? ''} /></label>
               <label className="field-label">Stock quantity<FormInput name="stock_quantity" type="number" min="0" required defaultValue={editingProduct?.stock_quantity ?? 10} /></label>
               <label className="field-label">SKU<FormInput name="sku" defaultValue={editingProduct?.sku ?? ''} /></label>
               <label className="field-label">Condition<FormSelect name="condition" defaultValue={editingProduct?.condition ?? 'new'}><option value="new">New</option><option value="used">Used</option><option value="refurbished">Refurbished</option></FormSelect></label>
               <label className="field-label">Availability<FormSelect name="availability_status" defaultValue={editingProduct?.availability_status ?? 'in_stock'}><option value="in_stock">In stock</option><option value="out_of_stock">Out of stock</option><option value="pre_order">Pre-order</option><option value="discontinued">Discontinued</option></FormSelect></label>
-              <label className="field-label">Delivery charges (Rs)<FormInput name="delivery_charges" type="number" min="0" defaultValue={editingProduct?.delivery_charges ?? 200} /></label>
               <label className="field-label">Country<FormSelect name="country" defaultValue={editingProduct?.country ?? userCountry}>{COUNTRIES.map(country => <option key={country.code} value={country.name}>{country.name}</option>)}</FormSelect></label>
             </div>
+            <h3>Location and contact</h3>
             <label className="field-label">City or locality<FormInput name="city" required maxLength={80} defaultValue={editingProduct?.city ?? userCity} placeholder="City or locality" /></label>
             <label className="field-label">Location / area<FormInput name="location" defaultValue={editingProduct?.location ?? ''} /></label>
             <label className="field-label">Seller WhatsApp number<FormInput name="whatsapp_phone" type="tel" required minLength={10} maxLength={20} defaultValue={editingProduct?.whatsapp_phone ?? ''} placeholder="+92 300 1234567" /><small className="muted">Buyers can open a WhatsApp chat with this number.</small></label>
+            <h3>Description and options</h3>
             <label className="field-label">Description<FormTextarea name="description" required rows={4} defaultValue={editingProduct?.description ?? ''} /></label>
             <div className="form-grid-2">
               <label className="field-label">Sizes (comma-separated)<FormInput name="sizes" defaultValue={editingProduct?.sizes.join(', ') ?? ''} placeholder="S, M, L, XL" /></label>
@@ -819,15 +890,12 @@ export function MarketplaceSection({
             <label className="field-label">Variations (comma-separated label:value)<FormInput name="variations" defaultValue={editingProduct?.variations?.map(v => `${v.label}:${v.value}`).join(', ') ?? ''} placeholder="Storage:128GB, Storage:256GB" /></label>
             <label className="field-label">Return policy<FormInput name="return_policy" defaultValue={editingProduct?.return_policy ?? '7-day easy return'} /></label>
             <label className="field-label">Specifications (one Key: Value per line)<FormTextarea name="specifications" rows={3} defaultValue={Object.entries(editingProduct?.specifications ?? {}).map(([k, v]) => `${k}: ${v}`).join('\n')} placeholder={'Warranty: 1 Year\nWeight: 500g'} /></label>
-            <label className="field-label">Upload product images<FormInput type="file" name="product_images" accept="image/jpeg,image/png,image/webp,image/gif" multiple /></label>
+            <h3>Photos</h3>
+            <label className="field-label">Upload product images (1 to 5)<FormInput type="file" name="product_images" accept="image/jpeg,image/png,image/webp,image/gif" multiple /></label>
             <label className="field-label">Or image URLs (one per line)<FormTextarea name="images_text" rows={2} defaultValue={editingProduct?.images.join('\n') ?? ''} /></label>
-            <div className="form-grid-2">
-              <label className="field-label">Upload product video (optional)<FormInput type="file" name="product_video" accept="video/mp4,video/webm" /></label>
-              <label className="field-label">Or video URL<FormInput name="video_url" defaultValue={editingProduct?.video_url ?? ''} /></label>
-            </div>
             <div className="row end">
               <button type="button" className="button button-outline" onClick={() => setProductFormOpen(false)}>Cancel</button>
-              <button className="button" disabled={submitting}>{submitting ? 'Saving…' : 'Save product'}</button>
+              <button className="button" disabled={submitting}>{submitting ? 'Saving…' : editingProduct ? 'Save changes' : 'Publish product'}</button>
             </div>
           </AppForm>
         </div>

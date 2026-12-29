@@ -130,7 +130,7 @@ function CommentsPanel({ db, postId, userId, ownerId, onSend, onDelete, onClose,
 
   async function sendPhoto(file: File, content: string, parentId: string | null) {
     const path = `${userId}/${Date.now()}-${Math.random().toString(36).slice(2)}.${PHOTO_TYPES[file.type]}`;
-    const { error: uploadError } = await db.storage.from(PHOTO_BUCKET).upload(path, file, { contentType: file.type });
+    const { error: uploadError } = await db.storage.from(PHOTO_BUCKET).upload(path, file, { contentType: file.type, cacheControl: '31536000' });
     if (uploadError) { setError(uploadError.message); return false; }
     const { error: insertError } = await db.from('post_comments').insert({
       post_id: postId, owner: userId, content, image_path: path, ...(parentId ? { parent_id: parentId } : {}),

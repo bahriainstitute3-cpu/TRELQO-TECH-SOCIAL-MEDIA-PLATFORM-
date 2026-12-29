@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { AppForm, FormInput, FormTextarea } from './FormControls';
-import { whatsappChatUrl } from '../lib/whatsapp';
+import { whatsappChatUrl } from '../lib/whatsapp-url';
 import './WhatsAppForm.css';
 
 type Props = {
