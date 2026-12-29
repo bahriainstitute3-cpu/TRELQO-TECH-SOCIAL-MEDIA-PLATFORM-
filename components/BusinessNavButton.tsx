@@ -1,9 +1,8 @@
 'use client';
-import type { SupabaseClient } from '@supabase/supabase-js';
 import { Icon } from './Icon';
 
-export function BusinessNavButton(_: { db: SupabaseClient; userId: string }) {
-  return <button type="button" className="nav-link" title="Business" aria-label="Business" onClick={() => window.location.assign('/business/dashboard')}>
+export function BusinessNavButton({ active, onOpen }: { active: boolean; onOpen: () => void }) {
+  return <button type="button" className={`nav-link ${active ? 'nav-active' : ''}`} title="Business" aria-label="Business" aria-current={active ? 'page' : undefined} onClick={onOpen}>
     <span className="nav-icon"><Icon name="briefcase" /></span><span className="nav-label">Business</span>
   </button>;
 }

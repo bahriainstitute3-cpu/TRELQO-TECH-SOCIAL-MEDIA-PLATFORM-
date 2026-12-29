@@ -106,7 +106,7 @@ export function MarketplaceSection({
   async function loadAll() {
     setLoading(true);
     const [pRes, cRes, oRes] = await Promise.all([
-      db.from('products').select('*').order('created_at', { ascending: false }),
+      db.from('products').select('*').eq('review_status', 'approved').order('created_at', { ascending: false }),
       db.from('carts').select('*').eq('user_id', userId),
       db.from('orders').select('*, order_items(*)').eq('user_id', userId).order('created_at', { ascending: false }),
     ]);

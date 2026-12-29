@@ -47,9 +47,9 @@ export function SavedSection({
     setLoading(true);
     setLoadError('');
     void Promise.all([
-      pIds.length ? db.from('products').select('*').in('id', pIds) : Promise.resolve({ data: [], error: null }),
-      sIds.length ? db.from('services_catalog').select('*').in('id', sIds) : Promise.resolve({ data: [], error: null }),
-      jIds.length ? db.from('jobs').select('*').in('id', jIds) : Promise.resolve({ data: [], error: null }),
+      pIds.length ? db.from('products').select('*').eq('review_status', 'approved').in('id', pIds) : Promise.resolve({ data: [], error: null }),
+      sIds.length ? db.from('services_catalog').select('*').eq('review_status', 'approved').in('id', sIds) : Promise.resolve({ data: [], error: null }),
+      jIds.length ? db.from('jobs').select('*').eq('review_status', 'approved').in('id', jIds) : Promise.resolve({ data: [], error: null }),
     ]).then(([p, s, j]) => {
       if (!active) return;
       const error = p.error ?? s.error ?? j.error;

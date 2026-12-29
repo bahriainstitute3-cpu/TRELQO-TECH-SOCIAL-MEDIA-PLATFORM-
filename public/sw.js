@@ -7,7 +7,9 @@ self.addEventListener('push', event => {
     body: payload.body || 'You have a new TRELQO notification.',
     tag: payload.tag || 'trelqo-notification',
     data: { url: payload.url || '/' },
-    renotify: false,
+    renotify: true,
+    silent: false,
+    vibrate: [200, 100, 200],
   }));
 });
 

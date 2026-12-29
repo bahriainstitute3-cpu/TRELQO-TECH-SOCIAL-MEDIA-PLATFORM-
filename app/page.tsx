@@ -1,5 +1,6 @@
 'use client';
 import { BusinessNavButton } from '../components/BusinessNavButton';
+import { BusinessPanel } from './business/dashboard/BusinessPanel';
 import { DailyLimit, CollabLine, CollabPicker, inviteCollaborators, MentionField } from '../components/Social';
 import { ProfileCompletion, ProfileDetailsEditor } from '../components/ProfileAbout';
 import MediaEditor from '../components/studio/MediaEditor';
@@ -2970,7 +2971,7 @@ function HomeDiscoveryRail({
   useEffect(() => {
     let active = true;
     void Promise.all([
-      db.from('products').select('id,owner,name,description,category,subcategory,images,video_url,price,discount_price,stock_quantity,condition,brand,sku,variations,sizes,colors,delivery_charges,return_policy,specifications,location,city,country,whatsapp_phone,availability_status,created_at').in('availability_status', ['in_stock', 'pre_order']).order('created_at', { ascending: false }).limit(12),
+      db.from('products').select('id,owner,name,description,category,subcategory,images,video_url,price,discount_price,stock_quantity,condition,brand,sku,variations,sizes,colors,delivery_charges,return_policy,specifications,location,city,country,whatsapp_phone,availability_status,created_at').eq('review_status', 'approved').in('availability_status', ['in_stock', 'pre_order']).order('created_at', { ascending: false }).limit(12),
       db.rpc('get_global_leaderboard', { mode: 'followers', row_limit: 5, row_offset: 0 }),
     ]).then(([productResult, leaderboardResult]) => {
       if (!active) return;
@@ -3659,7 +3660,7 @@ export default function Page() {
         const hashRoute = /^#settings-[a-z0-9-]+$/i.test(window.location.hash) ? '/settings' : null;
         const route = params.get('view') ?? (pathnameRoute.startsWith('/admin/') ? pathnameRoute : null) ?? hashRoute;
         const adminRoutes = ['/admin/login', '/admin/dashboard', '/admin/users', '/admin/content', '/admin/reports', '/admin/messages', '/admin/rewards', '/admin/subscriptions', '/admin/notifications', '/admin/analytics', '/admin/roles', '/admin/security', '/admin/settings'];
-        const path = route && (navigation.some(item => item.path === route) || adminRoutes.includes(route)) ? route : '/';
+        const path = route && (navigation.some(item => item.path === route) || adminRoutes.includes(route) || route === '/business') ? route : '/';
         setCurrentPath(current => current === path ? current : path);
         if (path === '/search') setSearch(params.get('q') ?? '');
         if (path === '/settings') {
@@ -3867,7 +3868,7 @@ if (!db) return;if (!db) return;
       db.rpc('get_home_feed_page', { p_before_created_at: null, p_before_post_id: null, p_page_limit: 20 }),
       db.from('post_reposts').select('post_id,user_id,created_at').eq('user_id', userId),
       db.from('listings').select('id,owner,kind,title,description,category,city,price,details,created_at').order('created_at', { ascending: false }).limit(100),
-      db.from('services_catalog').select('id,owner,title,description,price,city,category,created_at').eq('availability_status', 'available').order('created_at', { ascending: false }).limit(50),
+      db.from('services_catalog').select('id,owner,title,description,price,city,category,created_at').eq('review_status', 'approved').eq('availability_status', 'available').order('created_at', { ascending: false }).limit(50),
       db.from('listing_actions').select('listing_id,action').eq('user_id', userId),
       db.from('saved_items').select('post_id,listing_id').eq('user_id', userId),
       db.from('follows').select('followed').eq('follower', userId),
@@ -4457,7 +4458,7 @@ if (!db) return;if (!db) return;
       return;
     }
     let active = true;
-    void db.from('jobs').select('*').eq('status', 'open').order('created_at', { ascending: false }).limit(20)
+    void db.from('jobs').select('*').eq('review_status', 'approved').eq('status', 'open').order('created_at', { ascending: false }).limit(20)
       .then(({ data, error }) => {
         if (!active) return;
         if (error) {
@@ -4858,6 +4859,9 @@ if (!db) return;if (!db) return;
     } else if (notif.target_type === 'order') navigate('/marketplace');
     else if (notif.target_type === 'booking') navigate('/services');
     else if (notif.target_type === 'application') navigate('/jobs');
+    else if (notif.target_type === 'admin_review') navigate('/admin');
+    else if (notif.target_type === 'business_application') navigate(isAdmin ? '/admin' : '/business');
+    else if (['business_applicant', 'listing', 'products', 'services_catalog', 'jobs'].includes(notif.target_type)) navigate('/business');
     else if (notif.target_type === 'post') navigate('/');
   }
 
@@ -4954,11 +4958,11 @@ if (!db) return;if (!db) return;
       }).join(',');
       const safeQuery = escapeIlikePattern(rawQuery);
       const productsQuery = userCity
-        ? db.from('products').select('id,name,brand,description,city,country,availability_status,stock_quantity')
+        ? db.from('products').select('id,name,brand,description,city,country,availability_status,stock_quantity').eq('review_status', 'approved')
           .or(`name.ilike.%${safeQuery}%,brand.ilike.%${safeQuery}%,description.ilike.%${safeQuery}%,category.ilike.%${safeQuery}%`)
           .ilike('city', escapeIlikePattern(userCity)).ilike('country', escapeIlikePattern(userCountry)).limit(50)
         : Promise.resolve({ data: [], error: null });
-      const servicesQuery = db.from('services_catalog').select('id,title,description,category,city,country,delivery_method,availability_status')
+      const servicesQuery = db.from('services_catalog').select('id,title,description,category,city,country,delivery_method,availability_status').eq('review_status', 'approved')
         .or(`title.ilike.%${safeQuery}%,description.ilike.%${safeQuery}%,category.ilike.%${safeQuery}%`)
         .eq('availability_status', 'available').limit(50);
       void Promise.all([
@@ -8879,7 +8883,7 @@ useEffect(() => {
                 </div>}
               </div> : null;
             })}
-            <BusinessNavButton db={db} userId={session.user.id} />
+            <BusinessNavButton active={currentPath === '/business'} onOpen={() => { setSidebarOpen(false); navigate('/business'); }} />
           </nav>
           {sidebarMoreOpen && <div className="sidebar-more-menu card" role="menu" aria-label="More navigation options">
             <button type="button" role="menuitem" onClick={() => { setSidebarMoreOpen(false); navigate('/settings'); }}><Icon name="settings"/><span>Settings</span></button>
@@ -9622,6 +9626,8 @@ useEffect(() => {
           ) : currentPath === '/admin' || currentPath === '/admin/dashboard' ? (
             isAdmin ? <section className="admin-protected-view"><div className="admin-session-strip"><span><strong>Super Admin</strong><small>Session expires automatically after 30 minutes</small></span><button type="button" className="button button-outline button-small" onClick={async () => { const { error } = await db.rpc('logout_super_admin'); if (error) setMessage(`Secure admin logout failed: ${error.message}`); else { setIsAdmin(false); navigate('/admin/login'); } }}>Admin logout</button></div><AdminDashboard db={db} onNotify={setMessage} onOpenProfile={openProfile} /></section>
               : <SuperAdminAccess db={db} userId={session.user.id} email={session.user.email ?? ''} onGranted={() => { setIsAdmin(true); navigate('/admin/dashboard'); }} onReturn={() => navigate('/')} />
+          ) : currentPath === '/business' ? (
+            <BusinessPanel key={session.user.id} db={db} />
           ) : currentPath === '/saved' ? (
             <SavedSection
               db={db}
@@ -10261,7 +10267,7 @@ function SearchResultsSection({
           setHashtags(sorted);
           setHasMore(false);
         } else if (tab === 'marketplace') {
-          let request = db!.from('products').select('*').or(`name.ilike.%${safeQuery}%,brand.ilike.%${safeQuery}%,description.ilike.%${safeQuery}%,category.ilike.%${safeQuery}%`).order('created_at', { ascending: false }).range(from, to);
+          let request = db!.from('products').select('*').eq('review_status', 'approved').or(`name.ilike.%${safeQuery}%,brand.ilike.%${safeQuery}%,description.ilike.%${safeQuery}%,category.ilike.%${safeQuery}%`).order('created_at', { ascending: false }).range(from, to);
           if (country) request = request.eq('country', country);
           if (city.trim()) request = request.ilike('city', `%${escapeIlikePattern(city.trim())}%`);
           if (category) request = request.eq('category', category);
@@ -10273,7 +10279,7 @@ function SearchResultsSection({
           setProductResults(current => page ? [...current, ...(data as ProductRecord[] ?? [])] : (data ?? []) as ProductRecord[]);
           setHasMore((data ?? []).length === pageSize);
         } else if (tab === 'services') {
-          let request = db!.from('services_catalog').select('*').or(`title.ilike.%${safeQuery}%,description.ilike.%${safeQuery}%,category.ilike.%${safeQuery}%`).eq('availability_status', 'available').order('created_at', { ascending: false }).range(from, to);
+          let request = db!.from('services_catalog').select('*').eq('review_status', 'approved').or(`title.ilike.%${safeQuery}%,description.ilike.%${safeQuery}%,category.ilike.%${safeQuery}%`).eq('availability_status', 'available').order('created_at', { ascending: false }).range(from, to);
           if (country) request = request.eq('country', country);
           if (city.trim()) request = request.ilike('city', `%${escapeIlikePattern(city.trim())}%`);
           if (category) request = request.eq('category', category);
@@ -10297,9 +10303,9 @@ function SearchResultsSection({
             db!.from('profiles').select('id,username,name,avatar_url,bio,is_private,verification_badge,reward_badge,created_at').or(`username.ilike.%${safeQuery}%,name.ilike.%${safeQuery}%,bio.ilike.%${safeQuery}%`).limit(5),
             db!.from('posts').select('*').ilike('content', `%${safeQuery}%`).order('created_at', { ascending: false }).limit(5),
             db!.from('posts').select('*').ilike('content', `%${safeQuery}%`).eq('media_type', 'video').not('media_url', 'is', null).order('created_at', { ascending: false }).limit(3),
-            db!.from('products').select('*').or(`name.ilike.%${safeQuery}%,brand.ilike.%${safeQuery}%,description.ilike.%${safeQuery}%`).order('created_at', { ascending: false }).limit(4),
-            db!.from('services_catalog').select('*').or(`title.ilike.%${safeQuery}%,description.ilike.%${safeQuery}%`).eq('availability_status', 'available').order('created_at', { ascending: false }).limit(4),
-            db!.from('jobs').select('*').or(`title.ilike.%${safeQuery}%,company_name.ilike.%${safeQuery}%,description.ilike.%${safeQuery}%`).eq('status', 'open').order('created_at', { ascending: false }).limit(4),
+            db!.from('products').select('*').eq('review_status', 'approved').or(`name.ilike.%${safeQuery}%,brand.ilike.%${safeQuery}%,description.ilike.%${safeQuery}%`).order('created_at', { ascending: false }).limit(4),
+            db!.from('services_catalog').select('*').eq('review_status', 'approved').or(`title.ilike.%${safeQuery}%,description.ilike.%${safeQuery}%`).eq('availability_status', 'available').order('created_at', { ascending: false }).limit(4),
+            db!.from('jobs').select('*').eq('review_status', 'approved').or(`title.ilike.%${safeQuery}%,company_name.ilike.%${safeQuery}%,description.ilike.%${safeQuery}%`).eq('status', 'open').order('created_at', { ascending: false }).limit(4),
             db!.from('listings').select('*').eq('kind', 'community').or(`title.ilike.%${safeQuery}%,description.ilike.%${safeQuery}%`).order('created_at', { ascending: false }).limit(4),
           ]);
           const failure = [peopleResult, postsResult, reelsResult, productsResult, servicesResult, jobsResult, communitiesResult].find(result => result.error);

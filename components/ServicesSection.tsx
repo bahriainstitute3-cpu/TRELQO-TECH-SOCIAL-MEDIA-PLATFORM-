@@ -84,7 +84,7 @@ export function ServicesSection({
   async function fetchAllServices() {
     const rows: ServiceCatalogRecord[] = [];
     for (;;) {
-      const { data, error } = await db.from('services_catalog').select('*')
+      const { data, error } = await db.from('services_catalog').select('*').eq('review_status', 'approved')
         .order('created_at', { ascending: false }).order('id')
         .range(rows.length, rows.length + 999);
       if (error) return { data: rows, error };

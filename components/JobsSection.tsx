@@ -1,7 +1,7 @@
 'use client';
 
 import { AppForm, FormInput, FormSelect, FormTextarea } from './FormControls';
-import { WhatsAppForm } from './WhatsAppForm';
+
 
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -53,7 +53,7 @@ export function JobsSection({
   async function loadAll() {
     setLoading(true);
     const [jRes, aRes] = await Promise.all([
-      db.from('jobs').select('*').order('created_at', { ascending: false }),
+      db.from('jobs').select('*').eq('review_status', 'approved').order('created_at', { ascending: false }),
       db.from('job_applications').select('*').eq('user_id', userId).order('created_at', { ascending: false }),
     ]);
     if (jRes.error) onNotify(`Jobs load failed: ${jRes.error.message}`);
@@ -310,7 +310,17 @@ export function JobsSection({
         <div className="modal-backdrop" role="presentation" onClick={() => setApplyJob(null)}>
           <section className="modal card detail-modal stack" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()}>
             <div className="row"><h2 className="grow">{applyJob.title}</h2><button type="button" className="icon-button" onClick={() => setApplyJob(null)}>×</button></div>
-            <WhatsAppForm key={applyJob.id} kind="job" phone={applyJob.application_instructions?.match(/WhatsApp:[ \t]*([+\d][\d \t()-]{8,})/i)?.[1]?.trim() ?? ''} title={applyJob.title + ' (' + applyJob.company_name + ')'} onNotify={onNotify} />
+            <form key={applyJob.id} className="stack" onSubmit={submitApplication}>
+              <label className="field-label">Full name<FormInput name="full_name" required minLength={2} maxLength={120} /></label>
+              <label className="field-label">Email<FormInput name="email" type="email" required maxLength={200} /></label>
+              <label className="field-label">Phone number<FormInput name="phone" type="tel" required minLength={7} maxLength={30} /></label>
+              <label className="field-label">City<FormInput name="city" maxLength={80} /></label>
+              <label className="field-label">Experience<FormTextarea name="experience" rows={3} maxLength={2000} /></label>
+              <label className="field-label">Skills<FormInput name="skills" maxLength={500} /></label>
+              <label className="field-label">CV or portfolio link<FormInput name="portfolio_url" type="url" maxLength={500} /></label>
+              <label><input type="checkbox" name="consent_given" required /> I agree to share these details with the employer.</label>
+              <button type="submit" className="button" disabled={submitting}>{submitting ? 'Sending…' : 'Send application'}</button>
+            </form>
           </section>
         </div>
       )}

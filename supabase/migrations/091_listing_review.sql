@@ -15,22 +15,7 @@ language sql stable security definer set search_path = public, pg_temp set row_s
   where public.has_permission('approvals') order by x.created_at limit 200
 $$;
 
-create or replace function public.review_listing(kind text, target uuid, decision text, reason text default '')
-returns void language plpgsql security definer set search_path = public, pg_temp set row_security = off as $$
-declare who uuid;
-begin
-  if not public.has_permission('approvals') then raise exception 'Not allowed' using errcode='42501'; end if;
-  if kind not in ('products','services_catalog','jobs') or decision not in ('approved','rejected') then raise exception 'Invalid request'; end if;
-  if decision='rejected' and trim(coalesce(reason,''))='' then raise exception 'A reason is required'; end if;
-  execute format('update public.%I set review_status=$1, rejection_reason=$2 where id=$3 and review_status=''pending'' returning owner', kind)
-    into who using decision, nullif(reason,''), target;
-  if who is null then raise exception 'This listing is no longer pending'; end if;
-  insert into notifications(user_id,actor_id,kind,title,body,target_type,target_id)
-  values(who,auth.uid(),'system','Your listing was '||decision,left(coalesce(reason,''),500),kind,target::text);
-  insert into admin_logs(admin_id,action,target_type,target_id,details)
-  values(auth.uid(),'listing_'||decision,kind,target::text,jsonb_build_object('reason',reason));
-end $$;
-revoke all on function public.pending_listings(), public.review_listing(text,uuid,text,text) from public, anon;
-grant execute on function public.pending_listings(), public.review_listing(text,uuid,text,text) to authenticated;
+revoke all on function public.pending_listings() from public, anon;
+grant execute on function public.pending_listings() to authenticated;
 notify pgrst, 'reload schema';
 commit;
