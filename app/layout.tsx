@@ -7,6 +7,7 @@ import './catalog.css';
 import './badges.css';
 import './settings-tiles.css';
 import './profile.css';
+import './messages.css';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 

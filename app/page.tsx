@@ -3323,6 +3323,14 @@ export default function Page() {
   const [attachmentUploading, setAttachmentUploading] = useState(false);
   const [attachmentUploadProgress, setAttachmentUploadProgress] = useState(0);
   const [forwardMessageId, setForwardMessageId] = useState('');
+  const [messageMenu, setMessageMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [chatImage, setChatImage] = useState('');
+  useEffect(() => {
+    if (!messageMenu && !chatImage) return;
+    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') { setMessageMenu(null); setChatImage(''); } };
+    window.addEventListener('keydown', close);
+    return () => window.removeEventListener('keydown', close);
+  }, [messageMenu, chatImage]);
   const [messagePrivacy, setMessagePrivacy] = useState<'everyone' | 'followers' | 'following' | 'nobody'>('everyone');
   const [appLanguage, setAppLanguage] = useState('en');
   const [messagePrivacySaving, setMessagePrivacySaving] = useState(false);
@@ -7860,6 +7868,19 @@ useEffect(() => {
     }
   }
 
+  async function hideMessage(messageId: string) {
+    if (!db || !session) return;
+    const { error } = await db.from('message_user_hides').insert({ message_id: messageId, user_id: session.user.id });
+    if (error) { setMessage(`Message could not be removed from your view: ${error.message}`); return; }
+    setHiddenMessageIds(current => new Set([...current, messageId]));
+    setMessages(current => current.filter(item => item.id !== messageId));
+    setMessageSearchResults(current => current.filter(item => item.id !== messageId));
+  }
+
+  function toggleMessageSelected(messageId: string) {
+    setSelectedMessageIds(current => { const next = new Set(current); if (next.has(messageId)) next.delete(messageId); else next.add(messageId); return next; });
+  }
+
   async function toggleMessageReaction(messageId: string, reaction: string) {
     if (!db || !session) return;
     const existing = messageReactions.find(item => item.message_id === messageId && item.user_id === session.user.id);
@@ -9452,18 +9473,24 @@ useEffect(() => {
                         const receiptRows = messageReceipts.filter(receipt => receipt.message_id === item.id && receipt.user_id !== session.user.id);
                         return <Fragment key={item.id}>
                           {(!previousMessage || new Date(previousMessage.created_at).toDateString() !== new Date(item.created_at).toDateString()) && <div className="chat-day-separator"><span>{formatMessageDay(item.created_at)}</span></div>}
-                          <article className={`chat-message-row ${mine ? 'chat-message-mine' : ''} ${selectedMessageIds.has(item.id) ? 'chat-message-selected' : ''}`}>
+                          <article className={`chat-message-row ${mine ? 'chat-message-mine' : ''} ${selectedMessageIds.has(item.id) ? 'chat-message-selected' : ''}`} onClick={event => {
+                            if ((event.target as HTMLElement).closest('button,a,video,audio,input,select,form')) return;
+                            if (messageSelectionMode) toggleMessageSelected(item.id);
+                          }}>
                           {messageSelectionMode && <button type="button" className="message-select-indicator" aria-label={`${selectedMessageIds.has(item.id) ? 'Deselect' : 'Select'} message`} aria-pressed={selectedMessageIds.has(item.id)} onClick={() => setSelectedMessageIds(current => { const next = new Set(current); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next; })}>{selectedMessageIds.has(item.id) ? '✓' : ''}</button>}
-                          {!mine && <Avatar name={profilesById[item.sender]?.name ?? 'Member'} src={profilesById[item.sender]?.avatar_url} />}
-                          <div className={`chat-message-content ${mine ? 'chat-bubble chat-mine' : 'chat-bubble'}`}>
+                          {!mine && selectedConversation?.is_group && <Avatar name={profilesById[item.sender]?.name ?? 'Member'} src={profilesById[item.sender]?.avatar_url} />}
+                          <div className={`chat-message-content ${mine ? 'chat-bubble chat-mine' : 'chat-bubble'}`} onClick={event => {
+                            if (messageSelectionMode || editingMessageId === item.id || (event.target as HTMLElement).closest('button,a,video,audio,input,select,form,img')) return;
+                            setMessageMenu({ id: item.id, x: event.clientX, y: event.clientY });
+                          }} onContextMenu={event => { if (messageSelectionMode) return; event.preventDefault(); setMessageMenu({ id: item.id, x: event.clientX, y: event.clientY }); }}>
                             {item.forwarded_from && <small className="message-forwarded-label">Forwarded from {item.forwarded_from_name || profilesById[item.sender]?.name || 'a TRELQO member'}</small>}
-                            {!mine && selectedConversation?.is_group && <strong className="message-sender-name">{getChatName(item.sender, profilesById[item.sender]?.name ?? 'Member')}</strong>}
+                            {!mine && selectedConversation?.is_group && <strong className="message-sender-name">{getChatName(item.sender, profilesById[item.sender]?.name ?? 'Member')}<VerifiedMark badge={profilesById[item.sender]?.verification_badge} /></strong>}
                             {item.reply_to && <div className="reply-preview">{parentMessage?.content ?? 'Replied to a message'}</div>}
                             {editingMessageId === item.id ? <AppForm className="message-edit-form" onSubmit={event => { event.preventDefault(); void editMessage(item.id); }}>
                               <FormInput autoFocus value={editMessageDraft} onChange={event => setEditMessageDraft(event.target.value)} maxLength={4000} />
                               <button className="button button-small">Save</button><button type="button" className="text-button" onClick={() => setEditingMessageId('')}>Cancel</button>
                             </AppForm> : <>
-                              {item.message_type === 'image' && (item.attachment_url ? <img className="chat-attachment-image" src={item.attachment_url} alt="Shared image" loading="lazy" decoding="async" /> : <span>Image unavailable</span>)}
+                              {item.message_type === 'image' && (item.attachment_url ? <img className="chat-attachment-image" src={item.attachment_url} alt="Shared image" loading="lazy" decoding="async" onClick={event => { event.stopPropagation(); if (messageSelectionMode) toggleMessageSelected(item.id); else setChatImage(item.attachment_url!); }} /> : <span>Image unavailable</span>)}
                               {item.message_type === 'video' && (item.attachment_url ? <video preload="none" className="chat-attachment-video" src={item.attachment_url} controls playsInline /> : <span>Video unavailable</span>)}
                               {item.message_type === 'file' && (item.attachment_url ? <a className="chat-file-attachment" href={item.attachment_url} target="_blank" rel="noopener noreferrer" download={item.content}><Icon name="link" size={18}/><span><strong>{item.content || 'Download file'}</strong><small>{item.attachment_mime ?? 'Document attachment'}</small></span></a> : <span>File unavailable</span>)}
                               {item.message_type === 'voice' && (item.attachment_url ? <div className="voice-message-player"><audio controls preload="metadata" src={item.attachment_url} onPlay={event => { setActiveVoiceId(item.id); event.currentTarget.playbackRate = voicePlaybackRate; }} onRateChange={event => { if (activeVoiceId === item.id) setVoicePlaybackRate(event.currentTarget.playbackRate); }} /><FormSelect aria-label="Voice note playback speed" value={activeVoiceId === item.id ? voicePlaybackRate : 1} onChange={event => { const rate = Number(event.target.value); setVoicePlaybackRate(rate); const audio = event.currentTarget.parentElement?.querySelector('audio'); if (audio) audio.playbackRate = rate; }}><option value="1">1×</option><option value="1.5">1.5×</option><option value="2">2×</option></FormSelect><small>{item.duration_seconds ?? 0}s</small></div> : <span>Voice note unavailable</span>)}
@@ -9475,19 +9502,24 @@ useEffect(() => {
                               {item.shared_profile_id && <button type="button" className="shared-contact-card" onClick={() => openProfile(item.shared_profile_id!)}><Avatar name={profilesById[item.shared_profile_id]?.name ?? item.content} src={profilesById[item.shared_profile_id]?.avatar_url}/><span><strong>{profilesById[item.shared_profile_id]?.name ?? 'TRELQO member'}</strong><small>@{profilesById[item.shared_profile_id]?.username ?? 'member'}</small></span><span className="shared-contact-open">View profile</span></button>}
                               {item.edited_at && <small className="message-edited">Edited</small>}
                             </>}
-                            <div className="message-reactions">
-                              {itemReactions.map(reaction => <span className={reaction.user_id === session.user.id ? 'message-reaction mine' : 'message-reaction'} key={`${reaction.user_id}-${reaction.reaction}`}>{reaction.reaction}</span>)}
-                              <div className="message-quick-reactions">{reactionOptions.map(reaction => <button key={reaction} className={myReaction === reaction ? 'quick-reaction active' : 'quick-reaction'} onClick={() => void toggleMessageReaction(item.id, reaction)} aria-label={`React ${reaction}`}>{reaction}</button>)}</div>
-                            </div>
-                            <div className="message-footer"><time>{formatMessageTime(item.created_at)}</time>{mine && <small className={receiptRows.some(receipt => receipt.read_at) ? 'message-seen' : 'message-unseen'}>{receiptRows.some(receipt => receipt.read_at) ? 'Seen' : 'Unseen'}</small>}</div>
-                            {!messageSelectionMode && <div className="message-actions">
-                              <button onClick={() => setReplyToMessage(item)}>Reply</button>
-                              <button onClick={() => void copyMessage(item.content)}>Copy</button>
-                              <button onClick={() => { setSelectedMessageIds(new Set()); setForwardContactUserId(''); setForwardNote(''); setForwardMessageId(item.id); setForwardRecipientIds(new Set()); setForwardSearch(''); }}>Forward</button>
-                              {mine && item.message_type === 'text' && <button onClick={() => { setEditingMessageId(item.id); setEditMessageDraft(item.content); }}>Edit</button>}
-                              {mine && <button className="danger" onClick={() => void deleteMessage(item.id)}>Delete</button>}
-                              {!mine && <button className="danger" onClick={() => setReportTarget({ userId: item.sender, messageId: item.id })}>Report</button>}
+                            {itemReactions.length > 0 && <div className="message-reactions">
+                              {itemReactions.map(reaction => <button type="button" className={reaction.user_id === session.user.id ? 'message-reaction mine' : 'message-reaction'} key={`${reaction.user_id}-${reaction.reaction}`} onClick={() => void toggleMessageReaction(item.id, reaction.reaction)}>{reaction.reaction}</button>)}
                             </div>}
+                            <div className="message-footer"><time>{formatMessageTime(item.created_at)}</time>{mine && <span className={receiptRows.some(receipt => receipt.read_at) ? 'message-ticks read' : 'message-ticks'} role="img" aria-label={receiptRows.some(receipt => receipt.read_at) ? 'Seen' : 'Sent'} title={receiptRows.some(receipt => receipt.read_at) ? 'Seen' : 'Sent'}><svg viewBox="0 0 18 12" width="16" height="11"><path d="M1 6.5 4.5 10 11.5 2" />{receiptRows.length > 0 && <path d="M8 9.2 8.8 10 16.5 2" />}</svg></span>}</div>
+                            {messageMenu?.id === item.id && createPortal(<>
+                              <div className="msg-menu-scrim" onClick={() => setMessageMenu(null)} />
+                              <div className="msg-menu" role="menu" style={{ left: Math.max(8, Math.min(messageMenu.x, window.innerWidth - 248)), top: Math.max(8, Math.min(messageMenu.y, window.innerHeight - 390)) }} onClick={event => { if ((event.target as HTMLElement).closest('button')) setMessageMenu(null); }}>
+                                <div className="msg-menu-reactions">{reactionOptions.map(reaction => <button type="button" key={reaction} className={myReaction === reaction ? 'active' : ''} onClick={() => void toggleMessageReaction(item.id, reaction)} aria-label={`React ${reaction}`}>{reaction}</button>)}</div>
+                                <button type="button" role="menuitem" onClick={() => setReplyToMessage(item)}>Reply</button>
+                                <button type="button" role="menuitem" onClick={() => void copyMessage(item.content)}>Copy</button>
+                                <button type="button" role="menuitem" onClick={() => { setSelectedMessageIds(new Set()); setForwardContactUserId(''); setForwardNote(''); setForwardMessageId(item.id); setForwardRecipientIds(new Set()); setForwardSearch(''); }}>Forward</button>
+                                <button type="button" role="menuitem" onClick={() => { setMessageSelectionMode(true); setSelectedMessageIds(new Set([item.id])); }}>Select</button>
+                                {mine && item.message_type === 'text' && <button type="button" role="menuitem" onClick={() => { setEditingMessageId(item.id); setEditMessageDraft(item.content); }}>Edit</button>}
+                                <button type="button" role="menuitem" className="danger" onClick={() => void hideMessage(item.id)}>Delete for me</button>
+                                {mine && <button type="button" role="menuitem" className="danger" onClick={() => { if (window.confirm('Delete this message for everyone?')) void deleteMessage(item.id); }}>Delete for everyone</button>}
+                                {!mine && <button type="button" role="menuitem" className="danger" onClick={() => setReportTarget({ userId: item.sender, messageId: item.id })}>Report</button>}
+                              </div>
+                            </>, document.body)}
                           </div>
                           </article>
                         </Fragment>;
@@ -9495,6 +9527,10 @@ useEffect(() => {
                       {messagesReady && !visibleMessages.length && !messageSearchLoading && <p className="muted">{messageSearch ? messageSearch.trim().length < 2 ? 'Enter at least 2 characters to search.' : messageSearchError ? 'Message search could not be completed.' : 'No messages match your search.' : 'Start the conversation.'}</p>}
                       {typingMember && <p className="typing-indicator">{typingMember} is typing…</p>}
                     </div>
+                    {chatImage && createPortal(<div className="chat-lightbox" role="dialog" aria-modal="true" aria-label="Image" onClick={() => setChatImage('')}>
+                      <img src={chatImage} alt="Shared image, full size" onClick={event => event.stopPropagation()} />
+                      <div className="chat-lightbox-bar"><a href={chatImage} target="_blank" rel="noopener noreferrer" onClick={event => event.stopPropagation()}>Open original</a><button type="button" aria-label="Close image">✕</button></div>
+                    </div>, document.body)}
                     {replyToMessage && <div className="replying-to"><span>Replying to: {replyToMessage.content}</span><button className="text-button" onClick={() => setReplyToMessage(null)}>Cancel</button></div>}
                     {selectedConversation?.status === 'accepted' ? <>
                       <FormInput ref={fileInputRef} className="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" onChange={handleMessageFile} />
