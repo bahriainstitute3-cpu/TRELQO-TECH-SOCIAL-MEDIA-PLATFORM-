@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { CollabInvites } from './Social';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { StoredAvatar } from './StoredAvatar';
 import { WebPushSettings } from './WebPushSettings';
@@ -120,6 +121,7 @@ export function NotificationsSection({
       </div>
 
       {db && userId && <WebPushSettings db={db} userId={userId} />}
+      {db && userId && <CollabInvites db={db} userId={userId} />}
 
       <div className="activity-filters" role="tablist" aria-label="Activity filters">
         {([['all', 'All activity'], ['follows', 'Follows'], ['engagement', 'Likes & comments']] as const).map(([key, label]) => (

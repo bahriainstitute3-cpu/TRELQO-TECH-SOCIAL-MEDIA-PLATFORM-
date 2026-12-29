@@ -14,6 +14,7 @@ export function StoredAvatar({ db, src, name, className }: {
 }) {
   const [url, setUrl] = useState<string | null>(null);
   const [srcSet, setSrcSet] = useState<string | undefined>();
+  const [imageFailed, setImageFailed] = useState(false);
   const [nearViewport, setNearViewport] = useState(false);
   const placeholderRef = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -28,16 +29,21 @@ export function StoredAvatar({ db, src, name, className }: {
   useEffect(() => {
     setUrl(null);
     setSrcSet(undefined);
+    setImageFailed(false);
     if (!src) return;
-    const match = src.match(/\/storage\/v1\/object\/(public|sign)\/avatars\/(.+?)(?:\?.*)?$/);
-    if (!match) { setUrl(src); return; }
+    let storage: { bucket: string; path: string; isAvatar: boolean } | null = null;
+    try {
+      const parsed = new URL(src, window.location.origin);
+      const match = parsed.pathname.match(/\/storage\/v1\/object\/(?:public|sign|authenticated)\/([^/]+)\/(.+)$/);
+      if (match) storage = { bucket: decodeURIComponent(match[1]), path: decodeURIComponent(match[2]), isAvatar: match[1] === 'avatars' };
+    } catch { /* Keep non-storage URLs as direct image sources. */ }
+    if (!storage) { setUrl(src); return; }
     if (!nearViewport) return;
-    const path = decodeURIComponent(match[2]);
     let active = true;
-    const paths = responsiveImageVariantPaths(path, true);
-    void getCachedSignedStorageUrls(db, 'avatars', paths).then(urls => {
+    const paths = responsiveImageVariantPaths(storage.path, storage.isAvatar);
+    void getCachedSignedStorageUrls(db, storage.bucket, paths).then(urls => {
       if (!active) return;
-      const value = urls.get(path);
+      const value = urls.get(storage!.path);
       setUrl(value ?? null);
       if (value && paths.length > 1) {
         const candidates = paths.flatMap(variantPath => {
@@ -50,7 +56,7 @@ export function StoredAvatar({ db, src, name, className }: {
     });
     return () => { active = false; };
   }, [db, src, nearViewport]);
-  return url
-    ? <img src={url} srcSet={srcSet} sizes="48px" alt="" className={className} loading="lazy" decoding="async" />
+  return url && !imageFailed
+    ? <img src={url} srcSet={srcSet} sizes="48px" alt="" className={className} loading="lazy" decoding="async" onError={() => setImageFailed(true)} />
     : <span ref={placeholderRef} className={className} aria-hidden="true">{name.trim().slice(0, 1).toUpperCase()}</span>;
 }

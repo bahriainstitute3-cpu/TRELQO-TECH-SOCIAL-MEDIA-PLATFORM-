@@ -1,5 +1,6 @@
 'use client';
 
+import { DailyLimit, CollabPicker, inviteCollaborators, MentionField } from '../Social';
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type PointerEvent } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { DraftRow, Target, Upload, deleteDraft, listDrafts, loadDraftMedia, publish, saveDraft } from '../../lib/studio/cloud';
@@ -37,6 +38,7 @@ export default function CreatorStudio({ db, userId, upload, onClose, onPublished
   const [failed, setFailed] = useState(false);
   const [media, setMedia] = useState(0);
   const [tool, setTool] = useState('edit');
+  const [collab, setCollab] = useState('');
   const [zoom, setZoom] = useState(40);
   const dragClip = useRef('');
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -303,6 +305,8 @@ export default function CreatorStudio({ db, userId, upload, onClose, onPublished
     setFailed(false);
     try {
       const result = await publish({ db, owner: userId, publishId: publishId.current, target, project, file: exported.file, upload, onProgress: percent => setStatus(`Uploading ${percent}%…`) });
+      const inviteError = target !== 'story' ? await inviteCollaborators(db, (result.row as { id: string }).id, collab) : null;
+      if (inviteError) window.alert(`Published, but a collab invite failed: ${inviteError}`);
       await onPublished(target, result.table, result.row);
     } catch (error) {
       setFailed(true);
@@ -444,7 +448,9 @@ export default function CreatorStudio({ db, userId, upload, onClose, onPublished
             {range('Move up and down', project.panY, -0.5, 0.5, 0.01, panY => edit({ panY }))}
         </>)}
         {panel('publish', <>
-            <textarea aria-label="Caption" placeholder="Write a caption…" maxLength={3000} value={project.caption} onChange={event => { const caption = event.target.value; dirty.current = true; setProject(current => ({ ...current, caption })); }} />
+            <MentionField db={db} multiline aria-label="Caption" placeholder="Write a caption…" maxLength={2200} value={project.caption} onChange={(event: any) => { const caption = event.target.value; dirty.current = true; setProject(current => ({ ...current, caption })); }} />
+            {target !== 'story' && <DailyLimit db={db} kind="media_post" />}
+            {target !== 'story' && <CollabPicker db={db} onChange={setCollab} />}
             <div className="studio-row">
               <select aria-label="Publish to" value={target} onChange={event => { setTarget(event.target.value as Target); publishId.current = newId(); setFailed(false); }}>
                 <option value="post">Post</option>

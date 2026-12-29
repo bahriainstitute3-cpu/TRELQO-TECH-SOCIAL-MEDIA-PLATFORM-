@@ -1,4 +1,6 @@
 'use client';
+import { DailyLimit, CollabLine, CollabPicker, inviteCollaborators, MentionField } from '../components/Social';
+import { ProfileCompletion, ProfileDetailsEditor } from '../components/ProfileAbout';
 import MediaEditor from '../components/studio/MediaEditor';
 import { PostPoll, PollCreate } from '../components/PostPoll';
 import TextPost from '../components/TextPost';
@@ -119,6 +121,7 @@ type Post = {
   visibility?: 'public' | 'private' | 'only_me';
   allow_download?: boolean;
   allow_comments?: boolean;
+  comment_audience?: string;
   allow_sharing?: boolean;
   allow_repost?: boolean;
   hide_like_count?: boolean;
@@ -132,6 +135,7 @@ type PostDraft = {
   content: string;
   visibility: 'public' | 'private' | 'only_me';
   allow_comments: boolean;
+  comment_audience?: string;
   allow_sharing: boolean;
   allow_repost: boolean;
   allow_download: boolean;
@@ -170,7 +174,7 @@ type SearchPersonResult = ConnectionPerson & { bio: string; is_private: boolean;
 type SearchHashtagResult = { tag: string; posts: number; recentAt: string };
 type SearchCommunityResult = { id: string; owner: string; title: string; description: string; category: string; city: string; created_at: string };
 type ProfileStats = { followers: number; following: number; posts: number; reels: number };
-type ProfileTab = 'posts' | 'reels' | 'reposted' | 'saved';
+type ProfileTab = 'posts' | 'reels' | 'reposted' | 'saved' | 'tagged';
 
 function describeSupabaseFailure(cause: unknown) {
   if (!cause || typeof cause !== 'object') return String(cause || 'Unknown Supabase error');
@@ -529,6 +533,7 @@ function publishErrorMessage(error: unknown) {
   const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
   const name = error instanceof Error ? error.name : '';
   console.error('Trelqo media publish failed', { name, code, message: details });
+  if (/daily image\/video posting limit/.test(details)) return details;
   if (name === 'TypeError' && /fetch|network|failed to fetch/i.test(details)) return 'Network connection failed during upload. Check your connection and try again.';
   if (code === '42501' || /row-level security|permission denied|not authorized/i.test(details)) return 'Supabase denied this upload or publish. Check that the latest post and story storage migrations are applied and that your account is active.';
   if (/jwt|token.*expired|session.*expired/i.test(details)) return 'Your sign-in session expired. Sign in again before uploading.';
@@ -974,6 +979,7 @@ function RecentJoineesRail({ db, userId, following, pending, busyIds, onFollow, 
   const visiblePeople = people;
 
   return <section className="card recent-joinees-section" aria-labelledby="recent-joinees-heading">
+      <DailyLimit db={db} kind="follow" refresh={following.size + pending.size} />
     <div className="recent-joinees-heading"><div><p className="eyebrow">NEW TO TRELQO</p><h2 id="recent-joinees-heading">Recent Joinees</h2><p className="muted small">Say hello to people you do not follow yet, including members who joined earlier.</p></div><div className="recent-joinees-arrows"><button type="button" aria-label="Scroll recent joinees left" onClick={() => scroll(-1)}>←</button><button type="button" aria-label="Scroll recent joinees right" onClick={() => scroll(1)}>→</button></div></div>
     {error && <p className="status-message" role="status">Recent members could not load: {error} <button className="text-button" onClick={() => void loadMore()}>Retry</button></p>}
     {loading && !people.length && <div className="recent-joinees-track" aria-label="Loading recent members">{[0, 1, 2, 3].map(item => <div className="recent-joinee-skeleton" key={item} />)}</div>}
@@ -1173,6 +1179,7 @@ function PostCard({
   return (
     <article className={`card post-card ${ownerCosmetics.includes('special_post_decorations') ? 'reward-post-decoration' : ''}`}>
       <div className="post-header">
+        <CollabLine db={db} postId={post.id} onProfile={onProfile} renderAvatar={(name, src) => <Avatar name={name} src={src} />} owner={{ id: post.owner, username: post.owner_username ?? '', name: post.owner_name ?? null, avatar_url: post.owner_avatar_url ?? null }}>
         <button className="identity-button" onClick={() => onProfile(post.owner)}>
           <Avatar name={post.owner_name} src={post.owner_avatar_url} className={ownerCosmetics.includes('animated_border') ? 'reward-animated-border' : ownerCosmetics.includes('profile_frame') ? 'reward-profile-frame-active' : ''} />
           <span className="grow">
@@ -1180,6 +1187,7 @@ function PostCard({
             <span className="muted small">{post.owner_username ? `@${post.owner_username} · ` : ''}{formatDate(post.created_at)}</span>
           </span>
         </button>
+        </CollabLine>
         {canFollow && <button className={`text-button ${following ? 'following' : ''}`} onClick={onFollow}>
           {following ? 'Following' : 'Follow'}
         </button>}
@@ -1281,7 +1289,7 @@ function PostCard({
           {!rootComments.length && <p className="muted small">Be the first to comment.</p>}
           {commentsLoaded && hasMoreComments && <button type="button" className="text-button self-start" disabled={commentsLoading} onClick={onLoadComments}>{commentsLoading ? 'Loading…' : 'Load more comments'}</button>}
           {post.allow_comments !== false ? <AppForm className="inline-form" onSubmit={submitComment}>
-            <FormInput value={comment} onChange={event => setComment(event.target.value)} placeholder="Write a comment" maxLength={1000} />
+            <MentionField db={db} value={comment} onChange={(event: any) => setComment(event.target.value)} placeholder="Write a comment" maxLength={1000} />
             <button className="button button-small" disabled={sending || !comment.trim()}>{sending ? 'Sending...' : 'Send'}</button>
           </AppForm> : <p className="muted small">The creator turned comments off for this post.</p>}
         </div>
@@ -2205,10 +2213,8 @@ useEffect(() => {
   return (
     <section className="reels-viewer" aria-label="Reels">
       <div className="reels-mode-bar" role="group" aria-label="Reel feed">
-        <button type="button" className={reelMode === 'forYou' ? 'active' : ''} onClick={() => switchReelMode('forYou')}>For You</button>
-        <button type="button" className={reelMode === 'following' ? 'active' : ''} onClick={() => switchReelMode('following')}>Following</button>
-        <button type="button" className={reelMode === 'trending' ? 'active' : ''} onClick={() => switchReelMode('trending')}>Trending</button>
-        <button type="button" className={reelMode === 'newest' ? 'active' : ''} onClick={() => switchReelMode('newest')}>Newest</button>
+        <button type="button" title="Recommended Reels" className={reelMode === 'forYou' ? 'active' : ''} onClick={() => switchReelMode('forYou')}>Discover</button>
+        <button type="button" title="People you follow" className={reelMode === 'following' ? 'active' : ''} onClick={() => switchReelMode('following')}>Circle</button>
         
         {recommendationError && <span className="muted small">{recommendationError}</span>}
       </div>
@@ -2392,10 +2398,10 @@ useEffect(() => {
                     </div>
                   </div>
                   <div className="reel-caption">
-                    <div className="reel-creator-row"><button className="identity-button reel-creator" onClick={() => openCreator(post)}>
+                    <div className="reel-creator-row"><CollabLine db={db} postId={post.id} onProfile={id => openCreator({ ...post, owner: id })} renderAvatar={(name, src) => <Avatar name={name} src={src} />} owner={{ id: post.owner, username: post.owner_username ?? '', name: post.owner_name ?? null, avatar_url: post.owner_avatar_url ?? null }}><button className="identity-button reel-creator" onClick={() => openCreator(post)}>
                       <Avatar name={post.owner_name} src={post.owner_avatar_url} />
                       <strong>{post.owner_name} <VerifiedMark badge={post.owner_verification_badge} rewardBadge={post.owner_reward_badge} />{post.owner_username && <span className="reel-creator-username"> @{post.owner_username}</span>}</strong>
-                    </button>{post.owner !== currentUserId && <button className={`reel-follow ${following.has(post.owner) || pendingFollowTargets.has(post.owner) ? 'following' : ''}`} onClick={() => onFollow(post.owner)}>{following.has(post.owner) ? 'Following' : pendingFollowTargets.has(post.owner) ? 'Requested' : 'Follow'}</button>}</div>
+                    </button></CollabLine>{post.owner !== currentUserId && <button className={`reel-follow ${following.has(post.owner) || pendingFollowTargets.has(post.owner) ? 'following' : ''}`} onClick={() => onFollow(post.owner)}>{following.has(post.owner) ? 'Following' : pendingFollowTargets.has(post.owner) ? 'Requested' : 'Follow'}</button>}</div>
                     <p className={expandedCaptionId === post.id ? 'expanded' : ''} onClick={() => setExpandedCaptionId(id => id === post.id ? '' : post.id)}>{post.content}{post.content.length > 100 && <button type="button" className="caption-expand" onClick={event => { event.stopPropagation(); setExpandedCaptionId(id => id === post.id ? '' : post.id); }}>{expandedCaptionId === post.id ? ' less' : ' more'}</button>}</p>
                   </div>
                 </div>
@@ -2583,7 +2589,7 @@ function CreateDialog({
   const storyCameraInputRef = useRef<HTMLInputElement>(null);
   const allSelectedMedia = [...selectedMedia, ...selectedCameraMedia];
   const [editing, setEditing] = useState<{ file: File; index: number; target: 'post' | 'story' } | null>(null);
-  const canEdit = (file?: File | null) => Boolean(file && file.type !== 'image/gif');
+  const canEdit = (file?: File | null) => Boolean(file && file.type !== 'image/gif' && !/-edited\.\w+$/.test(file.name));
   function setInputFiles(input: HTMLInputElement | null, files: File[]) {
     if (!input) return;
     const transfer = new DataTransfer(); files.forEach(file => transfer.items.add(file)); input.files = transfer.files;
@@ -2703,6 +2709,7 @@ function CreateDialog({
             <div className="create-post-stepper" aria-label="Post creation steps">{['Media', 'Details', 'Audience', 'Options', 'Publish'].map((step, index) => <button type="button" key={step} className={postStep === index ? 'active' : postStep > index ? 'complete' : ''} onClick={() => setPostStep(index)}><span>{index + 1}</span>{step}</button>)}</div>
             <fieldset className="create-post-step" hidden={postStep !== 0}>
               <legend>Select media</legend>
+              <DailyLimit db={db} kind="media_post" refresh={busy} />
               <div className="composer-media-actions"><button type="button" className="composer-media-button" onClick={() => setCameraTarget('post')}><Icon name="camera"/> Camera</button><button type="button" className="composer-media-button" onClick={() => galleryInputRef.current?.click()}><Icon name="plus"/> Gallery</button></div>
               <FormInput ref={galleryInputRef} className="composer-file-input" type="file" name="media" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" multiple onChange={event => { const files = Array.from(event.currentTarget.files ?? []); setSelectedMedia(files); setSelectedCameraMedia([]); if (cameraInputRef.current) cameraInputRef.current.value = ''; if (videoInputRef.current) videoInputRef.current.value = ''; if (canEdit(files[0])) setEditing({ file: files[0], index: 0, target: 'post' }); }} aria-label="Choose photos or a video from gallery" />
             <FormInput ref={videoInputRef} className="composer-file-input" type="file" name="video_media" accept="video/mp4,video/webm" onChange={event => { setSelectedMedia(Array.from(event.currentTarget.files ?? [])); setSelectedCameraMedia([]); if (galleryInputRef.current) galleryInputRef.current.value = ''; if (cameraInputRef.current) cameraInputRef.current.value = ''; const file = event.currentTarget.files?.[0]; if (file) setEditing({ file, index: 0, target: 'post' }); }} aria-label="Choose a video from gallery" />
@@ -2725,7 +2732,8 @@ function CreateDialog({
             </fieldset>
             <fieldset className="create-post-step" hidden={postStep !== 1}>
               <legend>Post details</legend>
-              <label className="field-label">Caption<FormTextarea name="content" defaultValue={initialDraft?.content ?? editingPost?.content ?? ''} placeholder="Write a caption. Add #hashtags or @mentions…" maxLength={3000} rows={6} /></label>
+              <label className="field-label">Caption<MentionField db={db} multiline name="content" defaultValue={initialDraft?.content ?? editingPost?.content ?? ''} placeholder="Write a caption. Add #hashtags or @mentions…" maxLength={2200} rows={6} /></label>
+              <CollabPicker db={db} postId={editingPost?.id} />
               <p className="muted tiny">Hashtags and @mentions in your caption are linked automatically.</p>
               <label className="field-label">Location<FormInput name="location" defaultValue={initialDraft?.location ?? editingPost?.location ?? ''} placeholder="Add a place" maxLength={160} /></label>
               <label className="field-label">Accessibility description<FormInput name="alt_text" defaultValue={initialDraft?.alt_text ?? editingPost?.alt_text ?? ''} placeholder="Describe the media for screen reader users" maxLength={500} /></label>
@@ -2737,7 +2745,7 @@ function CreateDialog({
             </fieldset>
             <fieldset className="create-post-step" hidden={postStep !== 3}>
               <legend>Advanced options</legend>
-              <label className="checkbox-row"><FormInput type="checkbox" name="allow_comments" defaultChecked={initialDraft?.allow_comments ?? editingPost?.allow_comments ?? true} /> Allow comments</label>
+              <label className="field-label">Who can comment<FormSelect name="comment_audience" defaultValue={(initialDraft?.allow_comments ?? editingPost?.allow_comments) === false ? 'off' : initialDraft?.comment_audience ?? editingPost?.comment_audience ?? 'everyone'}><option value="everyone">Everyone</option><option value="followers">Followers</option><option value="off">Off</option></FormSelect></label>
               <label className="checkbox-row"><FormInput type="checkbox" name="allow_sharing" defaultChecked={initialDraft?.allow_sharing ?? editingPost?.allow_sharing ?? true} /> Allow sharing</label>
               <label className="checkbox-row"><FormInput type="checkbox" name="allow_repost" defaultChecked={initialDraft?.allow_repost ?? editingPost?.allow_repost ?? true} /> Allow reposting</label>
               <label className="checkbox-row"><FormInput type="checkbox" name="allow_download" defaultChecked={initialDraft?.allow_download ?? editingPost?.allow_download ?? false} /> Allow video downloads where supported</label>
@@ -3871,7 +3879,7 @@ if (!db) return;if (!db) return;
     // discoverable on projects where that RPC is missing or returns no rows by
     // falling back to the posts table; Postgres RLS still filters private posts.
     const publicPostFallback = postResult.error || !postResult.data?.length
-      ? await db.from('posts').select('id,owner,content,media_url,media_urls,thumbnail_url,media_type,created_at,view_count,visibility,allow_download,allow_comments,allow_sharing,allow_repost,hide_like_count,location,alt_text')
+      ? await db.from('posts').select('id,owner,content,media_url,media_urls,thumbnail_url,media_type,created_at,view_count,visibility,allow_download,allow_comments,comment_audience,allow_sharing,allow_repost,hide_like_count,location,alt_text')
         .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(20)
       : null;
     const homeFeedRows = postResult.data?.length
@@ -3915,7 +3923,7 @@ if (!db) return;if (!db) return;
     const extraPostIds = [...new Set([...savedPostIds, ...repostedPostIds])]
       .filter(postId => !postRows.some(post => post.id === postId));
     if (extraPostIds.length) {
-      const extraPostsResult = await db.from('posts').select('id,owner,content,media_url,media_urls,thumbnail_url,media_type,created_at,view_count,visibility,allow_download,allow_comments,allow_sharing,allow_repost,hide_like_count,location,alt_text').in('id', extraPostIds);
+      const extraPostsResult = await db.from('posts').select('id,owner,content,media_url,media_urls,thumbnail_url,media_type,created_at,view_count,visibility,allow_download,allow_comments,comment_audience,allow_sharing,allow_repost,hide_like_count,location,alt_text').in('id', extraPostIds);
       if (requestId !== workspaceGenerationRef.current) return;
       if (extraPostsResult.error) setMessage(extraPostsResult.error.message);
       else {
@@ -4154,7 +4162,7 @@ if (!db) return;if (!db) return;
       });
       let rows = (data ?? []) as Post[];
       if (error || !rows.length) {
-        let fallbackQuery = db.from('posts').select('id,owner,content,media_url,media_urls,thumbnail_url,media_type,created_at,view_count,visibility,allow_download,allow_comments,allow_sharing,allow_repost,hide_like_count,location,alt_text')
+        let fallbackQuery = db.from('posts').select('id,owner,content,media_url,media_urls,thumbnail_url,media_type,created_at,view_count,visibility,allow_download,allow_comments,comment_audience,allow_sharing,allow_repost,hide_like_count,location,alt_text')
           .or(`created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.lt.${cursor.id})`)
           .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(20);
         const fallbackResult = await fallbackQuery;
@@ -4269,7 +4277,7 @@ if (!db) return;if (!db) return;
       const followedIds = [...following].filter(id => id !== session.user.id);
       const photoCursor = reelPhotoCursorRef.current;
       let photoQuery = db.from('posts')
-        .select('id,owner,content,media_url,media_urls,thumbnail_url,media_type,created_at,view_count,visibility,allow_download,allow_comments,allow_sharing,allow_repost,hide_like_count,location,alt_text')
+        .select('id,owner,content,media_url,media_urls,thumbnail_url,media_type,created_at,view_count,visibility,allow_download,allow_comments,comment_audience,allow_sharing,allow_repost,hide_like_count,location,alt_text')
         .eq('media_type', 'image')
         .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(10);
       if (reelMode === 'following') {
@@ -5164,6 +5172,21 @@ useEffect(() => {
         rawPosts = (data ?? []) as Post[];
         rowCursor = pageCursor(rawPosts);
         pageHasMore = hasNextPage(rawPosts, 20);
+      } else if (profileTab === 'tagged') {
+        // posts whose caption mentions this user; post visibility is still enforced by RLS
+        const person = await db.from('profiles').select('username').eq('id', targetId).single();
+        if (person.error) throw person.error;
+        const username = String(person.data.username);
+        let query = db.from('posts').select('*').ilike('content', `%@${username.replace(/_/g, '\\_')}%`)
+          .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(20);
+        if (cursor) query = query.or(`created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.lt.${cursor.id})`);
+        const { data, error } = await query;
+        if (error) throw error;
+        const rows = (data ?? []) as Post[];
+        rowCursor = pageCursor(rows);
+        pageHasMore = hasNextPage(rows, 20);
+        const exact = new RegExp(`@${username}(?![A-Za-z0-9_])`, 'i');
+        rawPosts = rows.filter(post => exact.test(post.content));
       } else if (profileTab === 'saved' && targetId === session.user.id) {
         let query = db.from('saved_items').select('post_id,created_at').eq('user_id', targetId).not('post_id', 'is', null)
           .order('created_at', { ascending: false }).order('post_id', { ascending: false }).limit(20);
@@ -5196,6 +5219,18 @@ useEffect(() => {
           const map = new Map(((result.data ?? []) as Post[]).map(post => [post.id, post]));
           rawPosts = ids.flatMap(id => map.has(id) ? [map.get(id)!] : []);
         }
+      }
+      // accepted collab posts also belong to this profile's grid; kept inside the current page's date window
+      if (profileTab === 'posts' || profileTab === 'reels') {
+        const { data, error } = await db.from('post_collaborators').select('post:posts!inner(*)')
+          .eq('user_id', targetId).eq('status', 'accepted').limit(200);
+        if (error) throw error;
+        const oldest = pageHasMore ? rowCursor?.created_at : undefined;
+        const collabs = ((data ?? []) as unknown as { post: Post }[]).map(row => row.post).filter(post =>
+          (profileTab === 'reels') === (post.media_type === 'video')
+          && (!cursor || post.created_at < cursor.created_at)
+          && (!oldest || post.created_at >= oldest));
+        rawPosts = [...rawPosts, ...collabs].sort((a, b) => b.created_at.localeCompare(a.created_at));
       }
       if (generation !== profileGenerationRef.current) return;
       const enriched = await enrichPostRows(rawPosts);
@@ -6369,7 +6404,8 @@ useEffect(() => {
         owner: session.user.id,
         content: get('content').slice(0, 3000),
         visibility: (['public', 'private', 'only_me'].includes(get('visibility')) ? get('visibility') : 'public') as PostDraft['visibility'],
-        allow_comments: formData.get('allow_comments') === 'on',
+        allow_comments: formData.get('comment_audience') !== 'off',
+        comment_audience: formData.get('comment_audience') === 'followers' ? 'followers' : 'everyone',
         allow_sharing: formData.get('allow_sharing') === 'on',
         allow_repost: formData.get('allow_repost') === 'on',
         allow_download: formData.get('allow_download') === 'on',
@@ -6670,7 +6706,8 @@ useEffect(() => {
         media_type: mediaType,
         visibility: ['public', 'private', 'only_me'].includes(field('visibility')) ? field('visibility') : 'public',
         allow_download: mediaType === 'video' && formData.get('allow_download') === 'on',
-        allow_comments: formData.get('allow_comments') === 'on',
+        allow_comments: formData.get('comment_audience') !== 'off',
+        comment_audience: formData.get('comment_audience') === 'followers' ? 'followers' : 'everyone',
         allow_sharing: formData.get('allow_sharing') === 'on',
         allow_repost: formData.get('allow_repost') === 'on',
         hide_like_count: formData.get('hide_like_count') === 'on',
@@ -6681,6 +6718,8 @@ useEffect(() => {
         ? db.from('posts').update(postValues).eq('id', editingPost.id).eq('owner', publisherId)
         : db.from('posts').insert(postValues);
       const { data: publishedPost, error } = await query.select('*').single();
+      const inviteError = !error ? await inviteCollaborators(db, publishedPost.id, field('collab_ids')) : null;
+      if (inviteError) window.alert(`Post published, but a collab invite failed: ${inviteError}`);
       if (error) {
         if (uploadedObjects.length) {
           const cleanupResults = await Promise.all(uploadedObjects.map(object => db.storage.from(object.bucket).remove([object.path])));
@@ -6916,6 +6955,9 @@ useEffect(() => {
       } else {
         const { data: status, error } = await db.rpc('request_or_follow_user', { target_user: otherId });
         if (error) throw error;
+        void db.rpc('my_activity_limits').then(({ data }) => {
+          if (data) setMessage(`${status === 'requested' ? 'Follow request sent. ' : ''}${Math.max(0, 10 - Number((data as { follow: number }).follow))} follows remaining in your 24-hour allowance.`);
+        });
         if (status === 'requested') {
           setFollowing(current => { const next = new Set(current); next.delete(otherId); return next; });
           setPendingFollowTargets(curr => new Set(curr).add(otherId));
@@ -6949,7 +6991,7 @@ useEffect(() => {
       }
       const detail = errorText(error);
       const normalized = detail.toLowerCase();
-      setMessage(normalized.includes('request_or_follow_user') || normalized.includes('pgrst202')
+      setMessage(normalized.includes('daily follow limit') ? detail : normalized.includes('request_or_follow_user') || normalized.includes('pgrst202')
         ? 'Follow is not configured on this Supabase project yet. Apply migration 030_follow_request_rpc_repair.sql, then reload the app.'
         : normalized.includes('unavailable for this account')
           ? 'You cannot follow this account. One of the accounts may have blocked the other.'
@@ -8188,6 +8230,16 @@ useEffect(() => {
     setMessage('Campaign deleted.');
   }
 
+  function openProfileField(field: string) {
+    setSettingsActiveCategory('settings-profile');
+    navigate('/settings');
+    window.setTimeout(() => {
+      const input = document.querySelector<HTMLInputElement>(`#settings-profile [name="${field}"]`);
+      input?.scrollIntoView({ block: 'center' });
+      input?.focus();
+    }, 250);
+  }
+
   async function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!db || !session) return;
@@ -8946,6 +8998,7 @@ useEffect(() => {
             />
           ) : currentPath === '/profile' ? (
             <section className={`profile-page stack ${profileFromReels ? 'profile-from-reels' : ''}`} onTouchStart={handleProfileSwipeStart} onTouchEnd={handleProfileSwipeEnd} onMouseDown={event => handleProfileMouseSwipe(event, 'start')} onMouseUp={event => handleProfileMouseSwipe(event, 'end')}>
+              {viewedProfile && <ProfileCompletion db={db} userId={viewedProfile.id} own={viewingOwnProfile} profile={viewedProfile} onEdit={openProfileField} />}
               {profileFromReels && <button type="button" className="return-to-reel-button" onClick={returnToReelFromProfile} aria-label="Back to the reel">← Back to reel</button>}
               {viewedProfile ? (
                 <>
@@ -8971,6 +9024,8 @@ useEffect(() => {
                         </div>
                         {viewingOwnProfile
                           ? <div className="row profile-actions">
+                            <button type="button" className="button profile-primary-action" onClick={() => openProfileField('name')}>Edit profile</button>
+                            <button type="button" className="button button-outline profile-secondary-action" onClick={() => void shareProfile(viewedProfile.id, viewedProfile.name)}>Share profile</button>
                             <button type="button" aria-label="Switch account" title="Switch account" className="icon-button profile-settings-button profile-switch-button" onClick={() => openAccountManager('login')}><Icon name="users" /></button>
                             <button aria-label="Account settings" title="Settings" className="icon-button profile-settings-button" onClick={() => navigate('/settings')}><Icon name="settings" /></button>
                           </div>
@@ -8980,8 +9035,8 @@ useEffect(() => {
                             </button>
                             <button className="button button-outline profile-secondary-action" onClick={() => void shareProfile(viewedProfile.id, viewedProfile.name)}>Share</button>
                             <button className="button button-outline profile-secondary-action" disabled={messageBusy} onClick={() => void startConversation(viewedProfile.id)}>{messageBusy ? 'Opening…' : 'Message'}</button>
-                            <button className="text-button danger" onClick={() => void reportEntity('user', viewedProfile.id, viewedProfile.id)}>Report</button>
-                            <button className="text-button danger" onClick={() => void blockUser(viewedProfile.id)}>Block</button>
+                            <details className="profile-more"><summary aria-label="More options">⋯</summary><div><button className="text-button danger" onClick={() => void reportEntity('user', viewedProfile.id, viewedProfile.id)}>Report</button>
+                            <button className="text-button danger" onClick={() => void blockUser(viewedProfile.id)}>Block</button></div></details>
                           </div>}
                       </div>
                       {viewedProfile.location && <p className="muted small profile-location">{viewedProfile.location}</p>}
@@ -8990,7 +9045,6 @@ useEffect(() => {
                       {!!viewedProfileLinks.length && <div className="profile-links">{viewedProfileLinks.map(([label, link]) => (
                         <a key={`${label}-${link}`} href={safeLink(link) ?? undefined} target="_blank" rel="noopener noreferrer">{label} ↗</a>
                       ))}</div>}
-                      {viewingOwnProfile && <div className="profile-cta-row"><button type="button" className="button profile-primary-action" onClick={() => navigate('/settings')}>Edit profile</button><button type="button" className="button button-outline profile-secondary-action" onClick={() => void shareProfile(viewedProfile.id, viewedProfile.name)}>Share profile</button></div>}
                       {viewingOwnProfile && <div className="profile-quick-links"><button type="button" className="button button-outline" onClick={() => navigate('/leaderboard')}><Icon name="trophy"/>Leaderboard</button><button type="button" className="button button-outline profile-notification-link" onClick={() => navigate('/notifications')}><Icon name="bell"/>Notifications{unreadNotificationCount > 0 && <span className="profile-notification-count">{unreadNotificationCount}</span>}</button></div>}
                     </div>
                   </article>
@@ -9000,6 +9054,7 @@ useEffect(() => {
                         ['posts', 'Posts'],
                         ['reels', 'Reels'],
                         ['reposted', 'Reposted'],
+                        ['tagged', 'Tagged'],
                         ...(viewingOwnProfile ? [['saved', 'Saved']] : []),
                       ] as [ProfileTab, string][]).map(([tab, label]) => (
                         <button key={tab} role="tab" aria-selected={profileTab === tab} className={profileTab === tab ? 'profile-tab-active' : ''} onClick={() => setProfileTab(tab)}>{label}</button>
@@ -9133,6 +9188,7 @@ useEffect(() => {
                   <label className="field-label">YouTube channel<FormInput name="youtube_url" type="text" inputMode="url" defaultValue={profile?.youtube_url ?? ''} placeholder="https://youtube.com/@channel" /></label>
                 </div>
                 <label className="field-label">Other links, one URL per line<FormTextarea name="links" defaultValue={profile?.links.join('\n') ?? ''} rows={3} placeholder={'https://portfolio.example\nhttps://shop.example'} /></label>
+                <ProfileDetailsEditor db={db} userId={session.user.id} />
                 <button className="button self-start" disabled={profileSaving}>{profileSaving ? 'Saving profile…' : 'Save changes'}</button>
               </AppForm>
               <div id="settings-language" className="message-privacy-setting settings-anchor" hidden={settingsActiveCategory !== 'settings-language'}>
@@ -10004,7 +10060,6 @@ useEffect(() => {
         <button type="button" className={currentPath === '/explore' ? 'mobile-nav-active' : ''} onClick={() => navigate('/explore')}><span className="mobile-nav-icon-wrap"><Icon name="search" /></span>Explore</button>
         <button type="button" className="mobile-nav-create" onClick={() => setCreateKind('post')}><span className="mobile-nav-icon-wrap"><Icon name="plus" /></span>Create</button>
         <button type="button" className={currentPath === '/reels' ? 'mobile-nav-active' : ''} onClick={() => navigate('/reels')}><span className="mobile-nav-icon-wrap"><Icon name="clapperboard" /></span>Reels</button>
-        <button type="button" className={currentPath === '/rewards' ? 'mobile-nav-active' : ''} onClick={() => navigate('/rewards')}><span className="mobile-nav-icon-wrap"><Icon name="gift" /></span>Rewards</button>
         <button type="button" className={currentPath === '/profile' ? 'mobile-nav-active' : ''} onClick={() => navigate('/profile')}><span className="mobile-nav-icon-wrap"><Icon name="user" /></span>Profile</button>
       </nav>
     </div>
