@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import { ReelComments } from '../components/ReelComments';
 import { AppForm, FormInput, FormSelect, FormTextarea } from '../components/FormControls';
 import { uploadMedia as uploadToCloudinary } from '../lib/uploadMedia';
+import { compressVideo } from '../lib/compressVideo';
 import { ChangeEvent, FormEvent, Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type TouchEvent as ReactTouchEvent, type VideoHTMLAttributes } from 'react';
 import { createClient, RealtimeChannel, Session, SupabaseClient } from '@supabase/supabase-js';
 import { Upload } from 'tus-js-client';
@@ -436,7 +437,7 @@ function safeLink(value: string) {
   }
 }
 
-async function optimizePhotoForUpload(file: File, maxDimension = 1600, forceWebp = false): Promise<File> {
+async function optimizePhotoForUpload(file: File, maxDimension = 1080, forceWebp = false): Promise<File> {
   if (!file.type.startsWith('image/') || file.type === 'image/gif') return file;
   try {
     const bitmap = await createImageBitmap(file);
@@ -452,7 +453,7 @@ async function optimizePhotoForUpload(file: File, maxDimension = 1600, forceWebp
     if (!context) { bitmap.close(); return file; }
     context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     bitmap.close();
-    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/webp', 0.82));
+    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/webp', 0.8));
     if (!blob || blob.size >= file.size) return file;
     return new File([blob], `${file.name.replace(/\.[^.]+$/, '')}.webp`, { type: 'image/webp', lastModified: file.lastModified });
   } catch {
@@ -6331,7 +6332,8 @@ useEffect(() => {
       const { data: authData } = await db.auth.getSession();
       const accessToken = authData.session?.access_token ?? session.access_token;
       for (const originalFile of files) {
-        const file = originalFile.type.startsWith('image/') ? await optimizePhotoForUpload(originalFile) : originalFile;
+        const file = originalFile.type.startsWith('image/') ? await optimizePhotoForUpload(originalFile)
+          : await compressVideo(originalFile, percent => setMessage(`Compressing video… ${percent}%`));
         const mediaType = file.type.startsWith('video/') ? 'video' : 'image';
         const bucket: 'posts' | 'videos' = mediaType === 'video' ? 'videos' : 'posts';
         const path = `${session.user.id}/drafts/${draftId}/${crypto.randomUUID()}-${sanitizeFileName(file.name)}`;
@@ -6446,8 +6448,8 @@ useEffect(() => {
         setBusy(false);
         return;
       }
-      if (mediaFile instanceof File && mediaFile.size > (mediaFile.type.startsWith('video/') ? 50 : 15) * 1024 * 1024) {
-        setMessage(mediaFile.type.startsWith('video/') ? 'Story videos must be 50 MB or smaller.' : 'Story images must be 15 MB or smaller.');
+      if (mediaFile instanceof File && !mediaFile.type.startsWith('video/') && mediaFile.size > 15 * 1024 * 1024) {
+        setMessage('Story images must be 15 MB or smaller.');
         setBusy(false);
         return;
       }
@@ -6465,6 +6467,7 @@ useEffect(() => {
       const uploadedPaths: { bucket: MediaBucket; path: string }[] = [];
       const uploadStoryFile = async (file: File, label: string) => {
         if (file.type.startsWith('image/')) file = await optimizePhotoForUpload(file);
+        if (file.type.startsWith('video/')) file = await compressVideo(file, percent => setMessage(`Compressing video… ${percent}%`));
         const bucket: MediaBucket = file.type.startsWith('video/') ? 'videos' : file.type.startsWith('image/') ? 'posts' : 'trelqo-media';
         const path = `${session.user.id}/stories/${crypto.randomUUID()}-${sanitizeFileName(file.name)}`;
         const { data: freshSessionData } = await db.auth.getSession();
@@ -6549,9 +6552,11 @@ useEffect(() => {
           return;
         }
         mediaType = containsVideo ? 'video' : 'image';
-        const preparedFiles = mediaType === 'video' ? mediaFiles : await Promise.all(mediaFiles.map(file => optimizePhotoForUpload(file)));
+        const preparedFiles = mediaType === 'video'
+          ? [await compressVideo(mediaFiles[0], percent => setMessage(`Compressing video… ${percent}%`))]
+          : await Promise.all(mediaFiles.map(file => optimizePhotoForUpload(file)));
         if (preparedFiles.some(file => file.size > (mediaType === 'video' ? 50 : 15) * 1024 * 1024)
-          || preparedFiles.reduce((total, file) => total + file.size, 0) > 40 * 1024 * 1024) {
+          || (mediaType === 'image' && preparedFiles.reduce((total, file) => total + file.size, 0) > 40 * 1024 * 1024)) {
           setMessage(mediaType === 'video' ? 'Videos must be 50 MB or smaller.' : 'Each image must be 15 MB or smaller and the full post must be 40 MB or smaller.');
           setBusy(false);
           return;
@@ -6566,7 +6571,7 @@ useEffect(() => {
             const uploadMedia = preparedFiles[index];
             if (useCloud) {
               setMessage('Uploading...');
-              mediaUrls.push(await uploadToCloudinary(uploadMedia));
+              mediaUrls.push(await uploadToCloudinary(uploadMedia, publisherId));
               continue;
             }
             const path = `${publisherId}/${mediaType}/${crypto.randomUUID()}-${sanitizeFileName(uploadMedia.name)}`;
@@ -6721,15 +6726,17 @@ useEffect(() => {
       const startsAt = new Date(field('starts_at'));
       const endsAt = new Date(field('ends_at'));
       if (!(adFile instanceof File) || !adFile.size) throw new Error('Choose an image or video for your advertisement.');
-      if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'video/mp4', 'video/webm'].includes(adFile.type) || adFile.size > 30 * 1024 * 1024) {
-        throw new Error('Ad media must be JPG, PNG, WebP, GIF, MP4 or WebM and 30 MB or smaller.');
+      if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'video/mp4', 'video/webm'].includes(adFile.type) || (!adFile.type.startsWith('video/') && adFile.size > 30 * 1024 * 1024)) {
+        throw new Error('Ad media must be JPG, PNG, WebP, GIF, MP4 or WebM (images 30 MB or smaller).');
       }
       if (!destinationUrl) throw new Error('Enter a valid HTTP or HTTPS destination URL.');
       if (!placements.length || Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime()) || endsAt <= startsAt) {
         throw new Error('Choose at least one placement and a valid campaign schedule.');
       }
-      const uploadMedia = await optimizePhotoForUpload(adFile);
-      const cloudUrl = await uploadToCloudinary(uploadMedia);
+      const uploadMedia = adFile.type.startsWith('video/')
+        ? await compressVideo(adFile, percent => setMessage(`Compressing video… ${percent}%`))
+        : await optimizePhotoForUpload(adFile);
+      const cloudUrl = await uploadToCloudinary(uploadMedia, session.user.id);
       const { data: savedCampaign, error } = await db.from('ad_campaigns').insert({
         owner: session.user.id,
         title: field('title'),
@@ -7254,6 +7261,12 @@ useEffect(() => {
     }));
     const cleanupError = cleanup.find(result => result.error)?.error;
     if (cleanupError) setMessage(`Post deleted, but media cleanup failed: ${cleanupError.message}`);
+    const cloudUrls = mediaUrls.filter(url => url.startsWith('https://res.cloudinary.com/'));
+    if (cloudUrls.length) {
+      void db.functions.invoke('delete-cloudinary', { body: { urls: cloudUrls } }).then(({ error: cloudError }) => {
+        if (cloudError) setMessage('Post deleted, but Cloudinary cleanup failed.');
+      });
+    }
     window.dispatchEvent(new Event('trelqo:verified-activity-updated'));
     setPosts(current => current.filter(item => item.id !== post.id));
     setReelPosts(current => current.filter(item => item.id !== post.id));

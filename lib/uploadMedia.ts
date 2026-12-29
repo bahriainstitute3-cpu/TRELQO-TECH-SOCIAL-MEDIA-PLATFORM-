@@ -1,14 +1,32 @@
-export async function uploadMedia(file: File) {
+const CLOUD = "vqxezmpo";
+const MAX_SECONDS = 100;
+
+function videoSeconds(file: File): Promise<number> {
+  return new Promise(resolve => {
+    const video = document.createElement("video");
+    const src = URL.createObjectURL(file);
+    const done = (seconds: number) => { URL.revokeObjectURL(src); resolve(seconds); };
+    video.preload = "metadata";
+    video.onloadedmetadata = () => done(video.duration);
+    video.onerror = () => done(0);
+    video.src = src;
+  });
+}
+
+export async function uploadMedia(file: File, userId: string) {
   const isVideo = file.type.startsWith("video/");
-  const maxMB = isVideo ? 40 : 10;
+  const maxMB = isVideo ? 50 : 10;
   if (file.size > maxMB * 1024 * 1024) throw new Error(`Max ${maxMB} MB`);
+  if (isVideo && (await videoSeconds(file)) > MAX_SECONDS) throw new Error("Video 100 seconds or shorter only");
 
   const form = new FormData();
   form.append("file", file);
   form.append("upload_preset", "trelqo_upload");
+  // user ke naam ka folder, taake wahi apni file delete kar sake
+  form.append("public_id", `${userId}/${crypto.randomUUID()}`);
 
   const res = await fetch(
-    `https://api.cloudinary.com/v1_1/vqxezmpo/${isVideo ? "video" : "image"}/upload`,
+    `https://api.cloudinary.com/v1_1/${CLOUD}/${isVideo ? "video" : "image"}/upload`,
     { method: "POST", body: form }
   );
   if (!res.ok) throw new Error("Upload fail");

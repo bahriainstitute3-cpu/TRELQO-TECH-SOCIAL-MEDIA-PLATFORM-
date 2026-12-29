@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 type MetricDay = { day: string; total_followers: number; followers_gained: number; followers_lost: number; net_follower_growth: number; published_posts: number; reel_posts: number; photo_posts: number; content_views: number; video_views: number; likes: number; comments: number; reposts: number; saves: number; profile_views: number };
@@ -28,6 +28,23 @@ export function CreatorAnalytics({ db, userId, onEditContent, onOpenContent, onD
   const [contentError, setContentError] = useState('');
   const [contentFilter, setContentFilter] = useState<'all' | 'video' | 'image'>('all');
   const [deletingId, setDeletingId] = useState('');
+  const [openMenuId, setOpenMenuId] = useState('');
+  const [contentActionError, setContentActionError] = useState('');
+  const actionMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!openMenuId) return;
+    const closeOutside = (event: PointerEvent) => {
+      if (!actionMenuRef.current?.contains(event.target as Node)) setOpenMenuId('');
+    };
+    const closeEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpenMenuId(''); };
+    window.addEventListener('pointerdown', closeOutside);
+    window.addEventListener('keydown', closeEscape);
+    return () => {
+      window.removeEventListener('pointerdown', closeOutside);
+      window.removeEventListener('keydown', closeEscape);
+    };
+  }, [openMenuId]);
 
   useEffect(() => {
     let live = true;
@@ -102,10 +119,13 @@ export function CreatorAnalytics({ db, userId, onEditContent, onOpenContent, onD
   const filteredContent = content.filter(post => contentFilter === 'all' || (contentFilter === 'video' ? post.media_type === 'video' : post.media_type !== 'video'));
 
   async function deleteContent(post: CreatorContent) {
-    if (deletingId) return;
+    if (deletingId || post.owner !== userId) return;
     setDeletingId(post.id);
+    setContentActionError('');
     try {
       if (await onDeleteContent(post)) setContent(current => current.filter(item => item.id !== post.id));
+    } catch (error) {
+      setContentActionError(error instanceof Error ? error.message : 'Could not delete this post. Try again.');
     } finally {
       setDeletingId('');
     }
@@ -119,6 +139,7 @@ export function CreatorAnalytics({ db, userId, onEditContent, onOpenContent, onD
     </>}
     <div className="card stack creator-content-panel">
       <div className="creator-content-heading"><div><h3>Your content</h3><p className="muted small">All your published posts and videos, with their current views and likes.</p></div><label className="field-label">Show<select value={contentFilter} onChange={event => setContentFilter(event.target.value as 'all' | 'video' | 'image')}><option value="all">All content</option><option value="video">Videos</option><option value="image">Photo posts</option></select></label></div>
+      {contentActionError && <p className="status-message" role="alert">{contentActionError}</p>}
       {contentLoading ? <p className="muted">Loading your posts and videos…</p> : contentError ? <p className="status-message" role="alert">Your content could not be loaded: {contentError}</p> : filteredContent.length === 0 ? <p className="muted">{content.length ? 'No content matches this filter.' : 'You have not published any posts or videos yet.'}</p> : <div className="creator-content-list">{filteredContent.map(post => {
         const preview = post.thumbnail_url || post.media_url || post.media_urls?.[0] || '';
         return <article className="creator-content-item" key={post.id}>
@@ -126,7 +147,15 @@ export function CreatorAnalytics({ db, userId, onEditContent, onOpenContent, onD
             {preview ? <img className="creator-content-preview" src={preview} alt={post.alt_text || (post.media_type === 'video' ? 'Video thumbnail' : 'Post media')} /> : <div className="creator-content-preview creator-content-placeholder">{post.media_type === 'video' ? 'Video' : 'Post'}</div>}
             <div className="creator-content-copy"><div className="creator-content-meta"><span>{post.media_type === 'video' ? 'Video' : 'Photo post'}</span><span>{new Date(post.created_at).toLocaleDateString()}</span><span>{post.visibility === 'only_me' ? 'Only me' : post.visibility === 'private' ? 'Followers' : 'Public'}</span></div><p>{post.content || 'No caption'}</p><div className="creator-content-stats"><span>{Number(post.view_count || 0).toLocaleString()} views</span><span>{Number(post.like_count || 0).toLocaleString()} likes</span><span>{post.media_type === 'video' ? 'Watch reel' : 'View post'}</span></div></div>
           </button>
-          <div className="creator-content-actions"><button type="button" className="button button-small" onClick={() => onEditContent(post)}>Edit</button><button type="button" className="button button-small creator-content-delete" disabled={Boolean(deletingId)} onClick={() => void deleteContent(post)}>{deletingId === post.id ? 'Deleting…' : 'Delete'}</button></div>
+          {post.owner === userId && <div className="creator-content-actions post-menu-wrap" ref={openMenuId === post.id ? actionMenuRef : undefined}>
+            <button type="button" className="post-menu-trigger" aria-label={`${post.media_type === 'video' ? 'Reel' : 'Post'} options`} aria-haspopup="menu" aria-expanded={openMenuId === post.id} disabled={Boolean(deletingId)} onClick={() => { setContentActionError(''); setOpenMenuId(current => current === post.id ? '' : post.id); }}>
+              {deletingId === post.id ? '…' : <span aria-hidden="true">•••</span>}
+            </button>
+            {openMenuId === post.id && <div className="post-context-menu" role="menu" aria-label={`${post.media_type === 'video' ? 'Reel' : 'Post'} actions`}>
+              <button type="button" role="menuitem" onClick={() => { setOpenMenuId(''); if (post.owner === userId) onEditContent(post); }}>Edit {post.media_type === 'video' ? 'reel' : 'post'}</button>
+              <button type="button" role="menuitem" className="post-menu-danger" disabled={Boolean(deletingId)} onClick={() => { setOpenMenuId(''); void deleteContent(post); }}>{deletingId === post.id ? 'Deleting…' : `Delete ${post.media_type === 'video' ? 'reel' : 'post'}`}</button>
+            </div>}
+          </div>}
         </article>;
       })}</div>}
     </div>
