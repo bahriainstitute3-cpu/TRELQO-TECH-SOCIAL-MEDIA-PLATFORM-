@@ -1,0 +1,13 @@
+/* Settings as list tiles: one per row on every screen. */
+.settings-main [hidden] { display: none !important; }
+.settings-layout .settings-hub-nav { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.settings-layout .settings-hub-nav a { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 10px 12px; border-color: var(--line); background: var(--card); }
+.settings-layout .settings-hub-nav a > span { flex: 1; }
+.settings-layout .settings-hub-nav a > svg:last-child { display: block; }
+.settings-layout .settings-hub-nav a.settings-nav-active { border-color: var(--acc); background: color-mix(in srgb, var(--acc) 12%, var(--card)); }
+.settings-layout .settings-hub-nav a:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+@media (max-width: 767px) {
+  /* Phone: list first, tap a tile to open that section, Back returns to the list. */
+  .settings-layout:not(.st-open) .settings-main { display: none; }
+  .settings-layout.st-open .settings-sidebar { display: none; }
+}

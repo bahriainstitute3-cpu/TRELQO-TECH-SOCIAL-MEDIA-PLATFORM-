@@ -14,6 +14,7 @@ import {
   safeHttpUrl,
 } from '../lib/types';
 import { sanitizeFileName } from '../lib/supabase';
+import './jobs-forms.css';
 
 type Props = {
   db: SupabaseClient;
@@ -68,6 +69,19 @@ export function JobsSection({
     setLoading(false);
   }
 
+  const overlayOpen = Boolean(selectedJob || applyJob || jobFormOpen);
+  useEffect(() => {
+    if (!overlayOpen) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setSelectedJob(null); setApplyJob(null); setJobFormOpen(false); setEditingJob(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => { document.body.style.overflow = previous; window.removeEventListener('keydown', onKey); };
+  }, [overlayOpen]);
+
   useEffect(() => {
     void loadAll();
   }, [userId]);
@@ -120,6 +134,11 @@ export function JobsSection({
   async function saveJob(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!isAdmin && editingJob) return;
+    const range = new FormData(event.currentTarget);
+    if (range.get('salary_max') && Number(range.get('salary_max')) < Number(range.get('salary_min') || 0)) {
+      onNotify('Salary max cannot be lower than salary min.');
+      return;
+    }
     setSubmitting(true);
     try {
       const formEl = event.currentTarget;
@@ -277,8 +296,8 @@ export function JobsSection({
       )}
 
       {selectedJob && (
-        <div className="modal-backdrop" role="presentation" onClick={() => setSelectedJob(null)}>
-          <section className="modal card detail-modal stack" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()}>
+        <BodyPortal><div className="jf-backdrop" role="presentation" onClick={() => setSelectedJob(null)}>
+          <section className="jf-sheet jf-detail" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()}>
             <div className="row">
               <div className="grow"><span className="eyebrow">{selectedJob.company_name} · {selectedJob.work_mode}</span><h2>{selectedJob.title}</h2></div>
               {(isAdmin || selectedJob.owner === userId) && (
@@ -305,33 +324,47 @@ export function JobsSection({
               {selectedJob.owner === userId ? 'Your job' : 'Apply now'}
             </button>
           </section>
-        </div>
+        </div></BodyPortal>
       )}
 
       {applyJob && (
-        <div className="modal-backdrop" role="presentation" onClick={() => setApplyJob(null)}>
-          <section className="modal card detail-modal stack" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()}>
-            <div className="row"><h2 className="grow">{applyJob.title}</h2><button type="button" className="icon-button" onClick={() => setApplyJob(null)}>×</button></div>
-            <form key={applyJob.id} className="stack" onSubmit={submitApplication}>
-              <label className="field-label">Full name<FormInput name="full_name" required minLength={2} maxLength={120} /></label>
-              <label className="field-label">Email<FormInput name="email" type="email" required maxLength={200} /></label>
-              <label className="field-label">Phone number<FormInput name="phone" type="tel" required minLength={7} maxLength={30} /></label>
-              <label className="field-label">City<FormInput name="city" maxLength={80} /></label>
-              <label className="field-label">Experience<FormTextarea name="experience" rows={3} maxLength={2000} /></label>
-              <label className="field-label">Skills<FormInput name="skills" maxLength={500} /></label>
-              <label className="field-label">CV or portfolio link<FormInput name="portfolio_url" type="url" maxLength={500} /></label>
-              <label><input type="checkbox" name="consent_given" required /> I agree to share these details with the employer.</label>
-              <button type="submit" className="button" disabled={submitting}>{submitting ? 'Sending…' : 'Send application'}</button>
+        <BodyPortal><div className="jf-backdrop" role="presentation">
+          <section className="jf-sheet" role="dialog" aria-modal="true" aria-label={`Apply for ${applyJob.title}`}>
+            <header className="jf-head">
+              <div><h2>Apply for {applyJob.title}</h2><p>{applyJob.company_name}, {applyJob.city}</p></div>
+              <button type="button" className="icon-button" aria-label="Close" onClick={() => setApplyJob(null)}>×</button>
+            </header>
+            <form key={applyJob.id} className="jf-form" onSubmit={submitApplication}>
+              <div className="jf-body">
+                <label className="field-label">Full name<FormInput name="full_name" autoComplete="name" required minLength={2} maxLength={120} /></label>
+                <label className="field-label">Email<FormInput name="email" type="email" autoComplete="email" defaultValue={userEmail} required maxLength={200} /></label>
+                <label className="field-label">Phone number<FormInput name="phone" type="tel" autoComplete="tel" required minLength={7} maxLength={30} /></label>
+                <label className="field-label">City<FormInput name="city" maxLength={80} /></label>
+                <label className="field-label">Education<FormInput name="education" maxLength={200} /></label>
+                <label className="field-label">Current position<FormInput name="current_position" maxLength={200} /></label>
+                <label className="field-label jf-wide">Experience<FormTextarea name="experience" rows={3} maxLength={2000} /></label>
+                <label className="field-label jf-wide">Skills<FormInput name="skills" maxLength={500} /></label>
+                <label className="field-label">CV or portfolio link<FormInput name="portfolio_url" type="url" placeholder="https://" maxLength={500} /></label>
+                <label className="field-label">LinkedIn link<FormInput name="linkedin_url" type="url" placeholder="https://" maxLength={500} /></label>
+                <label className="field-label jf-wide">GitHub link<FormInput name="github_url" type="url" placeholder="https://" maxLength={500} /></label>
+                <label className="field-label jf-wide">Anything else<FormTextarea name="additional_info" rows={3} maxLength={2000} /></label>
+                <label className="jf-check jf-wide"><input type="checkbox" name="consent_given" required /><span>I agree to share these details with the employer.</span></label>
+              </div>
+              <footer className="jf-foot">
+                <button type="button" className="button button-outline" onClick={() => setApplyJob(null)}>Cancel</button>
+                <button type="submit" className="button" disabled={submitting}>{submitting ? 'Sending…' : 'Send application'}</button>
+              </footer>
             </form>
           </section>
-        </div>
+        </div></BodyPortal>
       )}
 
       {jobFormOpen && (
-        <div className="modal-backdrop" role="presentation" onClick={() => setJobFormOpen(false)}>
-          <AppForm className="modal card detail-modal stack" onSubmit={e => void saveJob(e)} onClick={e => e.stopPropagation()}>
-            <div className="row"><h2>{editingJob ? 'Edit job' : 'Publish job opening'}</h2><button type="button" className="icon-button" onClick={() => setJobFormOpen(false)}>×</button></div>
-            <div className="form-grid-2">
+        <BodyPortal><div className="jf-backdrop" role="presentation">
+          <section className="jf-sheet" role="dialog" aria-modal="true" aria-label="Job form">
+            <header className="jf-head"><div><h2>{editingJob ? 'Edit job' : 'Publish job opening'}</h2></div><button type="button" className="icon-button" aria-label="Close" onClick={() => setJobFormOpen(false)}>×</button></header>
+            <AppForm className="jf-form" onSubmit={e => void saveJob(e)}>
+            <div className="jf-body">
               <label className="field-label">Job title<FormInput name="title" required defaultValue={editingJob?.title ?? ''} /></label>
               <label className="field-label">Company name<FormInput name="company_name" required defaultValue={editingJob?.company_name ?? (isAdmin ? 'TRELQO TECH' : '')} /></label>
               <label className="field-label">Category<FormSelect name="category" defaultValue={editingJob?.category ?? JOB_CATEGORIES[0]}>{JOB_CATEGORIES.map(c => <option key={c}>{c}</option>)}</FormSelect></label>
@@ -346,23 +379,24 @@ export function JobsSection({
               <label className="field-label">Education<FormInput name="education_level" defaultValue={editingJob?.education_level ?? ''} /></label>
               <label className="field-label">Deadline<FormInput name="application_deadline" type="date" defaultValue={editingJob?.application_deadline ?? ''} /></label>
               {isAdmin && <label className="field-label">Status<FormSelect name="status" defaultValue={editingJob?.status ?? 'open'}><option value="open">Open</option><option value="closed">Closed</option><option value="draft">Draft</option></FormSelect></label>}
-            </div>
-            <label className="field-label">Required skills (comma-separated)<FormInput name="required_skills" defaultValue={editingJob?.required_skills.join(', ') ?? ''} /></label>
-            <label className="field-label">Description<FormTextarea name="description" required rows={3} defaultValue={editingJob?.description ?? ''} /></label>
-            <label className="field-label">Responsibilities<FormTextarea name="responsibilities" rows={2} defaultValue={editingJob?.responsibilities ?? ''} /></label>
-            <label className="field-label">Qualifications<FormTextarea name="qualifications" rows={2} defaultValue={editingJob?.qualifications ?? ''} /></label>
-            <label className="field-label">Benefits<FormTextarea name="benefits" rows={2} defaultValue={editingJob?.benefits ?? ''} /></label>
+            <label className="field-label jf-wide">Required skills (comma-separated)<FormInput name="required_skills" defaultValue={editingJob?.required_skills.join(', ') ?? ''} /></label>
+            <label className="field-label jf-wide">Description<FormTextarea name="description" required rows={3} defaultValue={editingJob?.description ?? ''} /></label>
+            <label className="field-label jf-wide">Responsibilities<FormTextarea name="responsibilities" rows={2} defaultValue={editingJob?.responsibilities ?? ''} /></label>
+            <label className="field-label jf-wide">Qualifications<FormTextarea name="qualifications" rows={2} defaultValue={editingJob?.qualifications ?? ''} /></label>
+            <label className="field-label jf-wide">Benefits<FormTextarea name="benefits" rows={2} defaultValue={editingJob?.benefits ?? ''} /></label>
             <label className="field-label">Contact email<FormInput name="contact_email" type="email" required maxLength={200} defaultValue={(editingJob as { contact_email?: string } | null)?.contact_email ?? ''} /></label>
             <label className="field-label">WhatsApp number for applications<FormInput name="job_whatsapp" type="tel" required minLength={10} maxLength={20} placeholder="+92 300 1234567" defaultValue={editingJob?.application_instructions?.match(/WhatsApp:[ \t]*([+\d][\d \t()-]{8,})/i)?.[1]?.trim() ?? ''} /></label>
-            <label className="field-label">Application instructions<FormTextarea name="application_instructions" rows={2} defaultValue={editingJob?.application_instructions?.replace(/\n?WhatsApp:.*$/im, '') ?? ''} /></label>
+            <label className="field-label jf-wide">Application instructions<FormTextarea name="application_instructions" rows={2} defaultValue={editingJob?.application_instructions?.replace(/\n?WhatsApp:.*$/im, '') ?? ''} /></label>
             {isAdmin && <label className="field-label">Company logo upload<FormInput type="file" name="logo_file" accept="image/*" /></label>}
             <label className="field-label">Or logo URL<FormInput name="company_logo" defaultValue={editingJob?.company_logo ?? ''} /></label>
-            <div className="row end">
+            </div>
+            <footer className="jf-foot">
               <button type="button" className="button button-outline" onClick={() => setJobFormOpen(false)}>Cancel</button>
               <button className="button" disabled={submitting}>{submitting ? 'Saving…' : 'Save job'}</button>
-            </div>
-          </AppForm>
-        </div>
+            </footer>
+            </AppForm>
+          </section>
+        </div></BodyPortal>
       )}
     </section>
   );

@@ -340,7 +340,7 @@ const settingsCategories: { label: string; detail: string; icon: IconName; targe
   { label: 'Appearance', detail: 'Theme and device preferences', icon: 'sun', target: '#settings-appearance', searchTerms: 'dark light theme' },
   { label: 'Screen time', detail: 'Daily and weekly TRELQO usage', icon: 'trophy', target: '#settings-screen-time', searchTerms: 'activity usage time limit reminder' },
   { label: 'Leaderboard and rewards', detail: 'Rankings, activity and coin balance', icon: 'trophy', target: '#settings-rewards', searchTerms: 'coins badge verification' },
-  { label: 'Creator tools', detail: 'Professional analytics', icon: 'megaphone', target: '/ads' },
+  { label: 'Creator tools', detail: 'Professional analytics', icon: 'megaphone', target: '/analytics' },
   { label: 'Marketplace and services', detail: 'Products, services and jobs', icon: 'shopping-bag', target: '/marketplace' },
   { label: 'Help and support', detail: 'Guides and report a problem', icon: 'life-buoy', target: '/support' },
 ];
@@ -3324,6 +3324,7 @@ export default function Page() {
   const [messagePrivacySaving, setMessagePrivacySaving] = useState(false);
   const [settingsSearch, setSettingsSearch] = useState('');
   const [settingsActiveCategory, setSettingsActiveCategory] = useState('settings-privacy');
+  const [settingsDetailOpen, setSettingsDetailOpen] = useState(false);
   const [blockedUsers, setBlockedUsers] = useState<MessageProfile[]>([]);
   const searchBlockedUserIds = useMemo(() => new Set(blockedUsers.map(user => user.id)), [blockedUsers]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -3716,9 +3717,11 @@ export default function Page() {
 
   useEffect(() => {
     if (currentPath !== '/settings') return;
-    const syncSection = () => {
+    const syncSection = (event?: Event) => {
       const sectionId = window.location.hash.slice(1);
-      if (settingsCategories.some(category => category.target === `#${sectionId}`)) setSettingsActiveCategory(sectionId);
+      const known = settingsCategories.some(category => category.target === `#${sectionId}`);
+      if (known) setSettingsActiveCategory(sectionId);
+      if (known || event) setSettingsDetailOpen(known);
     };
     syncSection();
     window.addEventListener('popstate', syncSection);
@@ -8237,6 +8240,7 @@ useEffect(() => {
   function openProfileField(field: string) {
     setSettingsActiveCategory('settings-profile');
     navigate('/settings');
+    setSettingsDetailOpen(true);
     window.setTimeout(() => {
       const input = document.querySelector<HTMLInputElement>(`#settings-profile [name="${field}"]`);
       input?.scrollIntoView({ block: 'center' });
@@ -8395,8 +8399,10 @@ useEffect(() => {
     nextUrl.searchParams.delete('reel');
     nextUrl.searchParams.delete('reelTime');
     nextUrl.searchParams.delete('post');
+    nextUrl.hash = '';
     window.history.pushState({}, '', nextUrl);
     setCurrentPath(path);
+    setSettingsDetailOpen(false);
     setProfileFromReels(false);
     setSidebarCreateOpen(false);
     setProfileTargetId(path === '/profile' ? session?.user.id ?? '' : '');
@@ -8886,7 +8892,7 @@ useEffect(() => {
           {sidebarMoreOpen && <div className="sidebar-more-menu card" role="menu" aria-label="More navigation options">
             <button type="button" role="menuitem" onClick={() => { setSidebarMoreOpen(false); navigate('/settings'); }}><Icon name="settings"/><span>Settings</span></button>
             <button type="button" role="menuitem" onClick={() => { setSidebarMoreOpen(false); navigate('/saved'); }}><Icon name="bookmark"/><span>Saved</span></button>
-            <button type="button" role="menuitem" onClick={() => { setSidebarMoreOpen(false); setSettingsActiveCategory('settings-screen-time'); navigate('/settings'); }}><Icon name="trophy"/><span>Your activity · Screen time</span></button>
+            <button type="button" role="menuitem" onClick={() => { setSidebarMoreOpen(false); setSettingsActiveCategory('settings-screen-time'); navigate('/settings'); setSettingsDetailOpen(true); }}><Icon name="trophy"/><span>Your activity · Screen time</span></button>
             <button type="button" role="menuitem" onClick={() => { setSidebarMoreOpen(false); openAccountManager('login'); }}><Icon name="users"/><span>Switch accounts</span></button>
             <button type="button" role="menuitem" onClick={() => { setSidebarMoreOpen(false); setDarkMode(value => !value); }}><Icon name={darkMode ? 'sun' : 'moon'}/><span>Theme: {darkMode ? 'Dark' : 'Light'}</span></button>
             <button type="button" role="menuitem" onClick={() => { setSidebarMoreOpen(false); navigate('/support'); }}><Icon name="life-buoy"/><span>Report a problem / Help</span></button>
@@ -8992,7 +8998,7 @@ useEffect(() => {
               onReport={post => void reportEntity(post.media_type === 'video' ? 'reel' : 'post', post.id, post.owner)}
               onCopyLink={copyReelLink}
               onMessage={setMessage}
-              onOpenContentPreferences={() => { setSettingsActiveCategory('settings-content'); navigate('/settings'); }}
+              onOpenContentPreferences={() => { setSettingsActiveCategory('settings-content'); navigate('/settings'); setSettingsDetailOpen(true); }}
               onOpenPost={post => { setSearchResultPost(post); setProfilePostId(post.id); }}
               onShareToStory={post => { setStoryReelPost(post); setCreateKind('story'); setMessage(''); }}
               onBlock={userId => void blockUser(userId)}
@@ -9108,8 +9114,8 @@ useEffect(() => {
             </section>
           ) : currentPath === '/settings' ? (
             <section className="settings-card">
-              <header className="settings-hub-header"><button type="button" className="settings-mobile-back" onClick={() => window.history.length > 1 ? window.history.back() : navigate('/')}>‹ Back</button><p className="eyebrow">TRELQO ACCOUNT CENTER</p><h1>Settings and privacy</h1><p className="muted small">Manage your profile, privacy, account access and app preferences.</p></header>
-              <div className="settings-layout">
+              <header className="settings-hub-header"><button type="button" className="settings-mobile-back" onClick={() => { if (settingsDetailOpen) { setSettingsDetailOpen(false); const url = new URL(window.location.href); url.hash = ''; window.history.replaceState({}, '', url); window.scrollTo(0, 0); } else if (window.history.length > 1) window.history.back(); else navigate('/'); }}>‹ Back</button><p className="eyebrow">TRELQO ACCOUNT CENTER</p><h1>Settings and privacy</h1><p className="muted small">Manage your profile, privacy, account access and app preferences.</p></header>
+              <div className={`settings-layout ${settingsDetailOpen ? 'st-open' : ''}`}>
                 <aside className="settings-sidebar" aria-label="Settings navigation">
                   <label className="settings-search"><Icon name="search"/><FormInput type="search" value={settingsSearch} onChange={event => setSettingsSearch(event.target.value)} placeholder="Search settings" aria-label="Search settings categories"/><button type="button" aria-label="Clear settings search" hidden={!settingsSearch} onClick={() => setSettingsSearch('')}>×</button></label>
                   <nav className="settings-hub-nav" aria-label="Settings sections">
@@ -9119,6 +9125,8 @@ useEffect(() => {
                         if (sectionId) {
                           event.preventDefault();
                           setSettingsActiveCategory(sectionId);
+                          setSettingsDetailOpen(true);
+                          if (window.matchMedia('(max-width: 767px)').matches) window.scrollTo(0, 0);
                           const nextUrl = new URL(window.location.href);
                           nextUrl.hash = sectionId;
                           window.history.pushState({}, '', nextUrl);

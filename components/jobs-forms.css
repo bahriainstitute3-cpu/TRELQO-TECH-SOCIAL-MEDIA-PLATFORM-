@@ -1,0 +1,31 @@
+/* Jobs popups. Phone: full screen. Tablet: centred. Laptop/desktop: wider. */
+.jf-backdrop { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgb(2 6 21 / .72); }
+.jf-sheet { display: flex; flex-direction: column; width: min(680px, 100%); max-height: calc(100vh - 48px); max-height: calc(100dvh - 48px); overflow: hidden; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 18px; }
+.jf-head { display: flex; align-items: center; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line); }
+.jf-head > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.jf-head h2 { margin: 0; font-size: 1.15rem; }
+.jf-head p { margin: 2px 0 0; color: var(--mute); font-size: .85rem; }
+.jf-form { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.jf-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; gap: 14px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 18px 20px; }
+.jf-body > * { min-width: 0; }
+.jf-body .app-form-control { width: 100%; box-sizing: border-box; }
+.jf-wide { grid-column: 1 / -1; }
+.jf-check { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; }
+.jf-check input { width: 20px; height: 20px; flex: none; }
+.jf-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 12px 20px; border-top: 1px solid var(--line); }
+.jf-foot .button { min-height: 46px; min-width: 130px; }
+.jf-detail { display: block; overflow-y: auto; padding: 20px; }
+.jf-detail > * + * { margin-top: 14px; }
+.jf-detail > .row { flex-wrap: wrap; }
+@media (min-width: 1024px) { .jf-sheet { width: min(880px, 100%); } }
+@media (max-width: 599px) {
+  .jf-backdrop { padding: 0; }
+  .jf-sheet { width: 100%; height: 100%; max-height: 100%; border: 0; border-radius: 0; }
+  .jf-head { padding: max(12px, env(safe-area-inset-top)) 14px 12px; }
+  .jf-body { grid-template-columns: minmax(0, 1fr); padding: 14px; }
+  .jf-body .app-form-control { font-size: 16px; }
+  .jf-foot { padding: 10px 14px max(10px, env(safe-area-inset-bottom)); }
+  .jf-foot .button { flex: 1; min-width: 0; }
+  .jf-detail { padding: max(14px, env(safe-area-inset-top)) 14px max(14px, env(safe-area-inset-bottom)); }
+}
+body .toast-banner { z-index: 1100; }
