@@ -1,3 +1,4 @@
+import QuickEditor from '../components/QuickEditor';
 import type { ReactNode } from 'react';
 import './style.css';
 import './premium.css';
@@ -31,7 +32,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         />
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
-      <body>{children}</body>
+      <body>{children}<QuickEditor /></body>
     </html>
   );
 }

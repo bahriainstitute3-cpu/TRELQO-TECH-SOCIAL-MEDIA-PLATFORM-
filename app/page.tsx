@@ -1,6 +1,7 @@
 'use client';
 import MediaEditor from '../components/studio/MediaEditor';
 import { PostPoll, PollCreate } from '../components/PostPoll';
+import TextPost from '../components/TextPost';
 import { isAdmin as isAdminEmail } from '../lib/admins';
 import { createPortal } from 'react-dom';
 import { ReelComments } from '../components/ReelComments';
@@ -286,8 +287,6 @@ const navigation = [
   { path: '/profile', label: 'Profile', icon: '◉' },
   { path: '/verified', label: 'Verification', icon: '✓' },
   { path: '/analytics', label: 'Creator analytics', icon: '◫' },
-  { path: '/communities', label: 'Communities', icon: '◎' },
-  { path: '/business', label: 'My Business', icon: '▧' },
   { path: '/ads', label: 'Ads Manager', icon: '↗' },
   { path: '/settings', label: 'Settings', icon: '⚙' },
   { path: '/support', label: 'Support', icon: '?' },
@@ -305,7 +304,6 @@ const sidebarGroups: { title: string; items: SidebarEntry[] }[] = [
     { action: 'more', label: 'More', icon: 'more' },
   ] },
   { title: 'COMMUNITY', items: [
-    { path: '/communities', label: 'Communities', icon: 'users' },
     { path: '/rewards', label: 'Rewards Hub', icon: 'gift' },
     { action: 'story', label: 'Create story', icon: 'camera' }, { path: '/saved', label: 'Saved collections', icon: 'bookmark' },
   ] },
@@ -318,7 +316,6 @@ const sidebarGroups: { title: string; items: SidebarEntry[] }[] = [
     { path: '/verified', label: 'Verification', icon: 'shield' },
     { path: '/analytics', label: 'Creator analytics', icon: 'megaphone' },
     { path: '/ads', label: 'Ads manager', icon: 'megaphone' }, { path: '/settings', label: 'Content preferences', icon: 'heart' },
-    { path: '/business', label: 'My business', icon: 'building' },
   ] },
   { title: 'ACCOUNT', items: [
     { path: '/settings', label: 'Settings', icon: 'settings' },
@@ -3206,6 +3203,7 @@ export default function Page() {
   const [homeFeedMode, setHomeFeedMode] = useState<'newest' | 'trending' | 'following'>('newest');
   const [homeComposerText, setHomeComposerText] = useState('');
   const [homeEmojiOpen, setHomeEmojiOpen] = useState(false);
+  const [textOpen, setTextOpen] = useState(false);
   const [postUploadIntent, setPostUploadIntent] = useState<'image' | 'video' | null>(null);
   const [homeFollowingPosts, setHomeFollowingPosts] = useState<Post[]>([]);
   const [loadingHomeFollowing, setLoadingHomeFollowing] = useState(false);
@@ -4603,6 +4601,12 @@ if (!db) return;if (!db) return;
       // client has already persisted that token; updating root React state for
       // this event remounts state-bound media/effects without changing identity.
       if (event === 'TOKEN_REFRESHED' && !identityChanged) {
+        if (nextSession) window.setTimeout(() => void rememberAccountSession(nextSession), 0);
+        return;
+      }
+      // App par wapas aane par Supabase SIGNED_IN dobara bhejta hai; same user ho
+      // to kuch reset na karein, warna khula hua form/editor khatam ho jata hai.
+      if (event === 'SIGNED_IN' && !identityChanged) {
         if (nextSession) window.setTimeout(() => void rememberAccountSession(nextSession), 0);
         return;
       }
@@ -6533,7 +6537,6 @@ useEffect(() => {
         .filter((value): value is File => value instanceof File && value.size > 0);
       const draftMedia = postDraftToEdit?.media ?? [];
       const currentMediaUrls = editingPost ? (editingPost.media_urls?.length ? editingPost.media_urls : editingPost.media_url ? [editingPost.media_url] : []) : [];
-      if (!field('content')) throw new Error('Add a caption before publishing.');
       if (mediaFiles.length) {
         if (mediaFiles.length > 10) {
           setMessage('A post can contain up to 10 images.');
@@ -8767,13 +8770,11 @@ useEffect(() => {
         </div>
         <div className="top-actions">
           <button className="button button-outline button-small invite-button" onClick={() => void inviteFriends()}>↗ <span>Invite</span></button>
-        <button className="button create-button" onClick={() => { setAccountMenuOpen(false); setMenuOpen(open => !open); }}><Icon name="plus" /> <span>Create</span></button>
         <button type="button" className="icon-button top-message-button" aria-label="Open inbox" title="Inbox" onClick={() => navigate('/messages')}><Icon name="message" />{unreadConversationCount > 0 && <span className="top-action-badge">{unreadConversationCount}</span>}</button>
         <button type="button" className="icon-button top-notification-button" aria-label="Open notifications" title="Notifications" onClick={() => navigate('/notifications')}><Icon name="bell" />{unreadNotificationCount > 0 && <span className="top-action-badge">{unreadNotificationCount}</span>}</button>
           <button className="icon-button theme-button" aria-label="Toggle color theme" onClick={() => setDarkMode(!darkMode)}><Icon name={darkMode ? 'sun' : 'moon'} /></button>
           <button className="profile-trigger" aria-label="Open account menu" aria-expanded={accountMenuOpen} onClick={() => { setMenuOpen(false); setAccountMenuOpen(open => !open); }}><Avatar name={profile?.name ?? 'Member'} src={profile?.avatar_url} /></button>
         </div>
-        {menuOpen && <div className="create-menu card">{createOptions.map(option => <button key={option.kind} onClick={() => { setMenuOpen(false); if (option.kind === 'job') navigate('/jobs'); else setCreateKind(option.kind); }}>{option.label}</button>)}<button type="button" onClick={() => { setMenuOpen(false); setStudioOpen(true); }}>Creator Studio</button></div>}
         {accountMenuOpen && <div className="account-menu card">
           <button type="button" className="account-menu-current" aria-label="Visit your profile" onClick={() => { setAccountMenuOpen(false); navigate('/profile'); }}><Avatar name={profile?.name ?? 'Member'} src={profile?.avatar_url} /><span><strong>{profile?.name ?? 'Your account'}</strong><small>@{profile?.username || 'member'} · Active</small></span></button>
           <button onClick={() => openAccountManager('login')}>Switch accounts{deviceAccounts.length ? ` (${deviceAccounts.length})` : ''}</button>
@@ -8817,11 +8818,10 @@ useEffect(() => {
                   return sidebarCollapsed ? <Tooltip key={navKey} label={item.label}>{navButton}</Tooltip> : navButton;
                 })}
                 {group.title === 'MAIN' && sidebarCreateOpen && <div className="sidebar-create-menu" aria-label="Create menu">
-                  <button type="button" onClick={() => { setSidebarCreateOpen(false); setSidebarOpen(false); setStudioOpen(true); }}><Icon name="camera" /><span>Creator Studio</span></button>
                   <button type="button" onClick={() => openSidebarCreate('post')}><Icon name="plus" /><span>Create post</span></button>
                   <button type="button" onClick={() => openSidebarCreate('post')}><Icon name="clapperboard" /><span>Upload reel / video</span></button>
                   <button type="button" onClick={() => openSidebarCreate('story')}><Icon name="camera" /><span>Create story</span></button>
-                  <button type="button" onClick={() => openSidebarCreate('post')}><Icon name="message" /><span>Text post</span></button>
+                  <button type="button" onClick={() => { setSidebarCreateOpen(false); setSidebarOpen(false); setTextOpen(true); }}><Icon name="message" /><span>Text post</span></button>
                   {createOptions.filter(option => !['post', 'story'].includes(option.kind)).map(option => <button type="button" key={option.kind} onClick={() => openSidebarCreate(option.kind)}><Icon name={option.kind === 'job' ? 'briefcase' : option.kind === 'service' ? 'life-buoy' : option.kind === 'product' ? 'shopping-bag' : 'plus'} /><span>{option.label}</span></button>)}
                 </div>}
               </div> : null;
@@ -8848,7 +8848,6 @@ useEffect(() => {
         <main className="main-content" key={currentPath}>
           <div className="page-heading">
             <div><p className="eyebrow">TRELQO TECH</p><h1>{currentSection}</h1></div>
-            {!['/settings', '/messages', '/marketplace', '/services', '/jobs', '/notifications', '/verified', '/admin'].includes(currentPath) && <button className="button" onClick={() => setCreateKind(defaultCreateKind)}>＋ Create</button>}
           </div>
           {message && !createKind && <p role="status" className="status-message">{message}</p>}
           {loading && <p className="muted loading-message">Syncing your workspace…</p>}
@@ -9627,17 +9626,6 @@ useEffect(() => {
                   }}>{mode[0].toUpperCase() + mode.slice(1)}</button>)}
                   <span className="home-feed-tab-indicator" style={{ transform: `translateX(${(['newest', 'trending', 'following'] as const).indexOf(homeFeedMode) * 100}%)` }} aria-hidden="true" />
                 </nav>}
-                {currentPath === '/' && <AppForm className="card home-post-composer" onSubmit={event => { event.preventDefault(); setPostUploadIntent(null); setCreateKind('post'); }}>
-                  <Avatar name={profile?.name ?? 'Member'} src={profile?.avatar_url} size="large" />
-                  <div className="home-composer-main"><FormTextarea value={homeComposerText} onChange={event => setHomeComposerText(event.target.value)} maxLength={3000} rows={2} placeholder="What are you working on today?" aria-label="Post caption" />
-                    <div className="home-composer-actions"><div className="home-composer-tools"><button type="button" className="home-composer-tool" onClick={() => { setPostUploadIntent('image'); setCreateKind('post'); }}><Icon name="camera" size={18} />Image</button><button type="button" className="home-composer-tool" onClick={() => { setPostUploadIntent('video'); setCreateKind('post'); }}><Icon name="clapperboard" size={18} />Video</button>{db && <PollCreate db={db} text={homeComposerText} />}<div className="home-emoji-wrap"><button type="button" className="home-composer-tool" aria-expanded={homeEmojiOpen} onClick={() => setHomeEmojiOpen(open => !open)}>☺ Emoji</button>{homeEmojiOpen && <div className="home-emoji-menu" role="group" aria-label="Choose an emoji">{['🙂', '❤️', '🎉', '🔥', '💡', '🙌'].map(emoji => <button type="button" key={emoji} onClick={() => { setHomeComposerText(current => `${current}${current && !current.endsWith(' ') ? ' ' : ''}${emoji}`); setHomeEmojiOpen(false); }}>{emoji}</button>)}</div>}</div></div><button type="submit" className="button home-post-button">Post</button></div>
-                  </div>
-                </AppForm>}
-                {currentPath === '/' && db && <RecentJoineesRail db={db} userId={session.user.id} following={following} pending={pendingFollowTargets} busyIds={followBusyIds} onProfile={openProfile} onFollow={person => {
-                  setProfilesById(current => ({ ...current, [person.id]: { ...(current[person.id] ?? emptyProfile(person.id)), id: person.id, username: person.username, name: person.name, avatar_url: person.avatar_url, is_private: person.is_private } }));
-                  setProfileStats(current => ({ ...current, [person.id]: current[person.id] ?? { followers: person.follower_count, following: 0, posts: 0, reels: 0 } }));
-                  void toggleFollow(person.id, person.is_private);
-                }} />}
                 {currentPath === '/' && <div className="card story-rail" aria-label="Stories and statuses">
                   <button type="button" className="story-add" onClick={() => setCreateKind('story')} aria-label="Add a story or status">
                     <span className="story-avatar"><Avatar name={profile?.name ?? 'You'} src={profile?.avatar_url} /><span className="story-add-plus">＋</span></span>
@@ -9653,6 +9641,17 @@ useEffect(() => {
                   })}
                   {!stories.length && <span className="muted tiny story-empty">Stories and statuses disappear after 24 hours.</span>}
                 </div>}
+                {currentPath === '/' && <AppForm className="card home-post-composer" onSubmit={event => { event.preventDefault(); setPostUploadIntent(null); setCreateKind('post'); }}>
+                  <Avatar name={profile?.name ?? 'Member'} src={profile?.avatar_url} size="large" />
+                  <div className="home-composer-main"><FormTextarea value={homeComposerText} onChange={event => setHomeComposerText(event.target.value)} maxLength={3000} rows={2} placeholder="What are you working on today?" aria-label="Post caption" />
+                    <div className="home-composer-actions"><div className="home-composer-tools"><button type="button" className="home-composer-tool" onClick={() => { setPostUploadIntent('image'); setCreateKind('post'); }}><Icon name="camera" size={18} />Image</button><button type="button" className="home-composer-tool" onClick={() => { setPostUploadIntent('video'); setCreateKind('post'); }}><Icon name="clapperboard" size={18} />Video</button><button type="button" className="home-composer-tool" onClick={() => setTextOpen(true)}>📝 Text</button>{db && <PollCreate db={db} text={homeComposerText} />}<div className="home-emoji-wrap"><button type="button" className="home-composer-tool" aria-expanded={homeEmojiOpen} onClick={() => setHomeEmojiOpen(open => !open)}>☺ Emoji</button>{homeEmojiOpen && <div className="home-emoji-menu" role="group" aria-label="Choose an emoji">{['🙂', '❤️', '🎉', '🔥', '💡', '🙌'].map(emoji => <button type="button" key={emoji} onClick={() => { setHomeComposerText(current => `${current}${current && !current.endsWith(' ') ? ' ' : ''}${emoji}`); setHomeEmojiOpen(false); }}>{emoji}</button>)}</div>}</div></div><button type="submit" className="button home-post-button">Post</button></div>
+                  </div>
+                </AppForm>}
+                {currentPath === '/' && db && <RecentJoineesRail db={db} userId={session.user.id} following={following} pending={pendingFollowTargets} busyIds={followBusyIds} onProfile={openProfile} onFollow={person => {
+                  setProfilesById(current => ({ ...current, [person.id]: { ...(current[person.id] ?? emptyProfile(person.id)), id: person.id, username: person.username, name: person.name, avatar_url: person.avatar_url, is_private: person.is_private } }));
+                  setProfileStats(current => ({ ...current, [person.id]: current[person.id] ?? { followers: person.follower_count, following: 0, posts: 0, reels: 0 } }));
+                  void toggleFollow(person.id, person.is_private);
+                }} />}
                 {currentPath === '/explore' && <section className="explore-reels" aria-label="Explore reels">
                   <button type="button" className="explore-search-trigger" onClick={() => { setExploreSearchOpen(true); window.setTimeout(() => exploreSearchInputRef.current?.focus(), 0); }}><Icon name="search"/><span>{search || 'Search reels, people or topics'}</span></button>
                   <div className="explore-reel-grid">
@@ -9896,6 +9895,7 @@ useEffect(() => {
         onClose={() => setStudioOpen(false)}
         onPublished={() => { window.location.reload(); }}
       />}
+      {textOpen && db && session && <TextPost db={db} userId={session.user.id} onClose={() => setTextOpen(false)} />}
       {createKind && <CreateDialog kind={createKind} busy={busy} message={message} sharedReel={storyReelPost} editingPost={editingPost} initialDraft={postDraftToEdit} initialStep={postEditorStep} initialContent={homeComposerText} uploadIntent={postUploadIntent} onSavePostDraft={savePostDraft} onClearMessage={clearMessage} onClose={() => { setCreateKind(null); setPostUploadIntent(null); setStoryReelPost(null); setEditingPost(null); setPostDraftToEdit(null); setPostEditorStep(0); }} onSubmit={event => void submitCreate(event)} />}
       {reportRequest && <ReportDialog targetType={reportRequest.targetType} onClose={() => setReportRequest(null)} onSubmit={async (category, subcategory, explanation) => {
         if (!db || !session) return;
@@ -10059,7 +10059,7 @@ function SearchResultsSection({
 }) {
   const tabs: { id: SearchTab; label: string }[] = [
     { id: 'top', label: 'Top' }, { id: 'people', label: 'People' }, { id: 'posts', label: 'Posts' },
-    { id: 'reels', label: 'Reels' }, { id: 'hashtags', label: 'Hashtags' }, { id: 'communities', label: 'Communities' },
+    { id: 'reels', label: 'Reels' }, { id: 'hashtags', label: 'Hashtags' }, 
     { id: 'marketplace', label: 'Marketplace' }, { id: 'services', label: 'Services' },
   ];
   const [tab, setTab] = useState<SearchTab>('top');
