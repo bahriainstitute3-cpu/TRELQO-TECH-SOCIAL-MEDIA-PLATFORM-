@@ -1,4 +1,5 @@
 'use client';
+import { BusinessNavButton } from '../components/BusinessNavButton';
 import { DailyLimit, CollabLine, CollabPicker, inviteCollaborators, MentionField } from '../components/Social';
 import { ProfileCompletion, ProfileDetailsEditor } from '../components/ProfileAbout';
 import MediaEditor from '../components/studio/MediaEditor';
@@ -8878,6 +8879,7 @@ useEffect(() => {
                 </div>}
               </div> : null;
             })}
+            <BusinessNavButton db={db} userId={session.user.id} />
           </nav>
           {sidebarMoreOpen && <div className="sidebar-more-menu card" role="menu" aria-label="More navigation options">
             <button type="button" role="menuitem" onClick={() => { setSidebarMoreOpen(false); navigate('/settings'); }}><Icon name="settings"/><span>Settings</span></button>

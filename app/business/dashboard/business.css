@@ -1,0 +1,16 @@
+.biz{max-width:760px;margin:auto;padding:24px 16px;color:#fff;min-height:100vh}
+html:has(.biz),body:has(.biz){background:#050b18}
+.biz a{color:#4da3ff}.biz section{background:#0b1630;border:1px solid #1d2f57;border-radius:12px;padding:16px;margin:16px 0}
+.biz label{display:block;margin:12px 0}.biz input,.biz textarea{display:block;width:100%;box-sizing:border-box;padding:10px;background:#000;color:#fff;border:1px solid #2a4375;border-radius:8px}
+.biz .check input{display:inline;width:auto;margin-right:8px}
+.biz button{padding:10px 16px;border-radius:8px;border:1px solid #2a4375;background:transparent;color:#fff;cursor:pointer}.biz button.main{background:#1677ff}
+.biz .row,.biz .item{display:flex;gap:8px;justify-content:space-between;align-items:center;margin-top:12px;flex-wrap:wrap}
+.biz .note{border-left:3px solid #1677ff;padding-left:10px}
+.biz select{padding:10px;margin:8px 0;background:#000;color:#fff;border:1px solid #2a4375;border-radius:8px}.biz label select{display:block;width:100%}.biz .item{border-top:1px solid #1d2f57;padding-top:10px;overflow-wrap:anywhere}
+.biz{max-width:1100px}.biz h1{font-size:28px;border-bottom:1px solid #1d2f57;padding-bottom:16px}
+.biz section{box-shadow:0 12px 32px #0006;padding:24px}.biz fieldset,.biz .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:4px 16px}
+.biz .wide{grid-column:1/-1}.biz textarea{min-height:110px}.biz input:focus,.biz textarea:focus,.biz select:focus,.biz button:focus-visible{outline:2px solid #1677ff}
+.biz .shell{display:grid;grid-template-columns:200px minmax(0,1fr);gap:20px;align-items:start}
+.biz .side{display:flex;flex-direction:column;gap:4px;margin-top:16px}.biz .side button{text-align:left;border-color:transparent}.biz .side button.main{border-color:#1677ff}
+.biz .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}.biz .stat{border:1px solid #2a4375;border-top:3px solid #1677ff;border-radius:10px;padding:16px;background:#000}.biz .stat strong{display:block;font-size:32px}
+@media(max-width:720px){.biz .shell{display:block}.biz .side{flex-direction:row;overflow-x:auto}.biz .side button{white-space:nowrap}}

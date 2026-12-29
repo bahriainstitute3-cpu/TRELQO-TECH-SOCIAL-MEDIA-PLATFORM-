@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { VerifiedActivityAdmin } from './VerifiedActivityAdmin';
 import { AdminScreenTime } from './AdminScreenTime';
+import { ListingReviewAdmin } from './ListingReviewAdmin';
+import { BusinessApplicationsAdmin } from './BusinessApplicationsAdmin';
 import { VerificationApplicationsAdmin } from './VerificationApplicationsAdmin';
 import { AdminPerson } from './AdminPerson';
 import { SupportCenter } from './SupportCenter';
@@ -58,7 +60,7 @@ type AdminAdCampaign = {
   rejection_reason: string | null;
 };
 
-type AdminTab = 'overview' | 'users' | 'verified' | 'verification-applications' | 'screen-time' | 'orders' | 'bookings' | 'applications' | 'ads' | 'reports' | 'support' | 'logs' | 'rewards' | 'new-year-countdown';
+type AdminTab = 'listings' | 'business' | 'overview' | 'users' | 'verified' | 'verification-applications' | 'screen-time' | 'orders' | 'bookings' | 'applications' | 'ads' | 'reports' | 'support' | 'logs' | 'rewards' | 'new-year-countdown';
 
 type Props = {
   db: SupabaseClient;
@@ -378,6 +380,8 @@ export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
           ['users', `Users (${users.length})`],
           ['verified', 'Verified Activity'],
           ['verification-applications', 'Verification applications'],
+          ['business', 'Business applications'],
+          ['listings', 'Pending listings'],
           ['screen-time', 'User Analytics · Screen Time'],
           ['orders', `Orders (${orders.length})`],
           ['bookings', `Bookings (${bookings.length})`],
@@ -462,6 +466,8 @@ export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
       )}
 
       {tab === 'verified' && <VerifiedActivityAdmin db={db} onNotify={onNotify} />}
+      {tab === 'listings' && <ListingReviewAdmin db={db} onNotify={onNotify} />}
+      {tab === 'business' && <BusinessApplicationsAdmin db={db} onNotify={onNotify} />}
       {tab === 'verification-applications' && <VerificationApplicationsAdmin db={db} onNotify={onNotify} onOpenProfile={onOpenProfile} />}
       {tab === 'screen-time' && <AdminScreenTime db={db} />}
       {tab === 'support' && adminId && <SupportCenter db={db} userId={adminId} isAdmin onOpenProfile={onOpenProfile} />}
