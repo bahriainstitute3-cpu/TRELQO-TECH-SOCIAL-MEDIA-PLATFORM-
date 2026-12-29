@@ -22,7 +22,7 @@ export function ProfileCompletion({ db, userId, own, profile, onEdit }: { db: Su
     return () => { live = false; window.removeEventListener('trelqo:profile-details-saved', refresh); };
   }, [db, userId, own]);
   if (!own || !data) return null;
-  const done = [Boolean(profile.avatar_url), Boolean(profile.cover_url), Boolean(profile.name?.trim()), Boolean(profile.username?.trim()), Boolean(profile.bio?.trim()), Boolean(profile.location?.trim()), Boolean(profile.website?.trim()), Boolean(data.interests.trim()), Boolean(data.education.trim()), Boolean(data.profession.trim()), Boolean([profile.instagram_url, profile.linkedin_url, profile.youtube_url, ...(profile.links ?? [])].some(value => value?.trim()))];
+  const done = [Boolean(profile.avatar_url), Boolean(profile.cover_url), Boolean(profile.name?.trim()), Boolean(profile.username?.trim()), Boolean(profile.bio?.trim()), Boolean(profile.location?.trim()), Boolean(profile.website?.trim() || profile.links?.length), Boolean(data.interests.trim()), Boolean(data.education.trim()), Boolean(data.profession.trim()), Boolean([profile.instagram_url, profile.linkedin_url, profile.youtube_url, ...(profile.links ?? [])].some(value => value?.trim()))];
   const weights = [12, 8, 10, 10, 12, 8, 8, 8, 8, 8, 8];
   const percent = done.reduce((sum, isDone, index) => sum + (isDone ? weights[index] : 0), 0);
   if (percent >= 100) return null;

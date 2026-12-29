@@ -1,6 +1,10 @@
 'use client';
 import { DailyLimit, CollabLine, CollabPicker, inviteCollaborators, MentionField } from '../components/Social';
 import { ProfileCompletion, ProfileDetailsEditor } from '../components/ProfileAbout';
+import { VerifiedSeal } from '../components/VerifiedSeal';
+import { ProfileCategory } from '../components/ProfileCategory';
+import { ProfileLinksEditor, ProfileLinksView } from '../components/ProfileLinks';
+import { profileLinkLimit, readProfileLinks, serializeProfileLink, toSafeUrl } from '../lib/profile-links';
 import MediaEditor from '../components/studio/MediaEditor';
 import { PostPoll, PollCreate } from '../components/PostPoll';
 import TextPost from '../components/TextPost';
@@ -1023,7 +1027,7 @@ function RecentJoineesRail({ db, userId, following, pending, busyIds, onFollow, 
 
 function VerifiedMark({ badge, rewardBadge }: { badge?: Profile['verification_badge']; rewardBadge?: Profile['reward_badge'] }) {
   const title = badge ? `${badge[0].toUpperCase()}${badge.slice(1)} verified` : '';
-  return <>{badge && <span className={`verified-badge verified-${badge}`} role="img" aria-label={title} title={title}>✓</span>}{rewardBadge === 'diamond' && <span className="verified-badge verified-diamond-reward" role="img" aria-label="Diamond collectible reward badge; not identity verification" title="Diamond collectible reward">◆</span>}</>;
+  return <>{badge && <VerifiedSeal colour={badge} title={title} />}{rewardBadge === 'diamond' && <span className="verified-badge verified-diamond-reward" role="img" aria-label="Diamond collectible reward badge; not identity verification" title="Diamond collectible reward">◆</span>}</>;
 }
 
 function CaptionWithHashtags({ content, onHashtag }: { content: string; onHashtag?: (tag: string) => void }) {
@@ -5060,7 +5064,7 @@ if (!db) return;if (!db) return;
     if (!db || !session || !targetId || profilesById[targetId] || missingProfileIdsRef.current.has(targetId)) return;
     let active = true;
     void db.from('profiles')
-      .select('id,username,name,headline,bio,skills,location,is_private,avatar_url,cover_url,website,instagram_url,linkedin_url,youtube_url,links,message_privacy')
+      .select('id,username,name,headline,bio,skills,location,is_private,avatar_url,cover_url,website,instagram_url,linkedin_url,youtube_url,links,message_privacy,verification_badge,reward_badge')
       .eq('id', targetId)
       .maybeSingle()
       .then(({ data, error }) => {
@@ -8260,31 +8264,31 @@ useEffect(() => {
       setProfileSaving(false);
       return;
     }
-    const rawLinks = String(form.get('links') ?? '').split(/\r?\n/).map(value => value.trim()).filter(Boolean);
-    const links = rawLinks.map(normalizeLink);
-    const socialValues = {
-      website: String(form.get('website') ?? '').trim(),
-      instagram_url: String(form.get('instagram_url') ?? '').trim(),
-      linkedin_url: String(form.get('linkedin_url') ?? '').trim(),
-      youtube_url: String(form.get('youtube_url') ?? '').trim(),
-    };
+    const linkUrls = form.getAll('link_url').map(value => String(value).trim());
+    const linkTitles = form.getAll('link_title').map(value => String(value).trim());
+    const filledLinks = linkUrls.map((url, index) => ({ url, title: linkTitles[index] ?? '' })).filter(link => link.url || link.title);
+    const links: string[] = [];
+    for (const link of filledLinks) {
+      const url = toSafeUrl(link.url);
+      if (!url) {
+        setMessage('Enter a valid URL for every link, such as https://example.com.');
+        setProfileSaving(false);
+        return;
+      }
+      links.push(serializeProfileLink({ url, title: link.title }));
+    }
+    const linkLimit = profileLinkLimit(profile);
+    if (links.length > linkLimit) {
+      setMessage(linkLimit === 1 ? 'Only 1 link is allowed. Verified accounts can add up to 5.' : `You can add up to ${linkLimit} links.`);
+      setProfileSaving(false);
+      return;
+    }
     const username = String(form.get('username') ?? '').trim().toLowerCase();
     if (!/^[a-z0-9_]{3,30}$/.test(username)) {
       setMessage('Username must be 3–30 characters using lowercase letters, numbers or underscores.');
       setProfileSaving(false);
       return;
     }
-    const socials = Object.fromEntries(
-      Object.entries(socialValues).map(([key, value]) => [key, normalizeLink(value)]),
-    ) as Record<keyof typeof socialValues, string | null>;
-    const invalidSocial = Object.entries(socialValues).some(([key, value]) =>
-      Boolean(value && !socials[key as keyof typeof socials]));
-    if (links.some(link => link === null) || invalidSocial) {
-      setMessage('Enter valid links starting with a website address, such as https://example.com.');
-      setProfileSaving(false);
-      return;
-    }
-
     const oldAvatarBucket = storageBucketFromUrl(profile?.avatar_url ?? null);
     const oldAvatarPath = oldAvatarBucket ? storagePathFromPublicUrl(profile?.avatar_url ?? null, oldAvatarBucket) : null;
     const oldCoverBucket = storageBucketFromUrl(profile?.cover_url ?? null);
@@ -8340,11 +8344,11 @@ useEffect(() => {
       city: String(form.get('city') ?? '').trim(),
       avatar_url: avatarResult.url,
       cover_url: coverResult.url,
-      website: socials.website || '',
-      instagram_url: socials.instagram_url || '',
-      linkedin_url: socials.linkedin_url || '',
-      youtube_url: socials.youtube_url || '',
-      links: links.filter((link): link is string => Boolean(link)),
+      website: '',
+      instagram_url: '',
+      linkedin_url: '',
+      youtube_url: '',
+      links,
       updated_at: new Date().toISOString(),
     };
     const { error } = await db.from('profiles').update(updated).eq('id', session.user.id).select('id').single();
@@ -8780,16 +8784,7 @@ useEffect(() => {
   const viewedStats = profileStats[viewedProfileId] ?? { followers: 0, following: 0, posts: 0, reels: 0 };
   const profileGridPosts = profileItems;
   const selectedProfilePost = [...posts, ...profileItems, ...(searchResultPost ? [searchResultPost] : [])].find(post => post.id === profilePostId);
-  const viewedProfileLinks: [string, string][] = viewedProfile ? [
-    ['Website', viewedProfile.website],
-    ['Instagram', viewedProfile.instagram_url],
-    ['LinkedIn', viewedProfile.linkedin_url],
-    ['YouTube', viewedProfile.youtube_url],
-    ...(Array.isArray(viewedProfile.links) ? viewedProfile.links : []).map((link, index) => [`Link ${index + 1}`, link] as [string, string]),
-  ].flatMap(([label, value]) => {
-    const normalized = normalizeLink(value);
-    return normalized ? [[label, normalized] as [string, string]] : [];
-  }) : [];
+  const viewedProfileLinks = readProfileLinks(viewedProfile).slice(0, profileLinkLimit(viewedProfile));
   const storyOwnerIds = [...new Set(stories.map(story => story.owner))];
   const activeStory = stories[storyViewerIndex];
 
@@ -9011,51 +9006,50 @@ useEffect(() => {
               {profileFromReels && <button type="button" className="return-to-reel-button" onClick={returnToReelFromProfile} aria-label="Back to the reel">← Back to reel</button>}
               {viewedProfile ? (
                 <>
-                  <article className={`card public-profile ${viewedCosmetics.includes('profile_background_options') ? 'reward-background' : ''} ${viewedCosmetics.includes('profile_banner') ? 'reward-banner' : ''} ${viewedCosmetics.includes('profile_personalization') ? 'reward-personalized' : ''}`}>
-                    <div className={`profile-cover ${viewedProfile.cover_url ? 'has-cover' : ''}`}>
-                      {viewedProfile.cover_url && <SignedImage src={viewedProfile.cover_url} alt="" />}
+                  <article className={`card public-profile tt-profile ${viewedCosmetics.includes('profile_background_options') ? 'reward-background' : ''} ${viewedCosmetics.includes('profile_banner') ? 'reward-banner' : ''} ${viewedCosmetics.includes('profile_personalization') ? 'reward-personalized' : ''}`}>
+                    {viewedProfile.cover_url && <div className="tt-cover profile-cover has-cover"><SignedImage src={viewedProfile.cover_url} alt="" /></div>}
+                    <div className="tt-avatar"><Avatar name={viewedProfile.name} src={viewedProfile.avatar_url} size="large" className={viewedCosmetics.includes('animated_border') ? 'reward-animated-border' : viewedCosmetics.includes('profile_frame') ? 'reward-profile-frame-active' : ''} /></div>
+                    <h2 className={`tt-name profile-verified-name ${viewedCosmetics.includes('neon_username') ? 'reward-neon-name' : ''}`}>{viewedProfile.name} <VerifiedMark badge={viewedProfile.verification_badge} rewardBadge={viewedProfile.reward_badge} />{viewedCosmetics.includes('profile_decoration') && <span className="reward-decoration" aria-label="Profile decoration reward">✦</span>}</h2>
+                    <p className="tt-handle">@{viewedProfile.username}</p>
+                    {viewingOwnProfile && viewedProfile.is_private && <span className="account-privacy-pill">Private account</span>}
+                    <div className="tt-stats">
+                      <span><strong>{viewedStats.posts}</strong><small>posts</small></span>
+                      <button type="button" onClick={() => void showConnections('followers', viewedProfile.id)}><strong>{viewedStats.followers}</strong><small>followers</small></button>
+                      <button type="button" onClick={() => void showConnections('following', viewedProfile.id)}><strong>{viewedStats.following}</strong><small>following</small></button>
+                      <TotalLikes db={db} userId={viewedProfile.id} />
                     </div>
-                    <div className="public-profile-body">
-                      <div className="row profile-heading-row">
-                        <Avatar name={viewedProfile.name} src={viewedProfile.avatar_url} size="large" className={viewedCosmetics.includes('animated_border') ? 'reward-animated-border' : viewedCosmetics.includes('profile_frame') ? 'reward-profile-frame-active' : ''} />
-                        <div className="grow">
-                          <h2 className={`profile-verified-name ${viewedCosmetics.includes('neon_username') ? 'reward-neon-name' : ''}`}>{viewedProfile.name} <VerifiedMark badge={viewedProfile.verification_badge} rewardBadge={viewedProfile.reward_badge} />{viewedCosmetics.includes('profile_decoration') && <span className="reward-decoration" aria-label="Profile decoration reward">✦</span>}</h2>
-                          <p className="muted small">@{viewedProfile.username}</p>
-                          {viewingOwnProfile && viewedProfile.is_private && <span className="account-privacy-pill">Private account</span>}
-                          <p className="muted tiny profile-view-count">◉ {profileViewCounts[viewedProfileId] ?? 0} profile visits</p>
-                          {viewedProfile.headline && <p className="muted">{viewedProfile.headline}</p>}
-                          <div className="profile-counts">
-                            <span><strong>{viewedStats.posts}</strong><small>posts</small></span>
-                            <button onClick={() => void showConnections('followers', viewedProfile.id)}><strong>{viewedStats.followers}</strong><small>followers</small></button>
-                            <button onClick={() => void showConnections('following', viewedProfile.id)}><strong>{viewedStats.following}</strong><small>following</small></button>
-                            <TotalLikes db={db} userId={viewedProfile.id} />
-                          </div>
-                        </div>
-                        {viewingOwnProfile
-                          ? <div className="row profile-actions">
-                            <button type="button" className="button profile-primary-action" onClick={() => openProfileField('name')}>Edit profile</button>
-                            <button type="button" className="button button-outline profile-secondary-action" onClick={() => void shareProfile(viewedProfile.id, viewedProfile.name)}>Share profile</button>
-                            <button type="button" aria-label="Switch account" title="Switch account" className="icon-button profile-settings-button profile-switch-button" onClick={() => openAccountManager('login')}><Icon name="users" /></button>
-                            <button aria-label="Account settings" title="Settings" className="icon-button profile-settings-button" onClick={() => navigate('/settings')}><Icon name="settings" /></button>
-                          </div>
-                          : <div className="row profile-public-actions">
-                            <button className="button profile-primary-action" disabled={followBusyIds.has(viewedProfile.id)} onClick={() => void toggleFollow(viewedProfile.id)}>
-                              {followBusyIds.has(viewedProfile.id) ? 'Saving…' : following.has(viewedProfile.id) ? 'Following' : pendingFollowTargets.has(viewedProfile.id) ? 'Requested' : 'Follow'}
-                            </button>
-                            <button className="button button-outline profile-secondary-action" onClick={() => void shareProfile(viewedProfile.id, viewedProfile.name)}>Share</button>
-                            <button className="button button-outline profile-secondary-action" disabled={messageBusy} onClick={() => void startConversation(viewedProfile.id)}>{messageBusy ? 'Opening…' : 'Message'}</button>
-                            <details className="profile-more"><summary aria-label="More options">⋯</summary><div><button className="text-button danger" onClick={() => void reportEntity('user', viewedProfile.id, viewedProfile.id)}>Report</button>
-                            <button className="text-button danger" onClick={() => void blockUser(viewedProfile.id)}>Block</button></div></details>
-                          </div>}
+                    <div className="tt-card">
+                      <div>
+                        <div><h3>{viewedProfileLinks.length > 1 ? 'Links' : 'Website'}</h3>{viewedProfileLinks.length ? <ProfileLinksView key={viewedProfile.id} links={viewedProfileLinks} /> : <p className="muted">No link yet</p>}</div>
+                        <ProfileCategory db={db} userId={viewedProfile.id} />
                       </div>
-                      {viewedProfile.location && <p className="muted small profile-location">{viewedProfile.location}</p>}
-                      {viewedProfile.bio && <p className="profile-bio">{viewedProfile.bio}</p>}
-                      {typeof viewedProfile.skills === 'string' && viewedProfile.skills.trim() && <div className="profile-skills">{viewedProfile.skills.split(',').map(skill => <span className="tag" key={skill}>{skill.trim()}</span>)}</div>}
-                      {!!viewedProfileLinks.length && <div className="profile-links">{viewedProfileLinks.map(([label, link]) => (
-                        <a key={`${label}-${link}`} href={safeLink(link) ?? undefined} target="_blank" rel="noopener noreferrer">{label} ↗</a>
-                      ))}</div>}
-                      {viewingOwnProfile && <div className="profile-quick-links"><button type="button" className="button button-outline" onClick={() => navigate('/leaderboard')}><Icon name="trophy"/>Leaderboard</button><button type="button" className="button button-outline profile-notification-link" onClick={() => navigate('/notifications')}><Icon name="bell"/>Notifications{unreadNotificationCount > 0 && <span className="profile-notification-count">{unreadNotificationCount}</span>}</button></div>}
+                      <div>
+                        <div><h3>Description</h3><p>{viewedProfile.headline || viewedProfile.bio || <span className="muted">No description yet</span>}</p></div>
+                        {viewedProfile.location && <p className="tt-meta"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M12 21s7-6 7-11a7 7 0 0 0-14 0c0 5 7 11 7 11z" /><circle cx="12" cy="10" r="2.5" /></svg>{viewedProfile.location}</p>}
+                      </div>
                     </div>
+                    {viewingOwnProfile
+                      ? <div className="tt-actions">
+                        <button type="button" className="button profile-primary-action" onClick={() => openProfileField('name')}>✎ Edit profile</button>
+                        <button type="button" className="button button-outline" onClick={() => void shareProfile(viewedProfile.id, viewedProfile.name)}>↪ Share profile</button>
+                        <button type="button" aria-label="Switch account" title="Switch account" className="icon-button tt-corner tt-corner-left" onClick={() => openAccountManager('login')}><Icon name="users" /></button>
+                        <button type="button" aria-label="Account settings" title="Settings" className="icon-button tt-corner tt-corner-right" onClick={() => navigate('/settings')}><Icon name="settings" /></button>
+                      </div>
+                      : <div className="tt-actions">
+                        <button type="button" className="button profile-primary-action" disabled={followBusyIds.has(viewedProfile.id)} onClick={() => void toggleFollow(viewedProfile.id)}>
+                          {followBusyIds.has(viewedProfile.id) ? 'Saving…' : following.has(viewedProfile.id) ? 'Following' : pendingFollowTargets.has(viewedProfile.id) ? 'Requested' : 'Follow'}
+                        </button>
+                        <button type="button" className="button button-outline" disabled={messageBusy} onClick={() => void startConversation(viewedProfile.id)}>{messageBusy ? 'Opening…' : 'Message'}</button>
+                        <button type="button" className="button button-outline" onClick={() => void shareProfile(viewedProfile.id, viewedProfile.name)}>Share</button>
+                        <details className="profile-more"><summary aria-label="More options">⋯</summary><div><button className="text-button danger" onClick={() => void reportEntity('user', viewedProfile.id, viewedProfile.id)}>Report</button>
+                        <button className="text-button danger" onClick={() => void blockUser(viewedProfile.id)}>Block</button></div></details>
+                      </div>}
+                    <div className="tt-about">
+                      {viewedProfile.headline && viewedProfile.bio && <p>{viewedProfile.bio}</p>}
+                      {typeof viewedProfile.skills === 'string' && viewedProfile.skills.trim() && <div className="tt-tags">{viewedProfile.skills.split(',').map((skill, index) => <span className="tag" key={`${index}-${skill}`}>{skill.trim()}</span>)}</div>}
+                      <p className="muted tiny">◉ {profileViewCounts[viewedProfileId] ?? 0} profile visits</p>
+                    </div>
+                    {viewingOwnProfile && <div className="profile-quick-links"><button type="button" className="button button-outline" onClick={() => navigate('/leaderboard')}><Icon name="trophy"/>Leaderboard</button><button type="button" className="button button-outline profile-notification-link" onClick={() => navigate('/notifications')}><Icon name="bell"/>Notifications{unreadNotificationCount > 0 && <span className="profile-notification-count">{unreadNotificationCount}</span>}</button></div>}
                   </article>
                   <div className="profile-section-heading profile-tabs-heading">
                     <div className="profile-tabs" role="tablist" aria-label="Profile content">
@@ -9066,7 +9060,7 @@ useEffect(() => {
                         ['tagged', 'Tagged'],
                         ...(viewingOwnProfile ? [['saved', 'Saved']] : []),
                       ] as [ProfileTab, string][]).map(([tab, label]) => (
-                        <button key={tab} role="tab" aria-selected={profileTab === tab} className={profileTab === tab ? 'profile-tab-active' : ''} onClick={() => setProfileTab(tab)}>{label}</button>
+                        <button key={tab} role="tab" aria-selected={profileTab === tab} className={profileTab === tab ? 'profile-tab-active' : ''} onClick={() => setProfileTab(tab)}><span aria-hidden="true">{({ posts: '▦', reels: '▶', reposted: '↻', tagged: '◎', saved: '★' } as Record<ProfileTab, string>)[tab]}</span>{label}</button>
                       ))}
                     </div>
                     {viewingOwnProfile && <button className="text-button" onClick={() => setCreateKind('post')}>＋ Create post</button>}
@@ -9192,13 +9186,7 @@ useEffect(() => {
                 <label className="field-label">City (for local discovery)<FormInput name="city" defaultValue={profile?.city ?? userCity} maxLength={80} placeholder="Lahore, Karachi, Islamabad…" /></label>
                 <label className="field-label">Bio<FormTextarea name="bio" defaultValue={profile?.bio ?? ''} rows={4} maxLength={1000} /></label>
                 <label className="field-label">Skills<FormInput name="skills" defaultValue={profile?.skills ?? ''} maxLength={300} placeholder="Design, sales, strategy…" /></label>
-                <div className="profile-edit-links">
-                  <label className="field-label">Website<FormInput name="website" type="text" inputMode="url" defaultValue={profile?.website ?? ''} placeholder="https://your-site.com" /></label>
-                  <label className="field-label">Instagram profile<FormInput name="instagram_url" type="text" inputMode="url" defaultValue={profile?.instagram_url ?? ''} placeholder="https://instagram.com/username" /></label>
-                  <label className="field-label">LinkedIn profile<FormInput name="linkedin_url" type="text" inputMode="url" defaultValue={profile?.linkedin_url ?? ''} placeholder="https://linkedin.com/in/username" /></label>
-                  <label className="field-label">YouTube channel<FormInput name="youtube_url" type="text" inputMode="url" defaultValue={profile?.youtube_url ?? ''} placeholder="https://youtube.com/@channel" /></label>
-                </div>
-                <label className="field-label">Other links, one URL per line<FormTextarea name="links" defaultValue={profile?.links.join('\n') ?? ''} rows={3} placeholder={'https://portfolio.example\nhttps://shop.example'} /></label>
+                <ProfileLinksEditor initial={readProfileLinks(profile)} limit={profileLinkLimit(profile)} />
                 <ProfileDetailsEditor db={db} userId={session.user.id} />
                 <button className="button self-start" disabled={profileSaving}>{profileSaving ? 'Saving profile…' : 'Save changes'}</button>
               </AppForm>

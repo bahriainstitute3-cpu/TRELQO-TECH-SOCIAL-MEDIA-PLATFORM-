@@ -7,3 +7,15 @@
 .verified-badge.verified-white { background: #fff; color: #111; border-color: #8b98a5; }
 .verified-badge.verified-red { background: #e5243b; color: #fff; }
 .verified-badge.verified-diamond-reward { background: linear-gradient(135deg, #7ee8fa, #6a5cff); color: #fff; }
+
+/* Scalloped seal: change --seal to recolour a badge, --tick for the check mark */
+.verified-seal { --seal: #0095f6; --tick: #fff; display: inline-block; flex: none; width: 1.05em; height: 1.05em; margin-left: 5px; vertical-align: -0.14em; }
+.verified-seal polygon { fill: var(--seal); }
+.verified-seal path { fill: none; stroke: var(--tick); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.verified-seal.verified-blue { --seal: #0095f6; }
+.verified-seal.verified-golden { --seal: #f5b301; }
+.verified-seal.verified-red { --seal: #e5243b; }
+.verified-seal.verified-silver { --seal: #aab4c0; --tick: #111; }
+.verified-seal.verified-white { --seal: #fff; --tick: #111; }
+.verified-seal.verified-black { --seal: #000; }
+.verified-seal.verified-black polygon { stroke: #8b98a5; stroke-width: .8; }
