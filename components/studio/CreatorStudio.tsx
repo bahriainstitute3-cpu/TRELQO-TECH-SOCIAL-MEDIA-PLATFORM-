@@ -460,6 +460,7 @@ export default function CreatorStudio({ db, userId, upload, onClose, onPublished
               {target !== 'story' && <select aria-label="Who can see it" value={project.visibility} onChange={event => { const visibility = event.target.value as Project['visibility']; setProject(current => ({ ...current, visibility })); }}>
                 <option value="public">Public</option><option value="private">Followers</option><option value="only_me">Only me</option>
               </select>}
+              {target !== 'story' && <label><input type="checkbox" checked={project.allowDownload !== false} onChange={event => { const allowDownload = event.target.checked; dirty.current = true; setProject(current => ({ ...current, allowDownload })); }} /> Allow downloads</label>}
               <button type="button" className="studio-button" onClick={() => void doExport()} disabled={!project.clips.length && !project.photoAssetId}>Export</button>
               <button type="button" className="studio-button primary" onClick={() => void doPublish()} disabled={!exported}>{failed ? 'Retry upload' : 'Publish'}</button>
             </div>

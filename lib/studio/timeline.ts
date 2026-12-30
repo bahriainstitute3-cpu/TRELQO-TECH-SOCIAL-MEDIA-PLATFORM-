@@ -24,6 +24,7 @@ export type Project = {
   voiceovers: Voiceover[];
   caption: string;
   visibility: 'public' | 'private' | 'only_me';
+  allowDownload?: boolean;
 };
 export type FilterName = 'none' | 'mono' | 'sepia' | 'warm' | 'cool' | 'vivid';
 

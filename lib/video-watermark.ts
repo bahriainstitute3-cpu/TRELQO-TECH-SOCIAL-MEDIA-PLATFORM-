@@ -47,68 +47,32 @@ function renderWatermarkedFrame(
   if (!ctx) throw new Error('This browser cannot draw the video watermark.');
   drawSource(ctx, width, height);
 
+  // The logo scales with the frame and is cropped to its artwork, so it stays clearly visible.
   const unit = Math.min(width, height);
-  const padding = Math.max(12, unit * 0.022);
-  const logoBox = Math.max(34, unit * 0.075);
-  const gap = Math.max(9, unit * 0.018);
-  const usernameSize = Math.max(12, unit * 0.025);
-  const idSize = Math.max(8, unit * 0.014);
-  const textX = padding + logoBox + gap;
-  const textWidth = Math.max(0, width - textX - padding * 2);
-  const font = '700 ' + usernameSize + 'px system-ui, sans-serif';
-  const idFont = '600 ' + idSize + 'px system-ui, sans-serif';
-  ctx.font = font;
-  const safeUsername = `@${username || 'qlipzagram'}`;
-  const safeId = accountId;
-  const contentWidth = Math.max(ctx.measureText(safeUsername).width, (ctx.font = idFont, ctx.measureText(safeId).width), ctx.measureText('QLIPZAGRAM ID').width);
-  const boxWidth = Math.min(width - padding * 2, textX + Math.min(textWidth, contentWidth) + padding);
-  const boxHeight = Math.max(logoBox, usernameSize * 1.25 + idSize * 2.8) + padding * 2;
-  const left = width - boxWidth - padding;
-  const top = height - boxHeight - padding;
-  const radius = Math.min(logoBox * 0.22, 12);
+  const padding = Math.max(8, unit * 0.03);
+  const crop = { x: logo.width * 0.025, y: logo.height * 0.035, width: logo.width * 0.915, height: logo.height * 0.945 };
+  const logoWidth = unit * 0.3;
+  const logoHeight = logoWidth * crop.height / crop.width;
+  const usernameSize = Math.max(12, unit * 0.032);
+  const idSize = Math.max(8, unit * 0.017);
+  const right = width - padding;
+  const idY = height - padding;
+  const usernameY = idY - idSize * 1.5;
+  const logoTop = usernameY - usernameSize * 1.4 - logoHeight;
 
   ctx.save();
-  ctx.shadowColor = 'rgba(0, 0, 0, .42)';
-  ctx.shadowBlur = Math.max(5, unit * 0.012);
-  ctx.fillStyle = 'rgba(12, 12, 14, .66)';
-  ctx.beginPath();
-  ctx.moveTo(left + radius, top);
-  ctx.arcTo(left + boxWidth, top, left + boxWidth, top + boxHeight, radius);
-  ctx.arcTo(left + boxWidth, top + boxHeight, left, top + boxHeight, radius);
-  ctx.arcTo(left, top + boxHeight, left, top, radius);
-  ctx.arcTo(left, top, left + boxWidth, top, radius);
-  ctx.closePath();
-  ctx.fill();
-  ctx.shadowColor = 'transparent';
-
-  const logoScale = Math.min(logoBox / logo.width, logoBox / logo.height);
-  const logoWidth = logo.width * logoScale;
-  const logoHeight = logo.height * logoScale;
-  ctx.drawImage(logo, left + padding + (logoBox - logoWidth) / 2, top + padding + (logoBox - logoHeight) / 2, logoWidth, logoHeight);
-
-  const availableTextWidth = Math.max(1, boxWidth - textX - padding);
-  const fitText = (text: string, requestedFont: string) => {
-    ctx.font = requestedFont;
-    if (ctx.measureText(text).width <= availableTextWidth) return text;
-    let result = text;
-    while (result.length > 4 && ctx.measureText(`${result}…`).width > availableTextWidth) result = result.slice(0, -1);
-    return `${result}…`;
-  };
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
+  // A dark glow keeps the silver logo readable on white or bright footage.
+  ctx.shadowColor = 'rgba(0, 0, 0, .85)';
+  ctx.shadowBlur = Math.max(6, unit * 0.018);
+  ctx.globalAlpha = 0.95;
+  ctx.drawImage(logo, crop.x, crop.y, crop.width, crop.height, right - logoWidth, logoTop, logoWidth, logoHeight);
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = '#fff';
-  ctx.font = font;
-  const fittedUsername = fitText(safeUsername, font);
-  ctx.fillText(fittedUsername, left + textX, top + padding + usernameSize * 0.65);
-  ctx.font = idFont;
-  ctx.fillStyle = 'rgba(255,255,255,.86)';
-  ctx.fillText('QLIPZAGRAM ID', left + textX, top + padding + usernameSize * 1.55);
-  let accountFontSize = idSize;
-  while (accountFontSize > 7 && ctx.measureText(safeId).width > availableTextWidth) {
-    accountFontSize = Math.max(7, accountFontSize - 0.5);
-    ctx.font = `600 ${accountFontSize}px system-ui, sans-serif`;
-  }
-  ctx.fillText(safeId, left + textX, top + padding + usernameSize * 1.55 + idSize * 1.35);
+  ctx.font = `700 ${usernameSize}px system-ui, sans-serif`;
+  ctx.fillText(`@${username || 'qlipzagram'}`, right, usernameY, width - padding * 2);
+  ctx.font = `600 ${idSize}px system-ui, sans-serif`;
+  ctx.fillText(`QLIPZAGRAM ID ${accountId}`, right, idY, width - padding * 2);
   ctx.restore();
   return canvas;
 }
@@ -199,6 +163,26 @@ async function recordWatermarkedVideo(
     video.removeAttribute('src');
     video.load();
     URL.revokeObjectURL(sourceUrl);
+  }
+}
+
+export async function watermarkImage(blob: Blob, creatorUsername: string, creatorId: string) {
+  // Animated GIFs would lose their animation on a canvas, so they are saved unchanged.
+  if (blob.type === 'image/gif') return { blob, extension: 'gif' };
+  const source = await createImageBitmap(blob);
+  let logo: ImageBitmap | null = null;
+  try {
+    logo = await loadWatermark();
+    const canvas = renderWatermarkedFrame(source.width, source.height, (ctx, width, height) => {
+      ctx.drawImage(source, 0, 0, width, height);
+    }, logo, creatorUsername, creatorId);
+    const type = blob.type === 'image/png' ? 'image/png' : 'image/jpeg';
+    const output = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, type, 0.95));
+    if (!output) throw new Error('The photo could not be prepared for download.');
+    return { blob: output, extension: type === 'image/png' ? 'png' : 'jpg' };
+  } finally {
+    logo?.close();
+    source.close();
   }
 }
 

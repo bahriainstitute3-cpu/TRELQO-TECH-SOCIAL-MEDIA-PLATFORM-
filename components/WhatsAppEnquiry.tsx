@@ -50,7 +50,7 @@ export function WhatsAppEnquiry({ phone, title, city, price, delivery }: Props) 
     ];
     const url = whatsappChatUrl(phone, parts.join('\n'));
     if (!url) {
-      setError('This listing does not have a valid WhatsApp number yet. Please contact the seller through TRELQO.');
+      setError('This listing does not have a valid WhatsApp number yet. Please contact the seller through Qlipzagram.');
       return;
     }
     window.open(url, '_blank', 'noopener,noreferrer');

@@ -96,7 +96,7 @@ export async function publish(options: {
     ? { id: publishId, owner, caption: project.caption.slice(0, 500), media_url: mediaUrl, media_type: isVideo ? 'video' : 'image', audio_url: null }
     : {
       id: publishId, owner, content: project.caption.trim(), media_url: mediaUrl, media_urls: [mediaUrl], thumbnail_url: thumbnailUrl,
-      media_type: isVideo ? 'video' : 'image', visibility: project.visibility, allow_download: false,
+      media_type: isVideo ? 'video' : 'image', visibility: project.visibility, allow_download: project.allowDownload !== false,
       allow_comments: true, allow_sharing: true, allow_repost: true, hide_like_count: false, location: '', alt_text: '',
     };
   const inserted = await db.from(table).insert(values).select('*').single();

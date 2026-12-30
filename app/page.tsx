@@ -312,8 +312,11 @@ const sidebarGroups: { title: string; items: SidebarEntry[] }[] = [
   ] },
   { title: 'COMMUNITY', items: [
     { path: '/rewards', label: 'Rewards Hub', icon: 'gift' },
+    { path: '/leaderboard', label: 'Leaderboard', icon: 'trophy' },
     { action: 'story', label: 'Create story', icon: 'camera' }, { path: '/saved', label: 'Saved collections', icon: 'bookmark' },
   ] },
+  
+
   { title: 'DISCOVER', items: [
     { path: '/marketplace', label: 'Marketplace', icon: 'shopping-bag' },
     { path: '/jobs', label: 'Jobs', icon: 'briefcase' },
@@ -343,7 +346,7 @@ const settingsCategories: { label: string; detail: string; icon: IconName; targe
   { label: 'Saved content', detail: 'Your saved posts and listings', icon: 'bookmark', target: '/saved' },
   { label: 'Language and region', detail: 'Interface language and direction', icon: 'link', target: '#settings-language' },
   { label: 'Appearance', detail: 'Theme and device preferences', icon: 'sun', target: '#settings-appearance', searchTerms: 'dark light theme' },
-  { label: 'Screen time', detail: 'Daily and weekly TRELQO usage', icon: 'trophy', target: '#settings-screen-time', searchTerms: 'activity usage time limit reminder' },
+  { label: 'Screen time', detail: 'Daily and weekly Qlipzagram usage', icon: 'trophy', target: '#settings-screen-time', searchTerms: 'activity usage time limit reminder' },
   { label: 'Leaderboard and rewards', detail: 'Rankings, activity and coin balance', icon: 'trophy', target: '#settings-rewards', searchTerms: 'coins badge verification' },
   { label: 'Creator tools', detail: 'Professional analytics', icon: 'megaphone', target: '/analytics' },
   { label: 'Marketplace and services', detail: 'Products, services and jobs', icon: 'shopping-bag', target: '/marketplace' },
@@ -851,11 +854,69 @@ function updateFeedVideoPlayback(video: HTMLVideoElement, ratio: number) {
   });
 }
 
+type VideoVolumeControlProps = {
+  volume: number;
+  muted: boolean;
+  label: string;
+  onToggleMute: () => void;
+  onVolumeChange: (volume: number) => void;
+  className?: string;
+  expanded?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
+  controlRef?: (element: HTMLDivElement | null) => void;
+};
+
+function VideoVolumeControl({ volume, muted, label, onToggleMute, onVolumeChange, className = '', expanded, onExpandedChange, controlRef }: VideoVolumeControlProps) {
+  const [localExpanded, setLocalExpanded] = useState(false);
+  const isExpanded = expanded ?? localExpanded;
+  const setExpanded = onExpandedChange ?? setLocalExpanded;
+  const hoverAvailable = () => typeof window !== 'undefined' && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+  const level = muted ? 0 : Math.round(volume * 100);
+  return <div
+    ref={controlRef}
+    className={`video-volume-control ${isExpanded ? 'is-expanded' : ''} ${className}`}
+    role="group"
+    aria-label={`${label} volume control`}
+    onMouseEnter={() => { if (hoverAvailable()) setExpanded(true); }}
+    onMouseLeave={() => { if (hoverAvailable()) setExpanded(false); }}
+    onPointerDown={event => event.stopPropagation()}
+    onClick={event => event.stopPropagation()}
+    onKeyDown={event => event.stopPropagation()}
+  >
+    <div className="video-volume-panel" role="group" aria-label={`${label} volume`} aria-hidden={!isExpanded}>
+      <input
+        type="range"
+        min="0"
+        max="1"
+        step="0.01"
+        value={level / 100}
+        disabled={!isExpanded}
+        aria-label={`${label} volume`}
+        style={{ '--volume-level': `${level}%` } as React.CSSProperties}
+        onChange={event => onVolumeChange(event.currentTarget.valueAsNumber)}
+      />
+      <output aria-live="off">{level}%</output>
+    </div>
+    <button
+      type="button"
+      className="video-volume-button"
+      aria-label={`${label}: ${muted || volume === 0 ? 'muted' : `${level}%`}. ${hoverAvailable() ? 'Click to mute or unmute.' : isExpanded ? 'Tap to close volume slider.' : 'Tap to adjust volume.'}`}
+      aria-pressed={muted || volume === 0}
+      aria-expanded={isExpanded}
+      title={muted || volume === 0 ? 'Sound off' : `${level}% volume`}
+      onClick={() => { if (hoverAvailable()) onToggleMute(); else setExpanded(!isExpanded); }}
+    >
+      <Icon name={muted || volume === 0 ? 'volume-x' : volume < 0.5 ? 'volume-low' : 'volume'} size={18} />
+    </button>
+  </div>;
+}
+
 function FeedAutoVideo({ src, poster, className, homeFeed = false }: { src: string; poster?: string | null; className?: string; homeFeed?: boolean }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [muted, setMuted] = useState(true);
+  const [volume, setVolume] = useState(1);
   const sharedVolume = useSyncExternalStore(subscribeHomeFeedVolume, getHomeFeedVolumeSnapshot, () => DEFAULT_HOME_FEED_VOLUME);
-  const activeVolume = homeFeed ? sharedVolume.volume : 1;
+  const activeVolume = homeFeed ? sharedVolume.volume : volume;
   const activeMuted = homeFeed ? sharedVolume.muted : muted;
 
   useEffect(() => {
@@ -864,7 +925,7 @@ function FeedAutoVideo({ src, poster, className, homeFeed = false }: { src: stri
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !homeFeed) return;
+    if (!video) return;
     video.volume = activeVolume;
     video.muted = activeMuted;
   }, [activeMuted, activeVolume, homeFeed, src]);
@@ -884,19 +945,25 @@ function FeedAutoVideo({ src, poster, className, homeFeed = false }: { src: stri
   }, []);
 
   return <div className="feed-autoplay-video-wrap">
-       <video preload="none" ref={videoRef} className={className} src={src} poster={poster ?? undefined} muted={activeMuted} playsInline loop />
-    {homeFeed ? <div className="home-feed-volume-control" role="group" aria-label="Home feed video volume" onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
-      <button type="button" className="feed-video-volume" aria-label={activeMuted ? 'Unmute home feed videos' : 'Mute home feed videos'} aria-pressed={activeMuted} title={activeMuted ? 'Unmute videos' : 'Mute videos'} onClick={() => setHomeFeedVolumePreference({ ...sharedVolume, muted: !sharedVolume.muted, volume: sharedVolume.muted && sharedVolume.volume === 0 ? 0.7 : sharedVolume.volume })}>
-        <Icon name={activeMuted ? 'volume-x' : 'volume'} size={18} />
-      </button>
-      <input type="range" min="0" max="100" step="1" value={Math.round(activeVolume * 100)} aria-label="Home feed video volume" onChange={event => {
-        const volume = event.currentTarget.valueAsNumber / 100;
-        setHomeFeedVolumePreference({ volume, muted: volume === 0 });
-      }} />
-      <output aria-live="off">{Math.round(activeVolume * 100)}%</output>
-    </div> : <button type="button" className="feed-video-volume" aria-label={activeMuted ? 'Turn video sound on' : 'Mute video'} title={activeMuted ? 'Turn sound on' : 'Mute'} onClick={event => { event.stopPropagation(); setMuted(value => !value); }} onKeyDown={event => event.stopPropagation()}>
-      <Icon name={activeMuted ? 'volume-x' : 'volume'} size={18} />
-    </button>}
+    <video preload="none" ref={videoRef} className={className} src={src} poster={poster ?? undefined} muted={activeMuted} playsInline loop />
+    <VideoVolumeControl
+      className="feed-video-volume-control"
+      label={homeFeed ? 'Home feed video' : 'Video'}
+      volume={activeVolume}
+      muted={activeMuted}
+      onToggleMute={() => {
+        if (homeFeed) setHomeFeedVolumePreference({ ...sharedVolume, muted: !sharedVolume.muted, volume: sharedVolume.muted && sharedVolume.volume === 0 ? 0.7 : sharedVolume.volume });
+        else {
+          const shouldUnmute = muted || volume === 0;
+          if (shouldUnmute && volume === 0) setVolume(0.7);
+          setMuted(!shouldUnmute);
+        }
+      }}
+      onVolumeChange={nextVolume => {
+        if (homeFeed) setHomeFeedVolumePreference({ ...sharedVolume, volume: nextVolume, muted: nextVolume === 0 });
+        else { setVolume(nextVolume); setMuted(nextVolume === 0); }
+      }}
+    />
   </div>;
 }
 
@@ -984,7 +1051,7 @@ function RecentJoineesRail({ db, userId, following, pending, busyIds, onFollow, 
 
   return <section className="card recent-joinees-section" aria-labelledby="recent-joinees-heading">
       <DailyLimit db={db} kind="follow" refresh={following.size + pending.size} />
-    <div className="recent-joinees-heading"><div><p className="eyebrow">NEW TO TRELQO</p><h2 id="recent-joinees-heading">Recent Joinees</h2><p className="muted small">Say hello to people you do not follow yet, including members who joined earlier.</p></div><div className="recent-joinees-arrows"><button type="button" aria-label="Scroll recent joinees left" onClick={() => scroll(-1)}>←</button><button type="button" aria-label="Scroll recent joinees right" onClick={() => scroll(1)}>→</button></div></div>
+    <div className="recent-joinees-heading"><div><p className="eyebrow">NEW TO Qlipzagram</p><h2 id="recent-joinees-heading">Recent Joinees</h2><p className="muted small">Say hello to people you do not follow yet, including members who joined earlier.</p></div><div className="recent-joinees-arrows"><button type="button" aria-label="Scroll recent joinees left" onClick={() => scroll(-1)}>←</button><button type="button" aria-label="Scroll recent joinees right" onClick={() => scroll(1)}>→</button></div></div>
     {error && <p className="status-message" role="status">Recent members could not load: {error} <button className="text-button" onClick={() => void loadMore()}>Retry</button></p>}
     {loading && !people.length && <div className="recent-joinees-track" aria-label="Loading recent members">{[0, 1, 2, 3].map(item => <div className="recent-joinee-skeleton" key={item} />)}</div>}
     {!loading && !error && !visiblePeople.length && <p className="muted small">No new members to suggest right now.</p>}
@@ -1217,6 +1284,7 @@ function PostCard({
               {onCopyLink && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onCopyLink(post); }}>Copy link</button>}
               {onShare && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onShare(); }}>Share</button>}
               {post.media_type === 'video' && onDownload && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onDownload(post); }}>Download video</button>}
+              {post.media_type === 'image' && (post.media_url || post.media_urls?.length) && onDownload && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onDownload(post); }}>Download image</button>}
               {onAddToStory && post.media_type === 'video' && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onAddToStory(post); }}>Add to Story</button>}
               {onToggleComments && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onToggleComments(post); }}>{post.allow_comments === false ? 'Turn comments on' : 'Turn comments off'}</button>}
               <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onEditPost?.(post, 2); }}>Manage audience</button>
@@ -1225,6 +1293,7 @@ function PostCard({
               {onCopyLink && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onCopyLink(post); }}>Copy link</button>}
               {onShare && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onShare(); }}>Share</button>}
               {post.media_type === 'video' && onDownload && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onDownload(post); }}>Download video</button>}
+              {post.media_type === 'image' && (post.media_url || post.media_urls?.length) && onDownload && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onDownload(post); }}>Download image</button>}
               {onAddToStory && post.media_type === 'video' && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onAddToStory(post); }}>Add to Story</button>}
               {onReport && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onReport(); }}>Report post</button>}
               {onRecommendationFeedback && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onRecommendationFeedback(post, 'not_interested'); }}>Not interested</button>}
@@ -1376,15 +1445,39 @@ function ReelJobCard({ job, onOpen }: { job: JobRecord; onOpen: (jobId: string) 
       <p className="reel-job-description">{job.description}</p>
       <button type="button" className="button" onClick={() => onOpen(job.id)}>View job & apply</button>
     </div>
-    <span className="reel-job-label">TRELQO JOBS</span>
+    <span className="reel-job-label">Qlipzagram JOBS</span>
   </article>;
 }
 
-function SponsoredAdCard({ ad, placement }: { ad: DeliveredAd; placement: 'feed' | 'reels' | 'explore' }) {
+function SponsoredAdCard({ ad, placement, reelId, onOpenProfile, onReportAdvertiser }: {
+  ad: DeliveredAd;
+  placement: 'feed' | 'reels' | 'explore';
+  reelId?: string;
+  onOpenProfile?: (userId: string) => void;
+  onReportAdvertiser?: (userId: string) => void;
+}) {
   const cardRef = useRef<HTMLElement>(null);
+  const adVideoRef = useRef<HTMLVideoElement>(null);
   const impressionRef = useRef('');
   const eventKeyRef = useRef('');
   const [trackingError, setTrackingError] = useState('');
+  const [adVolume, setAdVolume] = useState(1);
+  const [adMuted, setAdMuted] = useState(true);
+  useEffect(() => {
+    if (!adVideoRef.current) return;
+    adVideoRef.current.volume = adVolume;
+    adVideoRef.current.muted = adMuted;
+  }, [adMuted, adVolume]);
+  useEffect(() => {
+    const video = adVideoRef.current;
+    if (!video) return;
+    const syncNativeVolume = () => {
+      setAdVolume(video.volume);
+      setAdMuted(video.muted || video.volume === 0);
+    };
+    video.addEventListener('volumechange', syncNativeVolume);
+    return () => video.removeEventListener('volumechange', syncNativeVolume);
+  }, []);
   useEffect(() => {
     if (!db || !cardRef.current) return;
     let active = true;
@@ -1408,12 +1501,16 @@ function SponsoredAdCard({ ad, placement }: { ad: DeliveredAd; placement: 'feed'
   const followClick = () => {
     if (db && impressionRef.current) void db.rpc('record_ad_click', { p_impression_id: impressionRef.current });
   };
-  return <article ref={cardRef} className={`card sponsored-ad-card ${placement === 'reels' ? 'sponsored-reel-card reel-slide' : ''}`}>
+  return <article ref={cardRef} data-reel-id={reelId} className={`card sponsored-ad-card ${placement === 'reels' ? 'sponsored-reel-card reel-slide' : ''}`}>
     <span className="sponsored-label">Sponsored</span>
-    {ad.media_url && ad.media_type === 'video' ? <video preload="none" src={ad.media_url} controls muted playsInline />
+    {ad.media_url && ad.media_type === 'video' ? placement === 'reels' ? <div className="sponsored-reel-video-wrap"><video ref={adVideoRef} preload="none" src={ad.media_url} controls muted={adMuted} playsInline />
+      <VideoVolumeControl className="sponsored-reel-volume-control" label="Sponsored reel" volume={adVolume} muted={adMuted} onToggleMute={() => { const shouldUnmute = adMuted || adVolume === 0; if (shouldUnmute && adVolume === 0) setAdVolume(0.7); setAdMuted(!shouldUnmute); }} onVolumeChange={nextVolume => { setAdVolume(nextVolume); setAdMuted(nextVolume === 0); }} />
+    </div> : <video preload="none" src={ad.media_url} controls muted playsInline />
       : ad.media_url ? <img src={ad.media_url} alt={ad.title} loading="lazy" decoding="async" /> : null}
     <div className="sponsored-copy"><h3>{ad.title}</h3><p>{ad.content}</p>
       {destination && <a className="button button-small self-start" href={destination} target="_blank" rel="noopener noreferrer" onClick={followClick}>{ad.call_to_action || 'Learn more'}</a>}
+      {onOpenProfile && <button type="button" className="text-button self-start" onClick={() => onOpenProfile(ad.owner)}>View advertiser</button>}
+      {onReportAdvertiser && <button type="button" className="text-button self-start" onClick={() => onReportAdvertiser(ad.owner)}>Report advertiser</button>}
       {trackingError && <span className="muted tiny">Ad tracking unavailable.</span>}
     </div>
   </article>;
@@ -1458,7 +1555,7 @@ function ReelsPhotoCard({ post, liked, saved, following, own, comments, commentC
   </article>;
 }
 
-function ReelPhotoSlide({ post, liked, saved, reposted, repostCount, saveCount, following, pending, own, commentCount, commentsLoaded, onLoadComments, onLike, onSave, onRepost, onShare, onCopyLink, onNotInterested, onFollow, onOpenProfile, onOpenPost, onReport, commentsPanel }: {
+function ReelPhotoSlide({ post, liked, saved, reposted, repostCount, saveCount, following, pending, own, commentCount, commentsLoaded, onLoadComments, onLike, onSave, onRepost, onShare, onCopyLink, onDownload, onNotInterested, onFollow, onOpenProfile, onOpenPost, onReport, commentsPanel }: {
   post: Post;
   liked: boolean;
   saved: boolean;
@@ -1476,6 +1573,7 @@ function ReelPhotoSlide({ post, liked, saved, reposted, repostCount, saveCount, 
   onRepost: () => void;
   onShare: () => void;
   onCopyLink: () => void;
+  onDownload: (source?: string) => void;
   onNotInterested: () => void;
   onFollow: () => void;
   onOpenProfile: () => void;
@@ -1528,6 +1626,7 @@ function ReelPhotoSlide({ post, liked, saved, reposted, repostCount, saveCount, 
     {moreOpen && <aside className="reel-feedback-menu reel-photo-more-menu" aria-label="Photo options">
       <button type="button" onClick={() => { onOpenPost(); setMoreOpen(false); }}>Open post</button>
       <button type="button" onClick={() => { onCopyLink(); setMoreOpen(false); }}>Copy link</button>
+      <button type="button" onClick={() => { onDownload(image); setMoreOpen(false); }}>Download image</button>
       {!own && <button type="button" onClick={() => { onNotInterested(); setMoreOpen(false); }}>Not interested</button>}
       {!own && <button type="button" onClick={() => { onReport(); setMoreOpen(false); }}>Report</button>}
     </aside>}
@@ -1538,7 +1637,7 @@ function ReelsViewer({
   posts, promotedJobs, sponsoredAds, onOpenJob, onFeedback, onTrack, onResetPreferences, comments, likedPosts, savedItems, following, pendingFollowTargets, reposts, currentUserId, startPostId, message, onDownloadVideo,
   commentCounts, commentsLoaded, commentsLoading, commentsHaveMore, onLoadComments,
   reelMode, recommendationError, hasMoreReels, loadingMoreReels, onReelModeChange, onLoadMoreReels,
-  onClose, onLike, onSave, onFollow, onRepost, onShare, onComment, onDeleteComment, onProfile, onView, onError, onReport, onCopyLink, onMessage, onOpenContentPreferences, onOpenPost, isAdmin, startTime, onShareToStory, onBlock, onHashtag,
+  onClose, onLike, onSave, onFollow, onRepost, onShare, onComment, onDeleteComment, onProfile, onView, onError, onReport, onReportAdvertiser, onCopyLink, onMessage, onOpenContentPreferences, onOpenPost, isAdmin, startTime, onShareToStory, onBlock, onHashtag,
 }: {
   posts: Post[];
   promotedJobs: JobRecord[];
@@ -1580,6 +1679,7 @@ function ReelsViewer({
   onView: (postId: string) => void | Promise<void>;
   onError: (error: unknown) => void;
   onReport: (post: Post) => void;
+  onReportAdvertiser: (userId: string) => void;
   onCopyLink: (post: Post) => void;
   onMessage: (text: string) => void;
   onOpenContentPreferences: () => void;
@@ -1932,10 +2032,6 @@ useEffect(() => {
     }
   }
 
-  function toggleVolumeSlider() {
-    setVolumeOpen(open => !open);
-  }
-
   useEffect(() => {
     const video = videoRefs.current.get(activeReelId);
     if (!video) return;
@@ -2210,7 +2306,9 @@ useEffect(() => {
   const reelAd = (index: number) => {
     if (!sponsoredAds.length || !((index + 1) % 3 === 0 || index === feedPosts.length - 1)) return null;
     const ad = sponsoredAds[Math.floor(index / 3) % sponsoredAds.length];
-    return <SponsoredAdCard key={`reel-ad-${index}-${ad.id}`} ad={ad} placement="reels" />;
+    const reelId = `sponsored-${index}-${ad.id}`;
+    return <SponsoredAdCard key={`reel-ad-${index}-${ad.id}`} ad={ad} placement="reels" reelId={reelId}
+      onOpenProfile={userId => onProfile(userId, reelId, 0)} onReportAdvertiser={onReportAdvertiser} />;
   };
 
   return (
@@ -2247,6 +2345,7 @@ useEffect(() => {
   onLoadComments={() => onLoadComments(post.id)}
   onLike={() => onLike(post)}
   onSave={() => onSave(post.id)}
+  onDownload={source => onDownloadVideo(post, source)}
   onRepost={() => onRepost(post.id)}
   onShare={() => onShare(post)}
   onCopyLink={() => onCopyLink(post)}
@@ -2350,16 +2449,7 @@ useEffect(() => {
                   />
                   {active && videoLoading && !videoError && <div className="reel-loading reel-loading-skeleton" role="status"><span className="sr-only">Loading reel</span><i /></div>}
                   {active && videoError && <div className="reel-loading reel-error" role="alert"><span>{videoError}</span><button type="button" onClick={() => { const video = videoRefs.current.get(post.id); setVideoError(''); setVideoLoading(true); if (video) { video.load(); void video.play().catch(() => undefined); } }}>Retry</button></div>}
-                  {active && <div className="reel-volume-control" ref={volumeControlRef} onMouseEnter={() => setVolumeOpen(true)} onMouseLeave={() => setVolumeOpen(false)} onTouchStart={() => setVolumeOpen(true)}>
-                    <button type="button" className="reel-volume-button" aria-label={muted || volume === 0 ? 'Turn sound on' : 'Mute reel'} aria-pressed={muted || volume === 0} onClick={toggleReelSound}>
-                      <Icon name={muted || volume === 0 ? 'volume-x' : volume < 0.5 ? 'volume-low' : 'volume'} size={19} />
-                    </button>
-                    <button type="button" className="reel-volume-settings-button" aria-label="Adjust reel volume" aria-expanded={volumeOpen} onClick={toggleVolumeSlider}>⋯</button>
-                    {volumeOpen && <div className="reel-volume-popover" role="group" aria-label="Reel volume control">
-                      <FormInput aria-label="Reel volume" type="range" min="0" max="1" step="0.01" value={muted ? 0 : volume} onChange={event => updateReelVolume(Number(event.target.value))} />
-                      <output>{Math.round((muted ? 0 : volume) * 100)}%</output>
-                    </div>}
-                  </div>}
+                  {active && <VideoVolumeControl className="reel-volume-control" controlRef={element => { volumeControlRef.current = element; }} label="Reel" volume={volume} muted={muted} expanded={volumeOpen} onExpandedChange={setVolumeOpen} onToggleMute={toggleReelSound} onVolumeChange={updateReelVolume} />}
                   {active && playbackFeedback && !videoError && <span key={`${post.id}-${playbackFeedback}`} className={`reel-play-feedback ${playbackFeedback}`} aria-hidden="true">{playbackFeedback === 'play' ? <Icon name="play" size={30} /> : <span className="pause-feedback-glyph">Ⅱ</span>}</span>}
                   {heartBurst?.postId === post.id && <span key={heartBurst.id} className="reel-heart-burst" style={{ left: heartBurst.x, top: heartBurst.y }} aria-hidden="true">♥</span>}
                   <div className="reel-player-controls">
@@ -2754,7 +2844,7 @@ function CreateDialog({
               <label className="field-label">Who can comment<FormSelect name="comment_audience" defaultValue={(initialDraft?.allow_comments ?? editingPost?.allow_comments) === false ? 'off' : initialDraft?.comment_audience ?? editingPost?.comment_audience ?? 'everyone'}><option value="everyone">Everyone</option><option value="followers">Followers</option><option value="off">Off</option></FormSelect></label>
               <label className="checkbox-row"><FormInput type="checkbox" name="allow_sharing" defaultChecked={initialDraft?.allow_sharing ?? editingPost?.allow_sharing ?? true} /> Allow sharing</label>
               <label className="checkbox-row"><FormInput type="checkbox" name="allow_repost" defaultChecked={initialDraft?.allow_repost ?? editingPost?.allow_repost ?? true} /> Allow reposting</label>
-              <label className="checkbox-row"><FormInput type="checkbox" name="allow_download" defaultChecked={initialDraft?.allow_download ?? editingPost?.allow_download ?? false} /> Allow video downloads where supported</label>
+              <label className="checkbox-row"><FormInput type="checkbox" name="allow_download" defaultChecked={initialDraft?.allow_download ?? editingPost?.allow_download ?? true} /> Allow photo and video downloads</label>
               <label className="checkbox-row"><FormInput type="checkbox" name="hide_like_count" defaultChecked={initialDraft?.hide_like_count ?? editingPost?.hide_like_count ?? false} /> Hide like counts</label>
             </fieldset>
             <section className="create-post-step" hidden={postStep !== 4} aria-label="Review and publish">
@@ -2942,7 +3032,7 @@ function CameraCapture({ onClose, onCapture, onFallback }: { onClose: () => void
 
   return <div className="modal-backdrop camera-capture-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
     <section className="modal card camera-capture-dialog" role="dialog" aria-modal="true" aria-label="Camera" onMouseDown={event => event.stopPropagation()}>
-      <div className="profile-section-heading"><div><p className="eyebrow">TRELQO CAMERA</p><h2>Capture media</h2></div><button type="button" className="icon-button" aria-label="Close camera" onClick={onClose}><Icon name="close"/></button></div>
+      <div className="profile-section-heading"><div><p className="eyebrow">Qlipzagram CAMERA</p><h2>Capture media</h2></div><button type="button" className="icon-button" aria-label="Close camera" onClick={onClose}><Icon name="close"/></button></div>
       {preview ? <div className="camera-capture-preview">{preview.type.startsWith('video/') ? <video preload="none" src={previewUrl} controls playsInline /> : <img src={previewUrl} alt="Captured preview" />}<div className="row end"><button type="button" className="button button-outline" onClick={() => setPreview(null)}>Retake</button><button type="button" className="button" onClick={() => onCapture(preview)}>Use this media</button></div></div> : <>
         {error ? <div className="camera-capture-error" role="status">{error}<button type="button" className="button button-outline button-small" onClick={() => { onClose(); onFallback(); }}>Use device camera or gallery</button></div> : <video preload="none" ref={videoRef} className="camera-live-preview" muted playsInline />}
         <div className="camera-capture-actions"><button type="button" className="button button-outline" disabled={recording} onClick={() => setFacingMode(mode => mode === 'environment' ? 'user' : 'environment')}>Switch camera</button><button type="button" className="button" disabled={!streamReady || recording} onClick={capturePhoto}>Take photo</button>{recording ? <button type="button" className="button button-danger" onClick={stopRecording}>Stop recording</button> : <button type="button" className="button button-outline" disabled={!streamReady} onClick={startRecording}>Record video</button>}</div>
@@ -3014,7 +3104,7 @@ function HomeDiscoveryRail({
       {suggestions.length ? <div className="home-suggestion-list">{suggestions.map(person => <div className="home-suggestion" key={person.id}>
         <button type="button" className="identity-button" onClick={() => onProfile(person.id)}><Avatar name={person.name} src={person.avatar_url}/><span><strong>{person.name}</strong><small>@{person.username}</small></span></button>
         <button type="button" className="button button-small" onClick={() => onFollow(person.id)}>Follow</button>
-      </div>)}</div> : <p className="muted small home-rail-empty">People you may know will appear here as you discover TRELQO.</p>}
+      </div>)}</div> : <p className="muted small home-rail-empty">People you may know will appear here as you discover Qlipzagram.</p>}
     </section>
     <section className="card home-rail-card home-leaderboard-card">
       <div className="home-rail-heading"><h2><Icon name="trophy"/> Leaderboard</h2><button type="button" onClick={onLeaderboard}>See all <Icon name="arrow-right"/></button></div>
@@ -3520,7 +3610,7 @@ export default function Page() {
     const [profilesResult, likesResult, mediaResult] = await Promise.all([
       db.from('profiles').select('id,name,username,avatar_url').in('id', ownerIds),
       db.rpc('get_post_like_counts', { p_post_ids: rows.map(post => post.id) }),
-      db.from('posts').select('id,media_urls,thumbnail_url').in('id', rows.map(post => post.id)),
+      db.from('posts').select('id,media_urls,thumbnail_url,allow_download').in('id', rows.map(post => post.id)),
     ]);
     const enrichmentErrors = [
       profilesResult.error && `profiles: ${describeSupabaseFailure(profilesResult.error)}`,
@@ -3533,7 +3623,7 @@ export default function Page() {
     const badgeResult = ownerIds.length ? await db.from('profiles').select('id,verification_badge,reward_badge').in('id', ownerIds) : { data: [], error: null };
     if (badgeResult.error) throw new Error(`Profile badges: ${describeSupabaseFailure(badgeResult.error)}`);
     const badgeById = new Map(((badgeResult.data ?? []) as { id: string; verification_badge?: Profile['verification_badge']; reward_badge?: Profile['reward_badge'] }[]).map(item => [item.id, item]));
-    const mediaById = new Map(((mediaResult.data ?? []) as { id: string; media_urls: string[]; thumbnail_url: string | null }[]).map(item => [item.id, item]));
+    const mediaById = new Map(((mediaResult.data ?? []) as { id: string; media_urls: string[]; thumbnail_url: string | null; allow_download: boolean }[]).map(item => [item.id, item]));
     const names = new Map(((profilesResult.data ?? []) as { id: string; name: string; username: string; avatar_url: string | null }[])
       .map(item => [item.id, item]));
     const likeCounts = new Map(((likesResult.data ?? []) as { post_id: string; like_count: number | string }[])
@@ -3542,6 +3632,7 @@ export default function Page() {
       ...post,
       media_urls: mediaById.get(post.id)?.media_urls ?? post.media_urls ?? (post.media_url ? [post.media_url] : []),
       thumbnail_url: mediaById.get(post.id)?.thumbnail_url ?? post.thumbnail_url ?? null,
+      allow_download: mediaById.get(post.id)?.allow_download ?? post.allow_download,
       owner_name: names.get(post.owner)?.name ?? 'Member',
       owner_username: names.get(post.owner)?.username,
       owner_avatar_url: names.get(post.owner)?.avatar_url ?? null,
@@ -3646,7 +3737,7 @@ export default function Page() {
         ?? factorData?.all.find(item => item.status === 'verified' && item.factor_type === 'recovery_code');
       const recoveryFactor = factorData?.all.find(item => item.status === 'verified' && item.factor_type === 'recovery_code');
       if (factorError || !factor) {
-        setMfaError(factorError?.message ?? 'No verified second factor is available for this account. Contact TRELQO support.');
+        setMfaError(factorError?.message ?? 'No verified second factor is available for this account. Contact Qlipzagram support.');
         setMfaRequired(true);
       } else {
         setMfaFactorId(factor.id);
@@ -4053,7 +4144,7 @@ if (!db) return;if (!db) return;
     if (meProfile?.account_status && meProfile.account_status !== 'active') {
       setLoading(false);
       await signOut();
-      setMessage('Your account is suspended and cannot access TRELQO right now.');
+      setMessage('Your account is suspended and cannot access Qlipzagram right now.');
       return;
     }
     const hydratedPosts = postRows.map(post => ({
@@ -4509,11 +4600,25 @@ if (!db) return;if (!db) return;
         const { data: signedRows, error: signError } = paths.length
           ? await db.storage.from('trelqo-media').createSignedUrls(paths, 3600)
           : { data: [], error: null };
+        const ownerIds = [...new Set(rows.map(ad => ad.owner).filter(Boolean))];
+        const { data: advertiserRows } = ownerIds.length
+          ? await db.from('profiles').select('id,name,username,avatar_url,verification_badge,reward_badge').in('id', ownerIds)
+          : { data: [] };
         if (!active) return;
         const signedByPath = new Map((signedRows ?? []).flatMap(item => item.path && item.signedUrl ? [[item.path, item.signedUrl] as const] : []));
+        const advertiserById = new Map(((advertiserRows ?? []) as Pick<Profile, 'id' | 'name' | 'username' | 'avatar_url' | 'verification_badge' | 'reward_badge'>[]).map(advertiser => [advertiser.id, advertiser]));
         setSponsoredAds(rows.map(ad => {
           const path = storagePathFromPublicUrl(ad.media_url, 'trelqo-media');
-          return path && signedByPath.has(path) ? { ...ad, media_url: signedByPath.get(path)! } : ad;
+          const advertiser = advertiserById.get(ad.owner);
+          return {
+            ...ad,
+            ...(path && signedByPath.has(path) ? { media_url: signedByPath.get(path)! } : {}),
+            owner_name: advertiser?.name || ad.title,
+            owner_username: advertiser?.username || '',
+            owner_avatar_url: advertiser?.avatar_url ?? null,
+            owner_verification_badge: advertiser?.verification_badge ?? null,
+            owner_reward_badge: advertiser?.reward_badge ?? null,
+          };
         }));
         if (signError) setMessage(`Some ad media could not be loaded: ${signError.message}`);
       })();
@@ -6360,7 +6465,7 @@ useEffect(() => {
         else localStorage.removeItem(activeDeviceAccountStorageKey);
         setActiveAccountId(nextActiveId);
       }
-      setMessage('Account removed from this device. The TRELQO account itself was not deleted.');
+      setMessage('Account removed from this device. The Qlipzagram account itself was not deleted.');
     } catch (error) {
       setMessage(error instanceof Error ? `Account logout/removal failed: ${error.message}` : 'Account logout/removal failed.');
     } finally {
@@ -6729,7 +6834,7 @@ useEffect(() => {
         thumbnail_url: thumbnailUrl,
         media_type: mediaType,
         visibility: ['public', 'private', 'only_me'].includes(field('visibility')) ? field('visibility') : 'public',
-        allow_download: mediaType === 'video' && formData.get('allow_download') === 'on',
+        allow_download: formData.get('allow_download') === 'on',
         allow_comments: formData.get('comment_audience') !== 'off',
         comment_audience: formData.get('comment_audience') === 'followers' ? 'followers' : 'everyone',
         allow_sharing: formData.get('allow_sharing') === 'on',
@@ -7144,15 +7249,30 @@ useEffect(() => {
 
   async function downloadVideoPost(post: Post, sourceOverride?: string) {
     if (downloadingVideoIds.has(post.id)) return;
-    if (post.media_type !== 'video' || !post.media_url) {
-      setMessage('This video is unavailable for download.');
+    const isImage = post.media_type === 'image';
+    const kind = isImage ? 'photo' : 'video';
+    if (!post.media_url && !post.media_urls?.length) {
+      setMessage(`This ${kind} is unavailable for download.`);
       return;
     }
     const currentUserId = session?.user.id ?? '';
-    if (!post.allow_download && post.owner !== currentUserId && !isAdmin) {
-      setMessage('The creator has not enabled downloads for this video.');
+    if (post.owner !== currentUserId && !isAdmin) {
+      // Feed rows can be stale or incomplete, so ask the database for the creator's current choice.
+      const latest = db ? await db.from('posts').select('allow_download').eq('id', post.id).maybeSingle() : null;
+      if (latest?.error) {
+        setMessage(`Download permission could not be checked: ${latest.error.message}`);
+        return;
+      }
+      if (!(latest?.data ? latest.data.allow_download : post.allow_download)) {
+        setMessage(`The creator has not enabled downloads for this ${kind}.`);
+        return;
+      }
+    }
+    if (isImage) {
+      await downloadImagePost(post, sourceOverride);
       return;
     }
+    if (!post.media_url) return;
     const source = sourceOverride || post.media_url;
     setDownloadingVideoIds(current => new Set(current).add(post.id));
     setMessage('Downloading original video…');
@@ -7229,6 +7349,61 @@ useEffect(() => {
     }
   }
 
+  async function downloadImagePost(post: Post, sourceOverride?: string) {
+    const sources = sourceOverride
+      ? [sourceOverride]
+      : post.media_urls?.length ? post.media_urls : post.media_url ? [post.media_url] : [];
+    setDownloadingVideoIds(current => new Set(current).add(post.id));
+    setMessage('Preparing photo…');
+    try {
+      const creatorUsername = post.owner_username || (db
+        ? ((await db.from('profiles').select('username').eq('id', post.owner).maybeSingle()).data as { username?: string | null } | null)?.username
+        : null);
+      if (!creatorUsername) throw new Error('The creator username could not be loaded for this photo.');
+      const { watermarkImage } = await import('../lib/video-watermark');
+      const files: File[] = [];
+      for (const [index, source] of sources.entries()) {
+        const response = await fetch(source);
+        if (!response.ok) throw new Error('The photo could not be downloaded.');
+        const result = await watermarkImage(await response.blob(), creatorUsername, post.owner);
+        const suffix = sources.length > 1 ? `-${index + 1}` : '';
+        files.push(new File([result.blob], `qlipzagram-photo-${post.id}${suffix}.${result.extension}`, { type: result.blob.type }));
+      }
+      const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      if (isIos && navigator.canShare?.({ files }) && navigator.share) {
+        try {
+          await navigator.share({ files, title: 'QLIPZAGRAM photo' });
+          setMessage('Photo ready to save or share.');
+          return;
+        } catch (error) {
+          if (error instanceof DOMException && error.name === 'AbortError') {
+            setMessage('Photo download cancelled.');
+            return;
+          }
+        }
+      }
+      for (const file of files) {
+        const objectUrl = URL.createObjectURL(file);
+        const anchor = document.createElement('a');
+        anchor.href = objectUrl;
+        anchor.download = file.name;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+      }
+      setMessage('Photo download started.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Photo download failed.');
+    } finally {
+      setDownloadingVideoIds(current => {
+        const next = new Set(current);
+        next.delete(post.id);
+        return next;
+      });
+    }
+  }
+
   function shareReel(post: Post) {
     setMessageToShare(post);
     setShareRecipientQuery('');
@@ -7241,7 +7416,7 @@ useEffect(() => {
     shareUrl.searchParams.set('reel', post.id);
     try {
       if (navigator.share) {
-        await navigator.share({ title: 'TRELQO Reel', text: post.content, url: shareUrl.toString() });
+        await navigator.share({ title: 'Qlipzagram Reel', text: post.content, url: shareUrl.toString() });
       } else if (navigator.clipboard) {
         await navigator.clipboard.writeText(shareUrl.toString());
         setMessage('Reel link copied.');
@@ -7258,10 +7433,10 @@ useEffect(() => {
     const shareUrl = new URL('/', window.location.origin);
     shareUrl.searchParams.set('view', '/reels');
     shareUrl.searchParams.set('reel', post.id);
-    if (!navigator.clipboard) { setMessage('Clipboard access is unavailable. Use Share outside TRELQO.'); return; }
+    if (!navigator.clipboard) { setMessage('Clipboard access is unavailable. Use Share outside Qlipzagram.'); return; }
     void navigator.clipboard.writeText(shareUrl.toString())
       .then(() => setMessage('Reel link copied. Send it to friends or paste it into another app.'))
-      .catch(() => setMessage('Could not copy the reel link. Use Share outside TRELQO to open your phone share menu.'));
+      .catch(() => setMessage('Could not copy the reel link. Use Share outside Qlipzagram to open your phone share menu.'));
   }
 
   function copyPostLink(post: Post) {
@@ -7301,7 +7476,7 @@ useEffect(() => {
     const shareUrl = new URL('/', window.location.origin);
     shareUrl.searchParams.set('view', '/reels');
     shareUrl.searchParams.set('reel', post.id);
-    const text = `${post.owner_name} shared a reel on TRELQO CONNECT${post.content ? `: ${post.content}` : ''} ${shareUrl.toString()}`;
+    const text = `${post.owner_name} shared a reel on Qlipzagram CONNECT${post.content ? `: ${post.content}` : ''} ${shareUrl.toString()}`;
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
   }
 
@@ -7320,7 +7495,7 @@ useEffect(() => {
     if (!profileShareTarget) return;
     const shareUrl = profileShareUrl(profileShareTarget.id);
     try {
-      if (navigator.share) await navigator.share({ title: `${profileShareTarget.name} on TRELQO`, url: shareUrl });
+      if (navigator.share) await navigator.share({ title: `${profileShareTarget.name} on Qlipzagram`, url: shareUrl });
       else if (navigator.clipboard) {
         await navigator.clipboard.writeText(shareUrl);
         setMessage('Profile link copied.');
@@ -7353,7 +7528,7 @@ useEffect(() => {
 
   function shareProfileOnWhatsApp() {
     if (!profileShareTarget) return;
-    const text = `${profileShareTarget.name} on TRELQO ${profileShareUrl(profileShareTarget.id)}`;
+    const text = `${profileShareTarget.name} on Qlipzagram ${profileShareUrl(profileShareTarget.id)}`;
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
     setProfileShareTarget(null);
   }
@@ -7361,10 +7536,10 @@ useEffect(() => {
   async function inviteFriends() {
     const inviteUrl = `${window.location.origin}/`;
     try {
-      if (navigator.share) await navigator.share({ title: 'Join TRELQO CONNECT', text: 'Connect, share reels and chat with me on TRELQO CONNECT.', url: inviteUrl });
+      if (navigator.share) await navigator.share({ title: 'Join Qlipzagram CONNECT', text: 'Connect, share reels and chat with me on Qlipzagram CONNECT.', url: inviteUrl });
       else if (navigator.clipboard) {
         await navigator.clipboard.writeText(inviteUrl);
-        setMessage('TRELQO invite link copied. Share it with your friends.');
+        setMessage('Qlipzagram invite link copied. Share it with your friends.');
       } else setMessage('Sharing is not supported by this browser.');
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return;
@@ -8089,7 +8264,7 @@ useEffect(() => {
             shared_post_id: source.shared_post_id,
             shared_profile_id: source.shared_profile_id ?? null,
             forwarded_from: source.id,
-            forwarded_from_name: source.forwarded_from_name ?? profilesById[source.sender]?.name ?? 'a TRELQO member',
+            forwarded_from_name: source.forwarded_from_name ?? profilesById[source.sender]?.name ?? 'a Qlipzagram member',
           });
         }
         allRows.push(...rows);
@@ -8788,7 +8963,7 @@ useEffect(() => {
           <button className="button button-outline button-full" onClick={() => void signInWithGoogle()} disabled={busy}>Continue with Google</button>
           {unconfirmedEmail && <button className="text-button" onClick={() => void resendConfirmation()} disabled={busy}>{busy ? 'Sending…' : 'Resend confirmation email'}</button>}
           <p role="status" className="status-message">{message}</p>
-          <p className="muted small">{signingUp ? 'Already have an account?' : 'New to TRELQO?'} <button className="link-button" onClick={() => { setSigningUp(!signingUp); setMessage(''); setUnconfirmedEmail(''); }}>{signingUp ? 'Log in' : 'Create an account'}</button></p>
+          <p className="muted small">{signingUp ? 'Already have an account?' : 'New to Qlipzagram?'} <button className="link-button" onClick={() => { setSigningUp(!signingUp); setMessage(''); setUnconfirmedEmail(''); }}>{signingUp ? 'Log in' : 'Create an account'}</button></p>
           <p className="muted tiny">Email confirmation is required. Open the link sent to your inbox before logging in.</p>
         </div>
       </main>
@@ -8915,10 +9090,10 @@ useEffect(() => {
         <div className="global-search-wrap" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setSearchOpen(false); }}>
           <button type="button" className="mobile-search-trigger" aria-label="Open search" onClick={() => { setSearchOpen(true); window.setTimeout(() => searchInputRef.current?.focus(), 0); }}><Icon name="search"/></button>
           <div className="global-search-entry">
-            <label className="search-box"><span aria-hidden="true"><Icon name="search" /></span><FormInput ref={searchInputRef} value={search} onFocus={() => setSearchOpen(true)} onKeyDown={event => { if (event.key === 'Escape') setSearchOpen(false); if (event.key === 'Enter') { event.preventDefault(); submitGlobalSearch(search); } }} onChange={event => setSearch(event.target.value)} placeholder="Search people, posts, products, services…" aria-label="Search TRELQO" /><button type="button" className="global-search-submit" aria-label="Search" onMouseDown={event => event.preventDefault()} onClick={() => submitGlobalSearch(search)}><Icon name="arrow-right" size={17}/></button></label>
+            <label className="search-box"><span aria-hidden="true"><Icon name="search" /></span><FormInput ref={searchInputRef} value={search} onFocus={() => setSearchOpen(true)} onKeyDown={event => { if (event.key === 'Escape') setSearchOpen(false); if (event.key === 'Enter') { event.preventDefault(); submitGlobalSearch(search); } }} onChange={event => setSearch(event.target.value)} placeholder="Search people, posts, products, services…" aria-label="Search Qlipzagram" /><button type="button" className="global-search-submit" aria-label="Search" onMouseDown={event => event.preventDefault()} onClick={() => submitGlobalSearch(search)}><Icon name="arrow-right" size={17}/></button></label>
             {searchOpen && <button type="button" className="search-close" aria-label="Close search" onMouseDown={event => event.preventDefault()} onClick={() => { setSearchOpen(false); setSearch(''); }}><Icon name="close" /></button>}
           </div>
-          {searchOpen && <div className="global-search-panel card" role="listbox" aria-label="TRELQO search results">
+          {searchOpen && <div className="global-search-panel card" role="listbox" aria-label="Qlipzagram search results">
             {search.trim().length < 2 ? <><p className="global-search-hint">Search people, posts, reels, hashtags, communities, jobs and listings.</p>{recentSearches.length > 0 && <><p className="global-search-hint">Recent searches</p>{recentSearches.slice(0, 5).map(item => <button type="button" className="global-search-person" key={item} onMouseDown={event => event.preventDefault()} onClick={() => submitGlobalSearch(item)}><Icon name="search"/><span>{item}</span></button>)}<button type="button" className="text-button" onMouseDown={event => event.preventDefault()} onClick={() => setRecentSearches([])}>Clear recent searches</button></>}</> : <>
               <button type="button" className="global-search-person search-submit-suggestion" onMouseDown={event => event.preventDefault()} onClick={() => submitGlobalSearch(search)}><Icon name="search"/><span>Search all for “{search.trim()}”</span><small>Press Enter</small></button>
               <p className="global-search-hint">People</p>
@@ -8961,7 +9136,7 @@ useEffect(() => {
       <div className="workspace">
         <aside className={`sidebar ${sidebarOpen ? 'sidebar-open' : ''}`}>
           <div className="sidebar-head">
-            <button type="button" className="sidebar-brand" onClick={() => navigate('/')} aria-label="TRELQO home"><Brand /></button>
+            <button type="button" className="sidebar-brand" onClick={() => navigate('/')} aria-label="Qlipzagram home"><Brand /></button>
             <button type="button" className="sidebar-collapse-toggle" aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={() => setSidebarCollapsed(value => !value)}><Icon name={sidebarCollapsed ? 'arrow-right' : 'arrow-left'} /></button>
           </div>
           <nav className="sidebar-nav" aria-label="Main navigation">
@@ -9024,7 +9199,7 @@ useEffect(() => {
 
         <main className="main-content" key={currentPath}>
           <div className="page-heading">
-            <div><p className="eyebrow">TRELQO TECH</p><h1>{currentSection}</h1></div>
+            <div><p className="eyebrow">Qlipzagram</p><h1>{currentSection}</h1></div>
           </div>
           {message && !createKind && <p role="status" className="status-message">{message}</p>}
           {loading && <p className="muted loading-message">Syncing your workspace…</p>}
@@ -9035,7 +9210,7 @@ useEffect(() => {
           {currentPath === '/leaderboard' ? (
             <GlobalLeaderboard db={db} currentUserId={session.user.id} following={following} onProfile={openProfile} onFollow={id => void toggleFollow(id)} />
           ) : currentPath === '/rewards' ? (
-            <RewardsHub db={db} userId={session.user.id} />
+            <RewardsHub db={db} userId={session.user.id} onOpenProfile={openProfile} />
           ) : currentPath === '/verified' ? (
             <VerificationHub db={db} userId={session.user.id} name={profile?.name ?? ''} username={profile?.username ?? ''} />
           ) : currentPath === '/analytics' ? (
@@ -9112,6 +9287,7 @@ useEffect(() => {
               onView={recordReelView}
               onError={reportReelError}
               onReport={post => void reportEntity(post.media_type === 'video' ? 'reel' : 'post', post.id, post.owner)}
+              onReportAdvertiser={userId => void reportEntity('user', userId, userId)}
               onCopyLink={copyReelLink}
               onMessage={setMessage}
               onOpenContentPreferences={() => { setSettingsActiveCategory('settings-content'); navigate('/settings'); setSettingsDetailOpen(true); }}
@@ -9224,12 +9400,12 @@ useEffect(() => {
                     <div className="listing-grid">{viewedListings.map(listing => listingCard(listing))}</div>
                   </>}
                 </>
-              ) : loading ? <EmptyState title="Loading profile…" text="Syncing profile details from TRELQO." />
+              ) : loading ? <EmptyState title="Loading profile…" text="Syncing profile details from Qlipzagram." />
                 : <EmptyState title="Profile unavailable" text="This profile could not be found. If this is your account, run the latest platform.sql migration and sign in again." />}
             </section>
           ) : currentPath === '/settings' ? (
             <section className="settings-card">
-              <header className="settings-hub-header"><button type="button" className="settings-mobile-back" onClick={() => { if (settingsDetailOpen) { setSettingsDetailOpen(false); const url = new URL(window.location.href); url.hash = ''; window.history.replaceState({}, '', url); window.scrollTo(0, 0); } else if (window.history.length > 1) window.history.back(); else navigate('/'); }}>‹ Back</button><p className="eyebrow">TRELQO ACCOUNT CENTER</p><h1>Settings and privacy</h1><p className="muted small">Manage your profile, privacy, account access and app preferences.</p></header>
+              <header className="settings-hub-header"><button type="button" className="settings-mobile-back" onClick={() => { if (settingsDetailOpen) { setSettingsDetailOpen(false); const url = new URL(window.location.href); url.hash = ''; window.history.replaceState({}, '', url); window.scrollTo(0, 0); } else if (window.history.length > 1) window.history.back(); else navigate('/'); }}>‹ Back</button><p className="eyebrow">Qlipzagram ACCOUNT CENTER</p><h1>Settings and privacy</h1><p className="muted small">Manage your profile, privacy, account access and app preferences.</p></header>
               <div className={`settings-layout ${settingsDetailOpen ? 'st-open' : ''}`}>
                 <aside className="settings-sidebar" aria-label="Settings navigation">
                   <label className="settings-search"><Icon name="search"/><FormInput type="search" value={settingsSearch} onChange={event => setSettingsSearch(event.target.value)} placeholder="Search settings" aria-label="Search settings categories"/><button type="button" aria-label="Clear settings search" hidden={!settingsSearch} onClick={() => setSettingsSearch('')}>×</button></label>
@@ -9275,7 +9451,7 @@ useEffect(() => {
               <div id="settings-content" className="settings-anchor" hidden={settingsActiveCategory !== 'settings-content'}><ContentPreferencesPanel db={db} userId={session.user.id} /></div>
               <div id="settings-accounts" className="account-settings-block settings-anchor" hidden={settingsActiveCategory !== 'settings-accounts'}>
                 <div className="profile-section-heading">
-                  <div><h2>Accounts on this device</h2><p className="muted small">Sessions are managed by Supabase Auth. Passwords are never saved by TRELQO.</p></div>
+                  <div><h2>Accounts on this device</h2><p className="muted small">Sessions are managed by Supabase Auth. Passwords are never saved by Qlipzagram.</p></div>
                   <button type="button" className="button button-outline button-small" onClick={() => openAccountManager('login')}>Switch / add</button>
                 </div>
                 <p className="muted small">Signed in as <strong>{session.user.email ?? 'Email not provided'}</strong></p>
@@ -9427,7 +9603,7 @@ useEffect(() => {
                   <button role="tab" aria-selected={inboxTab === 'messages'} className={inboxTab === 'messages' ? 'inbox-tab-active' : ''} onClick={() => setInboxTab('messages')}>Messages</button>
                   <button role="tab" aria-selected={inboxTab === 'requests'} className={inboxTab === 'requests' ? 'inbox-tab-active' : ''} onClick={() => setInboxTab('requests')}>Requests {messageRequestCount > 0 && <span className="unread-badge">{messageRequestCount}</span>}</button>
                 </div>
-                {!visibleConversations.length && inboxTab !== 'activity' && <p className="muted small inbox-empty">{inboxTab === 'requests' ? 'No message requests.' : inboxTab === 'groups' ? 'Your group conversations will appear here.' : conversations.length ? 'No conversations here yet.' : 'Start a conversation with a registered TRELQO member.'}</p>}
+                {!visibleConversations.length && inboxTab !== 'activity' && <p className="muted small inbox-empty">{inboxTab === 'requests' ? 'No message requests.' : inboxTab === 'groups' ? 'Your group conversations will appear here.' : conversations.length ? 'No conversations here yet.' : 'Start a conversation with a registered Qlipzagram member.'}</p>}
                 {visibleConversations.map(conversation => (
                   <button key={conversation.id} className={`conversation-link ${activeConversation === conversation.id ? 'conversation-active' : ''}`} onClick={() => {
                     if (activeConversation !== conversation.id) {
@@ -9583,7 +9759,7 @@ useEffect(() => {
                             if (messageSelectionMode || editingMessageId === item.id || (event.target as HTMLElement).closest('button,a,video,audio,input,select,form,img')) return;
                             setMessageMenu({ id: item.id, x: event.clientX, y: event.clientY });
                           }} onContextMenu={event => { if (messageSelectionMode) return; event.preventDefault(); setMessageMenu({ id: item.id, x: event.clientX, y: event.clientY }); }}>
-                            {item.forwarded_from && <small className="message-forwarded-label">Forwarded from {item.forwarded_from_name || profilesById[item.sender]?.name || 'a TRELQO member'}</small>}
+                            {item.forwarded_from && <small className="message-forwarded-label">Forwarded from {item.forwarded_from_name || profilesById[item.sender]?.name || 'a Qlipzagram member'}</small>}
                             {!mine && selectedConversation?.is_group && <strong className="message-sender-name">{getChatName(item.sender, profilesById[item.sender]?.name ?? 'Member')}<VerifiedMark badge={profilesById[item.sender]?.verification_badge} /></strong>}
                             {item.reply_to && <div className="reply-preview">{parentMessage?.content ?? 'Replied to a message'}</div>}
                             {editingMessageId === item.id ? <AppForm className="message-edit-form" onSubmit={event => { event.preventDefault(); void editMessage(item.id); }}>
@@ -9599,7 +9775,7 @@ useEffect(() => {
                                 {sharedPostDetails[item.shared_post_id]?.thumbnail_url && <SignedImage src={sharedPostDetails[item.shared_post_id].thumbnail_url!} alt=""/>}
                                 <span><strong>{item.message_type === 'reel' ? 'Shared a Reel' : 'Shared a post'}</strong><small>{sharedPostDetails[item.shared_post_id]?.owner_name ?? 'Tap to open'}{sharedPostDetails[item.shared_post_id]?.content ? ` · ${sharedPostDetails[item.shared_post_id].content}` : ''}</small></span><Icon name="arrow-up-right" size={16}/>
                               </button>}
-                              {item.shared_profile_id && <button type="button" className="shared-contact-card" onClick={() => openProfile(item.shared_profile_id!)}><Avatar name={profilesById[item.shared_profile_id]?.name ?? item.content} src={profilesById[item.shared_profile_id]?.avatar_url}/><span><strong>{profilesById[item.shared_profile_id]?.name ?? 'TRELQO member'}</strong><small>@{profilesById[item.shared_profile_id]?.username ?? 'member'}</small></span><span className="shared-contact-open">View profile</span></button>}
+                              {item.shared_profile_id && <button type="button" className="shared-contact-card" onClick={() => openProfile(item.shared_profile_id!)}><Avatar name={profilesById[item.shared_profile_id]?.name ?? item.content} src={profilesById[item.shared_profile_id]?.avatar_url}/><span><strong>{profilesById[item.shared_profile_id]?.name ?? 'Qlipzagram member'}</strong><small>@{profilesById[item.shared_profile_id]?.username ?? 'member'}</small></span><span className="shared-contact-open">View profile</span></button>}
                               {item.edited_at && <small className="message-edited">Edited</small>}
                             </>}
                             {itemReactions.length > 0 && <div className="message-reactions">
@@ -9656,7 +9832,7 @@ useEffect(() => {
             </section>
           ) : currentPath === '/ads' ? (
             <section className="stack">
-              <div className="card info-card"><strong>Campaign manager</strong><p className="muted small">Submit image or video ads for review. Approved campaigns are paced against their budget and schedule, with a three-impression-per-viewer daily limit. Charges are recorded in TRELQO campaign analytics; external payment processing is not configured.</p></div>
+              <div className="card info-card"><strong>Campaign manager</strong><p className="muted small">Submit image or video ads for review. Approved campaigns are paced against their budget and schedule, with a three-impression-per-viewer daily limit. Charges are recorded in Qlipzagram campaign analytics; external payment processing is not configured.</p></div>
               <button className="button self-start" onClick={() => setCreateKind('ad')}>＋ Create campaign</button>
               {!campaigns.length && <EmptyState title="No campaigns yet" text="Create an ad campaign and submit it for moderation review." />}
               {campaigns.map(campaign => (
@@ -9906,8 +10082,8 @@ useEffect(() => {
                   <button className="button button-outline button-small" onClick={() => navigate('/profile')}>View profile</button>
                   <button className="button button-outline button-small" onClick={() => navigate('/settings')}>Edit profile</button>
                 </div>
-                <div className="card quick-links"><h3>Grow on TRELQO</h3><button onClick={() => navigate('/jobs')}>Find opportunities <span>→</span></button><button onClick={() => navigate('/business')}>Build your business page <span>→</span></button></div>
-                <p className="muted tiny">TRELQO · Connect. Discover. Grow.</p>
+                <div className="card quick-links"><h3>Grow on Qlipzagram</h3><button onClick={() => navigate('/jobs')}>Find opportunities <span>→</span></button><button onClick={() => navigate('/business')}>Build your business page <span>→</span></button></div>
+                <p className="muted tiny">Qlipzagram · Connect. Discover. Grow.</p>
               </aside>}
             </section>
           )}
@@ -9938,7 +10114,7 @@ useEffect(() => {
               {floatingConversationRows.map(conversation => <button type="button" className="floating-message-row" key={conversation.id} onClick={() => { setFloatingChatConversationId(conversation.id); setActiveConversation(conversation.id); setMessages([]); setMessagesReady(false); setFloatingMessagesOpen(true); }}>
                 <Avatar name={conversation.other_name} src={conversation.other_avatar_url}/><span className="floating-message-copy"><strong>{conversation.other_name}</strong><small>{conversation.last_message || (conversation.is_group ? 'Group conversation' : `@${conversation.other_username}`)}</small></span><time>{conversation.last_message_at ? formatMessageTime(conversation.last_message_at) : ''}</time>{conversation.unread_count > 0 && <i aria-label={`${conversation.unread_count} unread messages`}>{conversation.unread_count > 9 ? '9+' : conversation.unread_count}</i>}
               </button>)}
-              {!conversations.length && <div className="floating-message-empty"><Icon name="message"/><strong>No conversations yet</strong><small>Messages from your TRELQO community will appear here.</small></div>}
+              {!conversations.length && <div className="floating-message-empty"><Icon name="message"/><strong>No conversations yet</strong><small>Messages from your Qlipzagram community will appear here.</small></div>}
               {!!conversations.length && !floatingConversationRows.length && <p className="muted small center-copy">No conversations match that search.</p>}
             </div>
             <button type="button" className="floating-message-compose" onClick={() => { setNewMessageOpen(true); setFloatingMessagesOpen(false); navigate('/messages'); }}>New message</button>
@@ -10017,7 +10193,7 @@ useEffect(() => {
         </section>
       </div>}
       {nicknameEditorOpen && <div className="modal-backdrop" role="presentation" onClick={() => setNicknameEditorOpen(false)}><section className="modal card nickname-dialog" role="dialog" aria-modal="true" aria-labelledby="nickname-title" onClick={event => event.stopPropagation()}><div className="profile-section-heading"><h2 id="nickname-title">Set chat nickname</h2><button type="button" className="text-button" onClick={() => setNicknameEditorOpen(false)}>Close</button></div><p className="muted small">Only you see this nickname. Their profile name and username remain unchanged.</p><label className="field-label">Nickname<FormInput autoFocus value={nicknameDraft} maxLength={40} onChange={event => setNicknameDraft(event.target.value)} placeholder="Enter a nickname"/></label><div className="row end"><button type="button" className="button button-outline" onClick={() => void saveConversationNickname(nicknameTargetId, '')}>Remove</button><button type="button" className="button" disabled={!nicknameDraft.trim()} onClick={() => void saveConversationNickname(nicknameTargetId, nicknameDraft)}>Save nickname</button></div></section></div>}
-      {reportTarget && <ReportDialog targetType={reportTarget.messageId ? 'message' : 'account'} onClose={() => setReportTarget(null)} onSubmit={async (category, subcategory, explanation) => { if (!db || !session) throw new Error('Sign in to submit this report.'); const reason = `${category}: ${subcategory}${explanation ? ` — ${explanation}` : ''}`.slice(0, 500); const { error } = await db.from('message_reports').insert({ reporter_id: session.user.id, reported_user_id: reportTarget.userId, message_id: reportTarget.messageId ?? null, reason }); if (error) throw error; setReportTarget(null); setMessage('Report submitted to TRELQO moderation.'); }}/ >}
+      {reportTarget && <ReportDialog targetType={reportTarget.messageId ? 'message' : 'account'} onClose={() => setReportTarget(null)} onSubmit={async (category, subcategory, explanation) => { if (!db || !session) throw new Error('Sign in to submit this report.'); const reason = `${category}: ${subcategory}${explanation ? ` — ${explanation}` : ''}`.slice(0, 500); const { error } = await db.from('message_reports').insert({ reporter_id: session.user.id, reported_user_id: reportTarget.userId, message_id: reportTarget.messageId ?? null, reason }); if (error) throw error; setReportTarget(null); setMessage('Report submitted to Qlipzagram moderation.'); }}/ >}
       {profileShareTarget && <div className="modal-backdrop dm-modal-backdrop" role="presentation" onClick={() => setProfileShareTarget(null)}>
         <section className="modal card profile-share-dialog" role="dialog" aria-modal="true" aria-label={`Share ${profileShareTarget.name}'s profile`} onClick={event => event.stopPropagation()}>
           <div className="profile-section-heading"><div><h2>Share profile</h2><p className="muted small">{profileShareTarget.name}</p></div><button type="button" className="text-button" onClick={() => setProfileShareTarget(null)}>Close</button></div>
@@ -10034,6 +10210,7 @@ useEffect(() => {
           <p className="muted small">{messageToShare.media_type === 'video' ? 'Reel' : 'Post'} · {messageToShare.owner_name}</p>
           <div className="row reel-share-actions">
             {messageToShare.media_type === 'video' && <button type="button" className="button button-outline button-small" disabled={downloadingVideoIds.has(messageToShare.id)} onClick={() => { setMessageToShare(null); void downloadVideoPost(messageToShare); }}>{downloadingVideoIds.has(messageToShare.id) ? 'Downloading…' : 'Download video'}</button>}
+            {messageToShare.media_type === 'image' && (messageToShare.media_url || messageToShare.media_urls?.length) && <button type="button" className="button button-outline button-small" disabled={downloadingVideoIds.has(messageToShare.id)} onClick={() => { setMessageToShare(null); void downloadVideoPost(messageToShare); }}>Download image</button>}
             <button type="button" className="button button-outline button-small" onClick={() => void shareOutsideDM(messageToShare)}>Other apps</button>
             <button type="button" className="button button-outline button-small" onClick={() => shareReelOnWhatsApp(messageToShare)}>WhatsApp</button>
             <button type="button" className="button button-outline button-small" onClick={() => copyReelLink(messageToShare)}>Copy link</button>
@@ -10185,7 +10362,7 @@ useEffect(() => {
 }
 
 function Brand() {
-  return <span className="brand-mark">TRELQO</span>;
+  return <span className="brand-mark"><span className="brand-symbol" aria-hidden="true">Q</span><span className="brand-name">lipzagram</span></span>;
 }
 
 function SearchResultsSection({
@@ -10471,15 +10648,15 @@ function SearchResultsSection({
 
   const activeResultsCount = tab === 'people' ? people.length : tab === 'posts' ? postResults.length : tab === 'reels' ? reelResults.length : tab === 'hashtags' ? hashtags.length : tab === 'communities' ? communityResults.length : tab === 'marketplace' ? productResults.length : tab === 'services' ? serviceResults.length : people.length + postResults.length + reelResults.length + hashtags.length + productResults.length + serviceResults.length + jobResults.length + communityResults.length;
   return <section className="search-results-page">
-    <header className="search-results-heading"><div><p className="eyebrow">SEARCH TRELQO</p><h2>Results for <span>“{query}”</span></h2><p className="muted small">Searches only include content visible to your account.</p></div><button type="button" className="button button-outline" onClick={() => onSearch(query)}>Edit search</button></header>
+    <header className="search-results-heading"><div><p className="eyebrow">SEARCH Qlipzagram</p><h2>Results for <span>“{query}”</span></h2><p className="muted small">Searches only include content visible to your account.</p></div><button type="button" className="button button-outline" onClick={() => onSearch(query)}>Edit search</button></header>
     <div className="search-tabs" role="tablist" aria-label="Search result categories">{tabs.map(item => <button type="button" key={item.id} role="tab" aria-selected={tab === item.id} className={tab === item.id ? 'active' : ''} onClick={() => chooseTab(item.id)}>{item.label}</button>)}</div>
     {renderFilters()}
     {loading && <div className="search-skeleton-grid" aria-label="Loading search results">{Array.from({ length: tab === 'posts' || tab === 'top' ? 3 : 6 }, (_, index) => <div className="search-result-skeleton" key={index}/>)}</div>}
     {error && <div className="card search-error"><p role="alert">Search failed: {error}</p><button type="button" className="button button-outline button-small" onClick={() => setRetryToken(value => value + 1)}>Retry</button></div>}
     {!loading && !error && normalizedQuery.length < 1 && <div className="card search-history-panel"><div className="row"><h3>Recent searches</h3>{recentSearches.length > 0 && <button className="text-button" onClick={onClearHistory}>Clear history</button>}</div>{recentSearches.length ? <div className="search-history-list">{recentSearches.map(item => <button type="button" key={item} onClick={() => onSearch(item)}><Icon name="search" size={17}/>{item}</button>)}</div> : <p className="muted">Your searches will appear here.</p>}{trendingTags.length > 0 && <><h3 className="search-trending-heading">Popular searches</h3><div className="search-history-list">{trendingTags.map(tag => <button type="button" key={tag.tag} onClick={() => onSearch(`#${tag.tag}`)}><Icon name="megaphone" size={17}/>#{tag.tag}</button>)}</div></>}</div>}
     {!loading && !error && activeResultsCount === 0 && normalizedQuery && <div className="card search-empty"><span className="empty-icon"><Icon name="search"/></span><h3>No results found</h3><p className="muted">Try another name, caption, hashtag, product, service or community.</p>{recentSearches.length > 0 && <div className="search-history-list">{recentSearches.slice(0, 5).map(item => <button key={item} onClick={() => onSearch(item)}>{item}</button>)}</div>}</div>}
-    {!loading && !error && tab === 'top' && people.length > 0 && <section className="search-result-section"><div className="search-result-section-heading"><h3>People</h3><button className="text-button" onClick={() => chooseTab('people')}>See all people</button></div><div className="search-people-list">{people.slice(0, 3).map(person => <article className="card search-person-card" key={person.id}><button className="search-person-identity" onClick={() => onOpenProfile(person.id)}><Avatar name={person.name} src={person.avatar_url} size="large"/><span><strong>{person.name} <VerifiedMark badge={person.verification_badge} rewardBadge={person.reward_badge}/></strong><small>@{person.username}</small><small className="search-person-bio">{person.bio || 'TRELQO member'}</small><small>{person.followers.toLocaleString()} followers</small></span></button><div className="search-person-actions"><button className={`button button-small ${following.has(person.id) ? 'button-outline' : ''}`} onClick={() => onFollow(person.id)}>{following.has(person.id) ? 'Following' : pendingFollowTargets.has(person.id) ? 'Requested' : 'Follow'}</button><button className="button button-outline button-small" onClick={() => onOpenProfile(person.id)}>View profile</button></div></article>)}</div></section>}
-    {!loading && !error && tab === 'people' && people.length > 0 && <div className="search-people-list">{people.map(person => <article className="card search-person-card" key={person.id}><button className="search-person-identity" onClick={() => onOpenProfile(person.id)}><Avatar name={person.name} src={person.avatar_url} size="large"/><span><strong>{person.name} <VerifiedMark badge={person.verification_badge} rewardBadge={person.reward_badge}/></strong><small>@{person.username}</small><small className="search-person-bio">{person.bio || 'TRELQO member'}</small><small>{person.followers.toLocaleString()} followers</small></span></button><div className="search-person-actions"><button className={`button button-small ${following.has(person.id) ? 'button-outline' : ''}`} onClick={() => onFollow(person.id)}>{following.has(person.id) ? 'Following' : pendingFollowTargets.has(person.id) ? 'Requested' : 'Follow'}</button><button className="button button-outline button-small" onClick={() => onOpenProfile(person.id)}>View profile</button></div></article>)}</div>}
+    {!loading && !error && tab === 'top' && people.length > 0 && <section className="search-result-section"><div className="search-result-section-heading"><h3>People</h3><button className="text-button" onClick={() => chooseTab('people')}>See all people</button></div><div className="search-people-list">{people.slice(0, 3).map(person => <article className="card search-person-card" key={person.id}><button className="search-person-identity" onClick={() => onOpenProfile(person.id)}><Avatar name={person.name} src={person.avatar_url} size="large"/><span><strong>{person.name} <VerifiedMark badge={person.verification_badge} rewardBadge={person.reward_badge}/></strong><small>@{person.username}</small><small className="search-person-bio">{person.bio || 'Qlipzagram member'}</small><small>{person.followers.toLocaleString()} followers</small></span></button><div className="search-person-actions"><button className={`button button-small ${following.has(person.id) ? 'button-outline' : ''}`} onClick={() => onFollow(person.id)}>{following.has(person.id) ? 'Following' : pendingFollowTargets.has(person.id) ? 'Requested' : 'Follow'}</button><button className="button button-outline button-small" onClick={() => onOpenProfile(person.id)}>View profile</button></div></article>)}</div></section>}
+    {!loading && !error && tab === 'people' && people.length > 0 && <div className="search-people-list">{people.map(person => <article className="card search-person-card" key={person.id}><button className="search-person-identity" onClick={() => onOpenProfile(person.id)}><Avatar name={person.name} src={person.avatar_url} size="large"/><span><strong>{person.name} <VerifiedMark badge={person.verification_badge} rewardBadge={person.reward_badge}/></strong><small>@{person.username}</small><small className="search-person-bio">{person.bio || 'Qlipzagram member'}</small><small>{person.followers.toLocaleString()} followers</small></span></button><div className="search-person-actions"><button className={`button button-small ${following.has(person.id) ? 'button-outline' : ''}`} onClick={() => onFollow(person.id)}>{following.has(person.id) ? 'Following' : pendingFollowTargets.has(person.id) ? 'Requested' : 'Follow'}</button><button className="button button-outline button-small" onClick={() => onOpenProfile(person.id)}>View profile</button></div></article>)}</div>}
     {!loading && !error && (tab === 'posts' || (tab === 'top' && postResults.length > 0)) && <div className="search-post-results">{postResults.map(post => <div className="search-post-result" key={post.id}><PostCard post={post} comments={comments[post.id] ?? []} commentCount={commentCounts[post.id] ?? null} commentsLoaded={commentsLoaded.has(post.id)} commentsLoading={commentsLoading.has(post.id)} hasMoreComments={commentsHaveMore[post.id] ?? false} onLoadComments={() => onLoadComments(post.id)} liked={likedPosts.has(post.id)} saved={savedItems.has(`post:${post.id}`)} following={following.has(post.owner)} canFollow={post.owner !== currentUserId} isOwner={post.owner === currentUserId} currentUserId={currentUserId} onLike={() => void onLike(post)} onSave={() => onSave(post.id)} onFollow={() => onFollow(post.owner)} onComment={(content, parentId) => onComment(post.id, content, parentId)} onDeletePost={() => onDeletePost(post)} onDeleteComment={commentId => onDeleteComment(post.id, commentId)} onEditComment={(commentId, content) => onEditComment(post.id, commentId, content)} onProfile={onOpenProfile} onOpenReel={() => onOpenReel(post)} onShare={() => onShare(post)} onReport={() => onReport(post)} onHashtag={onHashtag}/><button type="button" className="button button-outline button-small search-post-open" onClick={() => onOpenPost(post)}>Open post details</button></div>)}</div>}
     {!loading && !error && tab === 'reels' && reelResults.length > 0 && <div className="search-reels-grid">{reelResults.map(post => <button type="button" className="search-reel-tile" key={post.id} onClick={() => onOpenReel(post)} aria-label={`Play reel by ${post.owner_name}`}><SignedVideo src={post.media_url} poster={post.thumbnail_url ?? undefined} muted playsInline preload={post.thumbnail_url ? 'none' : 'metadata'} onMouseEnter={event => { void event.currentTarget.play().catch(() => undefined); }} onMouseLeave={event => { event.currentTarget.pause(); event.currentTarget.currentTime = 0; }}/><span className="search-reel-overlay"><span className="search-reel-play"><Icon name="play" size={22}/></span><span><strong>@{post.owner_username || post.owner_name}</strong><small>{post.content}</small></span><b>{post.view_count.toLocaleString()} views</b></span></button>)}</div>}
     {!loading && !error && tab === 'hashtags' && hashtags.length > 0 && <div className="search-hashtag-list">{hashtags.map(tag => <button className="card search-hashtag-row" key={tag.tag} onClick={() => onHashtag(tag.tag)}><span className="search-hashtag-mark">#</span><span><strong>#{tag.tag}</strong><small>{tag.posts.toLocaleString()} matching posts</small></span><Icon name="arrow-right"/></button>)}</div>}
@@ -10606,13 +10783,13 @@ function ScreenTimeDashboard({ db, userId, liveStartedAt }: {
   const maxSeconds = Math.max(1, ...days.map(item => item.total_seconds));
 
   return <section className="screen-time-dashboard stack">
-    <header className="profile-section-heading"><div><p className="eyebrow">YOUR ACTIVITY</p><h2>Screen time</h2><p className="muted small">Usage is counted while TRELQO is visible in one active browser tab.</p></div><button className="button button-outline button-small" disabled={loading} onClick={() => void load()}>{loading ? 'Refreshing…' : 'Refresh'}</button></header>
+    <header className="profile-section-heading"><div><p className="eyebrow">YOUR ACTIVITY</p><h2>Screen time</h2><p className="muted small">Usage is counted while Qlipzagram is visible in one active browser tab.</p></div><button className="button button-outline button-small" disabled={loading} onClick={() => void load()}>{loading ? 'Refreshing…' : 'Refresh'}</button></header>
     {error && <div className="card status-message" role="alert">Screen time failed to load: {error}<button className="button button-outline button-small" onClick={() => void load()}>Retry</button></div>}
     {loading && <div className="card search-result-skeleton" aria-label="Loading screen time"/>}
     {!loading && !error && <>
       <div className="screen-time-stat-grid"><article className="card"><span>Today</span><strong>{formatDuration(todaySeconds + liveUnsyncedSeconds)}</strong><small>{todaySessions.toLocaleString()} sessions</small></article><article className="card"><span>Current session</span><strong>{formatDuration(currentSessionSeconds)}</strong><small>{liveStartedAt ? 'Active now' : 'Paused while this tab is hidden'}</small></article><article className="card"><span>Daily average</span><strong>{formatDuration(dailyAverage)}</strong></article><article className="card"><span>Last 7 days</span><strong>{formatDuration(weeklySeconds + liveUnsyncedSeconds)}</strong></article></div>
       <section className="card screen-time-chart"><div className="profile-section-heading"><h3>Daily usage · last 7 days</h3><span className="muted small">UTC</span></div>{days.length ? <div className="screen-time-bars">{days.map(day => <div className="screen-time-bar-column" key={day.activity_date} title={`${formatDuration(day.total_seconds)}, ${day.session_count} sessions`}><strong>{formatDuration(day.total_seconds)}</strong><span className="screen-time-bar-track"><i style={{ height: `${Math.max(day.total_seconds ? 4 : 0, day.total_seconds / maxSeconds * 100)}%` }}/></span><small>{new Date(`${day.activity_date}T00:00:00Z`).toLocaleDateString(undefined, { weekday: 'short', timeZone: 'UTC' })}</small></div>)}</div> : <p className="muted small">No screen time has been recorded yet.</p>}</section>
-      <section className="card screen-time-section-card"><h3>Today by section</h3>{sections.length ? <div className="screen-time-section-list">{sections.map(item => <div key={item.section}><span>{item.section[0].toUpperCase() + item.section.slice(1)}</span><strong>{formatDuration(item.total_seconds)}</strong></div>)}</div> : <p className="muted small">Section activity will appear as you use TRELQO.</p>}</section>
+      <section className="card screen-time-section-card"><h3>Today by section</h3>{sections.length ? <div className="screen-time-section-list">{sections.map(item => <div key={item.section}><span>{item.section[0].toUpperCase() + item.section.slice(1)}</span><strong>{formatDuration(item.total_seconds)}</strong></div>)}</div> : <p className="muted small">Section activity will appear as you use Qlipzagram.</p>}</section>
     </>}
   </section>;
 }
