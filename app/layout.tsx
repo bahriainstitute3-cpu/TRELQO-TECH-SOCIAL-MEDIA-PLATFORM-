@@ -9,13 +9,12 @@ import './settings-tiles.css';
 import './profile.css';
 import './messages.css';
 import './reels.css';
-import './pins.css';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 
 export const metadata = {
-  title: 'Qlipzagram TECH — Social, Marketplace & Services',
-  description: 'Connect. Discover. Shop. Book. Grow on Qlipzagram TECH.',
+  title: 'TRELQO TECH — Social, Marketplace & Services',
+  description: 'Connect. Discover. Shop. Book. Grow on TRELQO TECH.',
 };
 
 const themeInitScript = `try{var t=localStorage.getItem('trelqo-theme');document.documentElement.dataset.theme=t==='light'?'light':'dark';}catch(e){document.documentElement.dataset.theme='dark';}`;
