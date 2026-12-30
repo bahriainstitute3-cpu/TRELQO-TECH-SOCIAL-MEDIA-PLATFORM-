@@ -5837,8 +5837,14 @@ useEffect(() => {
           scheduleWorkspaceReload(session.user.id);
         }
       })
-      .subscribe(status => {
-        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') setMessage('Inbox live updates could not connect.');
+      .subscribe((status, error) => {
+        if (!active) return;
+        if (status === 'SUBSCRIBED') {
+          setMessage(current => current === 'Inbox live updates could not connect.' ? '' : current);
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          console.warn('Inbox realtime subscription failed:', error ?? status);
+          setMessage('Inbox live updates could not connect.');
+        }
       });
 
   return () => {
@@ -10362,7 +10368,7 @@ useEffect(() => {
 }
 
 function Brand() {
-  return <span className="brand-mark"><span className="brand-symbol" aria-hidden="true">Q</span><span className="brand-name">lipzagram</span></span>;
+  return <span className="brand-mark"><svg className="brand-symbol" viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="15.5" fill="none" stroke="#68c7ff" strokeWidth="4"/><path d="m24 24 9 9" stroke="#ac8aff" strokeWidth="4" strokeLinecap="round"/><circle cx="20" cy="20" r="4" fill="#68c7ff"/></svg><span className="brand-name">lipzagram</span></span>;
 }
 
 function SearchResultsSection({
