@@ -1531,7 +1531,7 @@ function ReelPhotoSlide({ post, liked, saved, reposted, repostCount, saveCount, 
   </article>;
 }
 function ReelsViewer({
-  posts, promotedJobs, sponsoredAds, onOpenJob, onFeedback, onTrack, onResetPreferences, comments, likedPosts, savedItems, following, pendingFollowTargets, reposts, currentUserId, startPostId, message,
+  posts, promotedJobs, sponsoredAds, onOpenJob, onFeedback, onTrack, onResetPreferences, comments, likedPosts, savedItems, following, pendingFollowTargets, reposts, currentUserId, startPostId, message, getCreatorUsername,
   commentCounts, commentsLoaded, commentsLoading, commentsHaveMore, onLoadComments,
   reelMode, recommendationError, hasMoreReels, loadingMoreReels, onReelModeChange, onLoadMoreReels,
   onClose, onLike, onSave, onFollow, onRepost, onShare, onComment, onDeleteComment, onProfile, onView, onError, onReport, onCopyLink, onMessage, onOpenContentPreferences, onOpenPost, isAdmin, startTime, onShareToStory, onBlock, onHashtag,
@@ -1552,6 +1552,7 @@ function ReelsViewer({
   currentUserId: string;
   startPostId: string;
   message: string;
+  getCreatorUsername: (ownerId: string) => Promise<string | null>;
   commentCounts: Record<string, number>;
   commentsLoaded: Set<string>;
   commentsLoading: Set<string>;
@@ -2169,7 +2170,7 @@ useEffect(() => {
     }
   }
 
-  function handleReelDownload(post: Post) {
+  async function handleReelDownload(post: Post) {
     if (!post.allow_download && post.owner !== currentUserId && !isAdmin) {
       onMessage('The creator has not enabled downloads for this video.');
       return;
@@ -2177,21 +2178,26 @@ useEffect(() => {
     const video = videoRefs.current.get(post.id);
     const source = video?.currentSrc || post.media_url;
     if (!source) { onMessage('This reel video is unavailable for download.'); return; }
-    void fetch(source).then(response => {
+    try {
+      const response = await fetch(source);
       if (!response.ok) throw new Error('The video file could not be downloaded.');
-      return response.blob();
-    }).then(blob => {
-      const objectUrl = URL.createObjectURL(blob);
+      const original = await response.blob();
+      const creatorUsername = post.owner_username || await getCreatorUsername(post.owner);
+      if (!creatorUsername) throw new Error('The creator username could not be loaded for this video.');
+      const { watermarkVideo } = await import('../lib/video-watermark');
+      const watermarked = await watermarkVideo(original, creatorUsername, post.owner);
+      const objectUrl = URL.createObjectURL(watermarked.blob);
       const anchor = document.createElement('a');
       anchor.href = objectUrl;
-      const extension = blob.type.includes('webm') ? 'webm' : blob.type.includes('ogg') ? 'ogv' : 'mp4';
-      anchor.download = `trelqo-reel-${post.id}.${extension}`;
+      anchor.download = `qlipzagram-reel-${post.id}.${watermarked.extension}`;
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
       window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
       onMessage('Video download started.');
-    }).catch(error => onMessage(error instanceof Error ? error.message : 'Video download failed.'));
+    } catch (error) {
+      onMessage(error instanceof Error ? error.message : 'Video download failed.');
+    }
   }
 
   async function toggleFullscreen(postId: string) {
@@ -8990,7 +8996,13 @@ useEffect(() => {
               onOpenJob={job => { setJobTargetId(job.id); navigate('/jobs'); }} onOpenCommunity={community => { setCatalogSearch(community.title); navigate('/communities'); }} onHashtag={tag => submitGlobalSearch(`#${tag}`)} enrichPosts={enrichPostRows}
             />
           ) : currentPath === '/reels' ? (
-            <ReelsViewer onHashtag={tag => searchForHashtag(tag, true)}
+    <ReelsViewer onHashtag={tag => searchForHashtag(tag, true)}
+              getCreatorUsername={async ownerId => {
+                if (!db) return null;
+                const { data, error } = await db.from('profiles').select('username').eq('id', ownerId).maybeSingle();
+                if (error) throw error;
+                return (data as { username?: string | null } | null)?.username ?? null;
+              }}
               posts={searchResultReelPost && !reelPosts.some(post => post.id === searchResultReelPost.id) ? [...reelPosts, searchResultReelPost] : reelPosts}
               promotedJobs={reelJobs}
               sponsoredAds={sponsoredAds}
