@@ -9,6 +9,8 @@ import './settings-tiles.css';
 import './profile.css';
 import './messages.css';
 import './reels.css';
+import './mobile-app.css';
+import { MobileRuntime } from '../components/MobileRuntime';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 
@@ -38,7 +40,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         />
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
-      <body>{children}<QuickEditor /><AccountGuard /></body>
+      <body><MobileRuntime />{children}<QuickEditor /><AccountGuard /></body>
     </html>
   );
 }

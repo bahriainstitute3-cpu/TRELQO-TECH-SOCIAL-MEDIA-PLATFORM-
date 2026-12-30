@@ -10,11 +10,12 @@ import { PostPoll, PollCreate } from '../components/PostPoll';
 import TextPost from '../components/TextPost';
 import { isAdmin as isAdminEmail } from '../lib/admins';
 import { createPortal } from 'react-dom';
+import { MobileDrawer } from '../components/MobileDrawer';
 import { ReelComments } from '../components/ReelComments';
 import { AppForm, FormInput, FormSelect, FormTextarea } from '../components/FormControls';
 import { uploadMedia as uploadToCloudinary } from '../lib/uploadMedia';
 import { compressVideo } from '../lib/compressVideo';
-import { ChangeEvent, FormEvent, Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type TouchEvent as ReactTouchEvent, type VideoHTMLAttributes } from 'react';
+import { useLayoutEffect, ChangeEvent, FormEvent, Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type TouchEvent as ReactTouchEvent, type VideoHTMLAttributes } from 'react';
 import { createClient, RealtimeChannel, Session, SupabaseClient } from '@supabase/supabase-js';
 import { Upload } from 'tus-js-client';
 import {
@@ -837,7 +838,7 @@ function setHomeFeedVolumePreference(preference: FeedVolumePreference) {
 
 function updateFeedVideoPlayback(video: HTMLVideoElement, ratio: number) {
   if (ratio > 0) feedVideoVisibility.set(video, ratio);
-  else feedVideoVisibility.delete(video);
+  else { feedVideoVisibility.delete(video); video.dataset.active = 'false'; video.pause(); }
   const activeVideo = [...feedVideoVisibility.entries()]
     .filter(([, visibility]) => visibility >= 0.5)
     .sort((left, right) => right[1] - left[1])[0]?.[0];
@@ -1088,7 +1089,7 @@ function useCosmetics(ownerId: string) {
 function PostCard({
   post, comments, commentCount, commentsLoaded, commentsLoading, hasMoreComments, onLoadComments, liked, saved, following, canFollow, isOwner, currentUserId,
   onLike, onSave, onFollow, onComment, onDeletePost, onDeleteComment, onEditComment, onProfile, onOpenReel,
-  onShare, onShowLikes, onReport, onHashtag, onRecommendationFeedback, onEditPost, onCopyLink, onAddToStory, homeFeedPost = false,
+  onShare, onShowLikes, onReport, onHashtag, onRecommendationFeedback, onEditPost, onCopyLink, onAddToStory, onDownload, homeFeedPost = false,
   onToggleComments, onBlock,
 }: {
   post: Post;
@@ -1121,6 +1122,7 @@ function PostCard({
   onEditPost?: (post: Post, step?: number) => void;
   onCopyLink?: (post: Post) => void;
   onAddToStory?: (post: Post) => void;
+  onDownload?: (post: Post) => void;
   homeFeedPost?: boolean;
   onToggleComments?: (post: Post) => void;
   onBlock?: (userId: string) => void;
@@ -1214,6 +1216,7 @@ function PostCard({
               <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onSave(); }}>{saved ? 'Unsave post' : 'Save post'}</button>
               {onCopyLink && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onCopyLink(post); }}>Copy link</button>}
               {onShare && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onShare(); }}>Share</button>}
+              {post.media_type === 'video' && onDownload && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onDownload(post); }}>Download video</button>}
               {onAddToStory && post.media_type === 'video' && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onAddToStory(post); }}>Add to Story</button>}
               {onToggleComments && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onToggleComments(post); }}>{post.allow_comments === false ? 'Turn comments on' : 'Turn comments off'}</button>}
               <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onEditPost?.(post, 2); }}>Manage audience</button>
@@ -1221,6 +1224,7 @@ function PostCard({
               <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onSave(); }}>{saved ? 'Unsave post' : 'Save post'}</button>
               {onCopyLink && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onCopyLink(post); }}>Copy link</button>}
               {onShare && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onShare(); }}>Share</button>}
+              {post.media_type === 'video' && onDownload && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onDownload(post); }}>Download video</button>}
               {onAddToStory && post.media_type === 'video' && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onAddToStory(post); }}>Add to Story</button>}
               {onReport && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onReport(); }}>Report post</button>}
               {onRecommendationFeedback && <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onRecommendationFeedback(post, 'not_interested'); }}>Not interested</button>}
@@ -1531,7 +1535,7 @@ function ReelPhotoSlide({ post, liked, saved, reposted, repostCount, saveCount, 
   </article>;
 }
 function ReelsViewer({
-  posts, promotedJobs, sponsoredAds, onOpenJob, onFeedback, onTrack, onResetPreferences, comments, likedPosts, savedItems, following, pendingFollowTargets, reposts, currentUserId, startPostId, message, getCreatorUsername,
+  posts, promotedJobs, sponsoredAds, onOpenJob, onFeedback, onTrack, onResetPreferences, comments, likedPosts, savedItems, following, pendingFollowTargets, reposts, currentUserId, startPostId, message, onDownloadVideo,
   commentCounts, commentsLoaded, commentsLoading, commentsHaveMore, onLoadComments,
   reelMode, recommendationError, hasMoreReels, loadingMoreReels, onReelModeChange, onLoadMoreReels,
   onClose, onLike, onSave, onFollow, onRepost, onShare, onComment, onDeleteComment, onProfile, onView, onError, onReport, onCopyLink, onMessage, onOpenContentPreferences, onOpenPost, isAdmin, startTime, onShareToStory, onBlock, onHashtag,
@@ -1552,7 +1556,7 @@ function ReelsViewer({
   currentUserId: string;
   startPostId: string;
   message: string;
-  getCreatorUsername: (ownerId: string) => Promise<string | null>;
+  onDownloadVideo: (post: Post, sourceOverride?: string) => void;
   commentCounts: Record<string, number>;
   commentsLoaded: Set<string>;
   commentsLoading: Set<string>;
@@ -1752,6 +1756,11 @@ useEffect(() => {
     observer.observe(sentinel);
     return () => observer.disconnect();
   }, [hasMoreReels, loadingMoreReels, onLoadMoreReels, feedPosts.length]);
+
+  useLayoutEffect(() => () => {
+    playAttemptRef.current += 1;
+    videoRefs.current.forEach(video => video.pause());
+  }, []);
 
   useEffect(() => {
     const playAttempt = ++playAttemptRef.current;
@@ -2170,36 +2179,6 @@ useEffect(() => {
     }
   }
 
-  async function handleReelDownload(post: Post) {
-    if (!post.allow_download && post.owner !== currentUserId && !isAdmin) {
-      onMessage('The creator has not enabled downloads for this video.');
-      return;
-    }
-    const video = videoRefs.current.get(post.id);
-    const source = video?.currentSrc || post.media_url;
-    if (!source) { onMessage('This reel video is unavailable for download.'); return; }
-    try {
-      const response = await fetch(source);
-      if (!response.ok) throw new Error('The video file could not be downloaded.');
-      const original = await response.blob();
-      const creatorUsername = post.owner_username || await getCreatorUsername(post.owner);
-      if (!creatorUsername) throw new Error('The creator username could not be loaded for this video.');
-      const { watermarkVideo } = await import('../lib/video-watermark');
-      const watermarked = await watermarkVideo(original, creatorUsername, post.owner);
-      const objectUrl = URL.createObjectURL(watermarked.blob);
-      const anchor = document.createElement('a');
-      anchor.href = objectUrl;
-      anchor.download = `qlipzagram-reel-${post.id}.${watermarked.extension}`;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
-      onMessage('Video download started.');
-    } catch (error) {
-      onMessage(error instanceof Error ? error.message : 'Video download failed.');
-    }
-  }
-
   async function toggleFullscreen(postId: string) {
     try {
       const frame = frameRefs.current.get(postId);
@@ -2448,6 +2427,7 @@ useEffect(() => {
                         {[
                           { label: floatingPlayerId === post.id ? 'Floating Player (On)' : 'Floating Player', icon: 'M4 4h11v5M4 4v16h7M13 12h7v9h-7zM7 8l4 4M11 8v4H7', run: () => void toggleFloatingPlayer(post.id) },
                           { label: 'Captions', icon: 'M3 18 8 6l5 12M5 14h6M21 12v6M21 15a3 3 0 1 1-6 0 3 3 0 0 1 6 0z', run: () => toggleCaptions(post.id) },
+                          ...(post.media_type === 'video' ? [{ label: 'Download video', icon: 'M12 4v11m-5-5 5 5 5-5M5 20h14', run: () => onDownloadVideo(post, videoRefs.current.get(post.id)?.currentSrc || post.media_url || undefined) }] : []),
                           { label: 'Not interested', icon: 'M12 21s-8-5.2-8-11a4.6 4.6 0 0 1 8-3 4.6 4.6 0 0 1 8 3c0 5.8-8 11-8 11zM12 7l-2 4 4 2-2 4', run: () => onFeedback(post, 'not_interested') },
                           ...(post.owner !== currentUserId ? [{ label: 'Report', icon: 'M5 21V4h13l-3 4.5 3 4.5H5', run: () => onReport(post) }] : []),
                         ].map(item => (
@@ -2497,7 +2477,7 @@ useEffect(() => {
         <button type="button" role="switch" aria-checked={autoScroll} className="reel-context-menu-row" onClick={() => { setAutoScroll(value => !value); setVideoContextMenu(null); }}><span><Icon name="arrow-down" /> Auto scroll</span><span className={`reel-context-switch ${autoScroll ? 'active' : ''}`} aria-hidden="true"><i /></span></button>
         <button type="button" className="reel-context-menu-row" onClick={() => { setVideoContextMenu(null); void toggleFloatingPlayer(contextMenuPost.id); }}><span><Icon name="clapperboard" /> Floating player</span><span className="reel-context-menu-trailing">{floatingPlayerId === contextMenuPost.id ? 'On' : 'Open'}</span></button>
         <button type="button" className={`reel-context-menu-row ${contextCaptionsAvailable ? '' : 'unavailable'}`} onClick={() => { toggleCaptions(contextMenuPost.id); setVideoContextMenu(null); }}><span><Icon name="message" /> Captions</span><span className="reel-context-menu-trailing">{contextCaptionsAvailable ? captionsEnabled ? 'On' : 'Off' : 'Unavailable'}</span></button>
-        <button type="button" className={`reel-context-menu-row ${!contextMenuPost.allow_download && contextMenuPost.owner !== currentUserId && !isAdmin ? 'unavailable' : ''}`} onClick={() => { handleReelDownload(contextMenuPost); setVideoContextMenu(null); }}><span><Icon name="arrow-down" /> Download video</span></button>
+        <button type="button" className={`reel-context-menu-row ${!contextMenuPost.allow_download && contextMenuPost.owner !== currentUserId && !isAdmin ? 'unavailable' : ''}`} onClick={() => { onDownloadVideo(contextMenuPost, videoRefs.current.get(contextMenuPost.id)?.currentSrc || contextMenuPost.media_url || undefined); setVideoContextMenu(null); }}><span><Icon name="arrow-down" /> Download video</span></button>
         <div className="reel-context-menu-divider" />
         <button type="button" className="reel-context-menu-row" onClick={() => { onShare(contextMenuPost); setVideoContextMenu(null); }}><span><Icon name="share" /> Share</span></button>
         <button type="button" className="reel-context-menu-row" onClick={() => { onCopyLink(contextMenuPost); setVideoContextMenu(null); }}><span><Icon name="link" /> Copy link</span></button>
@@ -3300,6 +3280,7 @@ export default function Page() {
   const [groupMembersOpen, setGroupMembersOpen] = useState(false);
   const [messageToShare, setMessageToShare] = useState<Post | null>(null);
   const [profileShareTarget, setProfileShareTarget] = useState<{ id: string; name: string } | null>(null);
+  const [downloadingVideoIds, setDownloadingVideoIds] = useState<Set<string>>(() => new Set());
   const [shareRecipientQuery, setShareRecipientQuery] = useState('');
   const [shareRecipients, setShareRecipients] = useState<ConnectionPerson[]>([]);
   const [shareRecipientIds, setShareRecipientIds] = useState<Set<string>>(new Set());
@@ -7161,6 +7142,93 @@ useEffect(() => {
     setMessage(exists ? 'Repost removed.' : 'Reel reposted.');
   }
 
+  async function downloadVideoPost(post: Post, sourceOverride?: string) {
+    if (downloadingVideoIds.has(post.id)) return;
+    if (post.media_type !== 'video' || !post.media_url) {
+      setMessage('This video is unavailable for download.');
+      return;
+    }
+    const currentUserId = session?.user.id ?? '';
+    if (!post.allow_download && post.owner !== currentUserId && !isAdmin) {
+      setMessage('The creator has not enabled downloads for this video.');
+      return;
+    }
+    const source = sourceOverride || post.media_url;
+    setDownloadingVideoIds(current => new Set(current).add(post.id));
+    setMessage('Downloading original video…');
+    try {
+      const response = await fetch(source);
+      if (!response.ok) throw new Error('The original video could not be downloaded.');
+      let original: Blob;
+      const totalBytes = Number(response.headers.get('content-length'));
+      if (response.body) {
+        const reader = response.body.getReader();
+        const chunks: BlobPart[] = [];
+        let receivedBytes = 0;
+        let lastReportedPercent = -10;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            chunks.push(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength) as ArrayBuffer);
+            receivedBytes += value.byteLength;
+            if (totalBytes > 0) {
+              const percent = Math.floor(receivedBytes / totalBytes * 100);
+              if (percent - lastReportedPercent >= 10 || percent === 100) {
+                lastReportedPercent = percent;
+                setMessage(`Downloading original video ${percent}%…`);
+              }
+            }
+          }
+        }
+        original = new Blob(chunks, { type: response.headers.get('content-type') || 'video/mp4' });
+      } else {
+        original = await response.blob();
+      }
+
+      const creatorUsername = post.owner_username || (db
+        ? ((await db.from('profiles').select('username').eq('id', post.owner).maybeSingle()).data as { username?: string | null } | null)?.username
+        : null);
+      if (!creatorUsername) throw new Error('The creator username could not be loaded for this video.');
+      const { watermarkVideo } = await import('../lib/video-watermark');
+      const watermarked = await watermarkVideo(original, creatorUsername, post.owner, progress => {
+        setMessage(`Applying QLIPZAGRAM watermark ${Math.round(progress * 100)}%…`);
+      });
+      const fileName = `qlipzagram-video-${post.id}.${watermarked.extension}`;
+      const file = new File([watermarked.blob], fileName, { type: watermarked.blob.type });
+      const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      if (isIos && navigator.canShare?.({ files: [file] }) && navigator.share) {
+        try {
+          await navigator.share({ files: [file], title: 'QLIPZAGRAM video' });
+          setMessage('Watermarked video ready to save or share.');
+          return;
+        } catch (error) {
+          if (error instanceof DOMException && error.name === 'AbortError') {
+            setMessage('Video download cancelled.');
+            return;
+          }
+        }
+      }
+      const objectUrl = URL.createObjectURL(file);
+      const anchor = document.createElement('a');
+      anchor.href = objectUrl;
+      anchor.download = fileName;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+      setMessage('Watermarked video download started.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Video download failed.');
+    } finally {
+      setDownloadingVideoIds(current => {
+        const next = new Set(current);
+        next.delete(post.id);
+        return next;
+      });
+    }
+  }
+
   function shareReel(post: Post) {
     setMessageToShare(post);
     setShareRecipientQuery('');
@@ -7209,6 +7277,7 @@ useEffect(() => {
     return {
       onEditPost: (item: Post, step = 1) => { setEditingPost(item); setPostDraftToEdit(null); setPostEditorStep(step); setCreateKind('post'); },
       onCopyLink: copyPostLink,
+      onDownload: (item: Post) => { void downloadVideoPost(item); },
       onAddToStory: (item: Post) => { setStoryReelPost(item); setCreateKind('story'); },
       onToggleComments: togglePostComments,
       onBlock: (userId: string) => void blockUser(userId),
@@ -8945,6 +9014,12 @@ useEffect(() => {
             </button>
           </div>
         </aside>
+        {sidebarOpen && <MobileDrawer
+          name={profile?.name ?? 'Account'} username={profile?.username ?? ''}
+          avatar={<Avatar name={profile?.name ?? 'Account'} src={profile?.avatar_url} />}
+          badge={profile ? <VerifiedMark badge={profile.verification_badge} rewardBadge={profile.reward_badge} /> : null}
+          unreadNotifications={unreadNotificationCount} unreadMessages={unreadConversationCount}
+          onNavigate={navigate} onLogout={() => void signOut()} onClose={() => setSidebarOpen(false)} />}
         {sidebarOpen && <button type="button" className="sidebar-scrim" aria-label="Close navigation menu" onClick={() => setSidebarOpen(false)} />}
 
         <main className="main-content" key={currentPath}>
@@ -8996,13 +9071,8 @@ useEffect(() => {
               onOpenJob={job => { setJobTargetId(job.id); navigate('/jobs'); }} onOpenCommunity={community => { setCatalogSearch(community.title); navigate('/communities'); }} onHashtag={tag => submitGlobalSearch(`#${tag}`)} enrichPosts={enrichPostRows}
             />
           ) : currentPath === '/reels' ? (
-    <ReelsViewer onHashtag={tag => searchForHashtag(tag, true)}
-              getCreatorUsername={async ownerId => {
-                if (!db) return null;
-                const { data, error } = await db.from('profiles').select('username').eq('id', ownerId).maybeSingle();
-                if (error) throw error;
-                return (data as { username?: string | null } | null)?.username ?? null;
-              }}
+            <ReelsViewer onHashtag={tag => searchForHashtag(tag, true)}
+              onDownloadVideo={(post, source) => { void downloadVideoPost(post, source); }}
               posts={searchResultReelPost && !reelPosts.some(post => post.id === searchResultReelPost.id) ? [...reelPosts, searchResultReelPost] : reelPosts}
               promotedJobs={reelJobs}
               sponsoredAds={sponsoredAds}
@@ -9963,6 +10033,7 @@ useEffect(() => {
           <div className="profile-section-heading"><h2>Share with friends</h2><button className="text-button" onClick={() => setMessageToShare(null)}>Close</button></div>
           <p className="muted small">{messageToShare.media_type === 'video' ? 'Reel' : 'Post'} · {messageToShare.owner_name}</p>
           <div className="row reel-share-actions">
+            {messageToShare.media_type === 'video' && <button type="button" className="button button-outline button-small" disabled={downloadingVideoIds.has(messageToShare.id)} onClick={() => { setMessageToShare(null); void downloadVideoPost(messageToShare); }}>{downloadingVideoIds.has(messageToShare.id) ? 'Downloading…' : 'Download video'}</button>}
             <button type="button" className="button button-outline button-small" onClick={() => void shareOutsideDM(messageToShare)}>Other apps</button>
             <button type="button" className="button button-outline button-small" onClick={() => shareReelOnWhatsApp(messageToShare)}>WhatsApp</button>
             <button type="button" className="button button-outline button-small" onClick={() => copyReelLink(messageToShare)}>Copy link</button>
