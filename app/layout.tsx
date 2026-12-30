@@ -11,12 +11,14 @@ import './messages.css';
 import './reels.css';
 import './mobile-app.css';
 import { MobileRuntime } from '../components/MobileRuntime';
+import { PWAInstallButton } from '../components/PWAInstallButton';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 
 export const metadata = {
   title: 'Qlipzagram — Social, Marketplace & Services',
   description: 'Connect. Discover. Shop. Book. Grow on Qlipzagram.',
+  manifest: '/manifest.webmanifest',
 };
 
 const themeInitScript = `try{var t=localStorage.getItem('trelqo-theme');document.documentElement.dataset.theme=t==='light'?'light':'dark';}catch(e){document.documentElement.dataset.theme='dark';}`;
@@ -40,7 +42,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         />
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
-      <body><MobileRuntime />{children}<QuickEditor /><AccountGuard /></body>
+      <body><MobileRuntime /><PWAInstallButton />{children}<QuickEditor /><AccountGuard /></body>
     </html>
   );
 }

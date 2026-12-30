@@ -1,4 +1,6 @@
 'use client';
+import Image from 'next/image';
+import brandLogo from './Icon.png';
 import { DailyLimit, CollabLine, CollabPicker, inviteCollaborators, MentionField } from '../components/Social';
 import { ProfileCompletion, ProfileDetailsEditor } from '../components/ProfileAbout';
 import { VerifiedSeal } from '../components/VerifiedSeal';
@@ -10368,7 +10370,7 @@ useEffect(() => {
 }
 
 function Brand() {
-  return <span className="brand-mark"><svg className="brand-symbol" viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="15.5" fill="none" stroke="#68c7ff" strokeWidth="4"/><path d="m24 24 9 9" stroke="#ac8aff" strokeWidth="4" strokeLinecap="round"/><circle cx="20" cy="20" r="4" fill="#68c7ff"/></svg><span className="brand-name">lipzagram</span></span>;
+  return <span className="brand-mark"><Image className="brand-symbol" src={brandLogo} alt="" priority/><span className="brand-name">lipzagram</span></span>;
 }
 
 function SearchResultsSection({
