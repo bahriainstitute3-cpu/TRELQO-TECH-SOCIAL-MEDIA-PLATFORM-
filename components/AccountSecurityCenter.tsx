@@ -43,12 +43,12 @@ export function AccountSecurityCenter({ db, userId, email, accountStatus }: { db
   const logSecurityChange = async (enabled: boolean) => {
     const { error: logError } = await db.rpc('record_my_mfa_change', { p_enabled: enabled });
     if (logError) setNotice(`Security setting changed, but its activity notice could not be saved: ${logError.message}`);
-    else setNotice(enabled ? 'Two-step verification is enabled. TRELQO recorded this security change.' : 'Two-step verification is disabled. TRELQO recorded this security change.');
+    else setNotice(enabled ? 'Two-step verification is enabled. Qlipzagram recorded this security change.' : 'Two-step verification is disabled. Qlipzagram recorded this security change.');
   };
 
   const startEnrollment = async () => {
     setBusy(true); setError(''); setNotice('');
-    const { data, error: enrollError } = await db.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'TRELQO authenticator' });
+    const { data, error: enrollError } = await db.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'Qlipzagram authenticator' });
     if (enrollError) setError(enrollError.message);
     else if (data?.totp) setEnrollment({ id: data.id, qr: data.totp.qr_code, secret: data.totp.secret });
     setBusy(false);
@@ -83,7 +83,7 @@ export function AccountSecurityCenter({ db, userId, email, accountStatus }: { db
 
   const manageRecoveryCodes = async (regenerate = false) => {
     setBusy(true); setError(''); setNotice('');
-    const result = regenerate ? await db.auth.mfa.recoveryCodes.regenerate() : await db.auth.mfa.recoveryCodes.generate({ friendlyName: 'TRELQO backup codes' });
+    const result = regenerate ? await db.auth.mfa.recoveryCodes.regenerate() : await db.auth.mfa.recoveryCodes.generate({ friendlyName: 'Qlipzagram backup codes' });
     if (result.error) setError(`Recovery codes are not available: ${result.error.message}`);
     else if (result.data) setRecoveryCodes(result.data.codes);
     setBusy(false);
@@ -165,7 +165,7 @@ export function AccountSecurityCenter({ db, userId, email, accountStatus }: { db
   const recoveryFactor = factors.find(item => item.factor_type === 'recovery_code' && item.status === 'verified');
 
   return <section className="account-security-center stack">
-    <header className="profile-section-heading"><div><p className="eyebrow">ACCOUNT PROTECTION</p><h2>Security and account management</h2><p className="muted small">Authenticator secrets and recovery codes are managed by Supabase Auth. TRELQO does not store them.</p></div><button type="button" className="button button-outline button-small" disabled={busy} onClick={() => void load()}>Refresh</button></header>
+    <header className="profile-section-heading"><div><p className="eyebrow">ACCOUNT PROTECTION</p><h2>Security and account management</h2><p className="muted small">Authenticator secrets and recovery codes are managed by Supabase Auth. Qlipzagram does not store them.</p></div><button type="button" className="button button-outline button-small" disabled={busy} onClick={() => void load()}>Refresh</button></header>
     {error && <p className="status-message" role="alert">{error}</p>}{notice && <p className="status-message" role="status">{notice}</p>}
 
     <section className="card security-section"><div><h3>Two-step verification</h3><p className="muted small">Use an authenticator app code after your password. Protected database actions require the verified second factor.</p></div>

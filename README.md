@@ -1,4 +1,4 @@
-# TRELQO TECH
+# Qlipzagram TECH
 
 Production-ready Social Media, Marketplace, Services Booking, Jobs Portal & Admin Platform built with **Next.js 15**, **React 19**, **TypeScript (`strict: true`)**, and **Supabase** (Auth, PostgreSQL + RLS + RPCs, Storage, Realtime).
 

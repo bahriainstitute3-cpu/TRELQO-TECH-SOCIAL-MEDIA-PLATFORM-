@@ -35,11 +35,11 @@ export function OfficialFollowPrompt({ db, userId, onFollowed, onProfile }: { db
     setOfficial(null); setBusy(false);
   }
 
-  return <section className="card stack" aria-label="Follow Trelqo Tech">
+  return <section className="card stack" aria-label="Follow Qlipzagram Tech">
     <h3>Follow {official.name}?</h3>
-    <p className="muted small">Official TRELQO updates. Contact: <a href={`mailto:${official.contact_email}`}>{official.contact_email}</a></p>
+    <p className="muted small">Official Qlipzagram updates. Contact: <a href={`mailto:${official.contact_email}`}>{official.contact_email}</a></p>
     <div className="row">
-      <button type="button" className="button button-small" disabled={busy} onClick={() => void answer(true)}>Follow Trelqo Tech</button>
+      <button type="button" className="button button-small" disabled={busy} onClick={() => void answer(true)}>Follow Qlipzagram Tech</button>
       <button type="button" className="button button-outline button-small" disabled={busy} onClick={() => void answer(false)}>Not now</button>
       <button type="button" className="text-button" onClick={() => onProfile(official.id)}>View profile</button>
     </div>

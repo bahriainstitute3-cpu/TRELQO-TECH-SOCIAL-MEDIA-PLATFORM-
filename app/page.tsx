@@ -353,7 +353,7 @@ const settingsCategories: { label: string; detail: string; icon: IconName; targe
   { label: 'Saved content', detail: 'Your saved posts and listings', icon: 'bookmark', target: '/saved' },
   { label: 'Language and region', detail: 'Interface language and direction', icon: 'link', target: '#settings-language' },
   { label: 'Appearance', detail: 'Theme and device preferences', icon: 'sun', target: '#settings-appearance', searchTerms: 'dark light theme' },
-  { label: 'Screen time', detail: 'Daily and weekly TRELQO usage', icon: 'trophy', target: '#settings-screen-time', searchTerms: 'activity usage time limit reminder' },
+  { label: 'Screen time', detail: 'Daily and weekly Qlipzagram usage', icon: 'trophy', target: '#settings-screen-time', searchTerms: 'activity usage time limit reminder' },
   { label: 'Leaderboard and rewards', detail: 'Rankings, activity and coin balance', icon: 'trophy', target: '#settings-rewards', searchTerms: 'coins badge verification' },
   { label: 'Creator tools', detail: 'Professional analytics', icon: 'megaphone', target: '/analytics' },
   { label: 'Marketplace and services', detail: 'Products, services and jobs', icon: 'shopping-bag', target: '/marketplace' },
@@ -542,7 +542,7 @@ function publishErrorMessage(error: unknown) {
   const details = errorText(error);
   const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
   const name = error instanceof Error ? error.name : '';
-  console.error('Trelqo media publish failed', { name, code, message: details });
+  console.error('Qlipzagram media publish failed', { name, code, message: details });
   if (/limit reached/i.test(details)) return details;
   if (name === 'TypeError' && /fetch|network|failed to fetch/i.test(details)) return 'Network connection failed during upload. Check your connection and try again.';
   if (code === '42501' || /row-level security|permission denied|not authorized/i.test(details)) return 'Supabase denied this upload or publish. Check that the latest post and story storage migrations are applied and that your account is active.';
@@ -991,7 +991,7 @@ function RecentJoineesRail({ db, userId, following, pending, busyIds, onFollow, 
 
   return <section className="card recent-joinees-section" aria-labelledby="recent-joinees-heading">
       <DailyLimit db={db} kind="follow" refresh={following.size + pending.size} />
-    <div className="recent-joinees-heading"><div><p className="eyebrow">NEW TO TRELQO</p><h2 id="recent-joinees-heading">Recent Joinees</h2><p className="muted small">Say hello to people you do not follow yet, including members who joined earlier.</p></div><div className="recent-joinees-arrows"><button type="button" aria-label="Scroll recent joinees left" onClick={() => scroll(-1)}>←</button><button type="button" aria-label="Scroll recent joinees right" onClick={() => scroll(1)}>→</button></div></div>
+    <div className="recent-joinees-heading"><div><p className="eyebrow">NEW TO Qlipzagram</p><h2 id="recent-joinees-heading">Recent Joinees</h2><p className="muted small">Say hello to people you do not follow yet, including members who joined earlier.</p></div><div className="recent-joinees-arrows"><button type="button" aria-label="Scroll recent joinees left" onClick={() => scroll(-1)}>←</button><button type="button" aria-label="Scroll recent joinees right" onClick={() => scroll(1)}>→</button></div></div>
     {error && <p className="status-message" role="status">Recent members could not load: {error} <button className="text-button" onClick={() => void loadMore()}>Retry</button></p>}
     {loading && !people.length && <div className="recent-joinees-track" aria-label="Loading recent members">{[0, 1, 2, 3].map(item => <div className="recent-joinee-skeleton" key={item} />)}</div>}
     {!loading && !error && !visiblePeople.length && <p className="muted small">No new members to suggest right now.</p>}
@@ -1330,7 +1330,7 @@ function ReelJobCard({ job, onOpen }: { job: JobRecord; onOpen: (jobId: string) 
       <p className="reel-job-description">{job.description}</p>
       <button type="button" className="button" onClick={() => onOpen(job.id)}>View job & apply</button>
     </div>
-    <span className="reel-job-label">TRELQO JOBS</span>
+    <span className="reel-job-label">Qlipzagram JOBS</span>
   </article>;
 }
 
@@ -2926,7 +2926,7 @@ function CameraCapture({ onClose, onCapture, onFallback }: { onClose: () => void
 
   return <div className="modal-backdrop camera-capture-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
     <section className="modal card camera-capture-dialog" role="dialog" aria-modal="true" aria-label="Camera" onMouseDown={event => event.stopPropagation()}>
-      <div className="profile-section-heading"><div><p className="eyebrow">TRELQO CAMERA</p><h2>Capture media</h2></div><button type="button" className="icon-button" aria-label="Close camera" onClick={onClose}><Icon name="close"/></button></div>
+      <div className="profile-section-heading"><div><p className="eyebrow">Qlipzagram CAMERA</p><h2>Capture media</h2></div><button type="button" className="icon-button" aria-label="Close camera" onClick={onClose}><Icon name="close"/></button></div>
       {preview ? <div className="camera-capture-preview">{preview.type.startsWith('video/') ? <video preload="none" src={previewUrl} controls playsInline /> : <img src={previewUrl} alt="Captured preview" />}<div className="row end"><button type="button" className="button button-outline" onClick={() => setPreview(null)}>Retake</button><button type="button" className="button" onClick={() => onCapture(preview)}>Use this media</button></div></div> : <>
         {error ? <div className="camera-capture-error" role="status">{error}<button type="button" className="button button-outline button-small" onClick={() => { onClose(); onFallback(); }}>Use device camera or gallery</button></div> : <video preload="none" ref={videoRef} className="camera-live-preview" muted playsInline />}
         <div className="camera-capture-actions"><button type="button" className="button button-outline" disabled={recording} onClick={() => setFacingMode(mode => mode === 'environment' ? 'user' : 'environment')}>Switch camera</button><button type="button" className="button" disabled={!streamReady || recording} onClick={capturePhoto}>Take photo</button>{recording ? <button type="button" className="button button-danger" onClick={stopRecording}>Stop recording</button> : <button type="button" className="button button-outline" disabled={!streamReady} onClick={startRecording}>Record video</button>}</div>
@@ -3634,7 +3634,7 @@ export default function Page() {
         ?? factorData?.all.find(item => item.status === 'verified' && item.factor_type === 'recovery_code');
       const recoveryFactor = factorData?.all.find(item => item.status === 'verified' && item.factor_type === 'recovery_code');
       if (factorError || !factor) {
-        setMfaError(factorError?.message ?? 'No verified second factor is available for this account. Contact TRELQO support.');
+        setMfaError(factorError?.message ?? 'No verified second factor is available for this account. Contact Qlipzagram support.');
         setMfaRequired(true);
       } else {
         setMfaFactorId(factor.id);
@@ -4041,7 +4041,7 @@ if (!db) return;if (!db) return;
     if (meProfile?.account_status && meProfile.account_status !== 'active') {
       setLoading(false);
       await signOut();
-      setMessage('Your account is suspended and cannot access TRELQO right now.');
+      setMessage('Your account is suspended and cannot access Qlipzagram right now.');
       return;
     }
     const hydratedPosts = postRows.map(post => ({
@@ -4559,6 +4559,8 @@ if (!db) return;if (!db) return;
       void loadWorkspace(userId);
     }, 350);
   }, [currentPath, loadWorkspace]);
+  const reloadWorkspaceRef = useRef(scheduleWorkspaceReload);
+  reloadWorkspaceRef.current = scheduleWorkspaceReload;
 
   useEffect(() => {
     if (!db || !session) return;
@@ -5763,29 +5765,42 @@ useEffect(() => {
   useEffect(() => {
     if (!db || !session) return;
     let active = true;
-    const channel = db.channel(`inbox:${session.user.id}`)
+    let fallback: ReturnType<typeof setInterval> | null = null;
+    const userId = session.user.id;
+    const reload = () => { if (active) reloadWorkspaceRef.current(userId); };
+    const stopFallback = () => { if (fallback) clearInterval(fallback); fallback = null; };
+    const channel = db.channel(`inbox:${userId}:${crypto.randomUUID()}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'conversation_members', filter: `user_id=eq.${session.user.id}` }, () => {
-        if (active) scheduleWorkspaceReload(session.user.id);
+        if (active) reload();
       })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'conversations' }, () => {
-        if (active) scheduleWorkspaceReload(session.user.id);
+        if (active) reload();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, payload => {
         const row = (payload.eventType === 'DELETE' ? payload.old : payload.new) as { sender?: string };
         if (active && row.sender !== session.user.id) {
-          scheduleWorkspaceReload(session.user.id);
+          reload();
         }
       })
-      .subscribe(status => {
-        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') setMessage('Inbox live updates could not connect.');
+      .subscribe((status, error) => {
+        if (!active) return;
+        if (status === 'SUBSCRIBED') {
+          // Catch up on anything missed while the connection was down.
+          if (fallback) { stopFallback(); reload(); }
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          // Supabase rejoins by itself; refresh quietly in the meantime.
+          console.warn('Inbox realtime unavailable:', status, error?.message);
+          fallback ??= setInterval(() => { if (document.visibilityState === 'visible') reload(); }, 45000);
+        }
       });
 
   return () => {
       active = false;
+      stopFallback();
       if (workspaceReloadTimerRef.current) clearTimeout(workspaceReloadTimerRef.current);
       void db.removeChannel(channel);
     };
-  }, [session?.user.id, scheduleWorkspaceReload]);
+  }, [session?.user.id]);
 
   useEffect(() => {
     if (!db || !session) return;
@@ -6399,7 +6414,7 @@ useEffect(() => {
         else localStorage.removeItem(activeDeviceAccountStorageKey);
         setActiveAccountId(nextActiveId);
       }
-      setMessage('Account removed from this device. The TRELQO account itself was not deleted.');
+      setMessage('Account removed from this device. The Qlipzagram account itself was not deleted.');
     } catch (error) {
       setMessage(error instanceof Error ? `Account logout/removal failed: ${error.message}` : 'Account logout/removal failed.');
     } finally {
@@ -7203,7 +7218,7 @@ useEffect(() => {
     shareUrl.searchParams.set('reel', post.id);
     try {
       if (navigator.share) {
-        await navigator.share({ title: 'TRELQO Reel', text: post.content, url: shareUrl.toString() });
+        await navigator.share({ title: 'Qlipzagram Reel', text: post.content, url: shareUrl.toString() });
       } else if (navigator.clipboard) {
         await navigator.clipboard.writeText(shareUrl.toString());
         setMessage('Reel link copied.');
@@ -7223,7 +7238,7 @@ useEffect(() => {
     if (!navigator.clipboard) { setMessage('Clipboard access is unavailable. Use Share outside TRELQO.'); return; }
     void navigator.clipboard.writeText(shareUrl.toString())
       .then(() => setMessage('Reel link copied. Send it to friends or paste it into another app.'))
-      .catch(() => setMessage('Could not copy the reel link. Use Share outside TRELQO to open your phone share menu.'));
+      .catch(() => setMessage('Could not copy the reel link. Use Share outside Qlipzagram to open your phone share menu.'));
   }
 
   function copyPostLink(post: Post) {
@@ -7262,7 +7277,7 @@ useEffect(() => {
     const shareUrl = new URL('/', window.location.origin);
     shareUrl.searchParams.set('view', '/reels');
     shareUrl.searchParams.set('reel', post.id);
-    const text = `${post.owner_name} shared a reel on TRELQO CONNECT${post.content ? `: ${post.content}` : ''} ${shareUrl.toString()}`;
+    const text = `${post.owner_name} shared a reel on Qlipzagram CONNECT${post.content ? `: ${post.content}` : ''} ${shareUrl.toString()}`;
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
   }
 
@@ -7281,7 +7296,7 @@ useEffect(() => {
     if (!profileShareTarget) return;
     const shareUrl = profileShareUrl(profileShareTarget.id);
     try {
-      if (navigator.share) await navigator.share({ title: `${profileShareTarget.name} on TRELQO`, url: shareUrl });
+      if (navigator.share) await navigator.share({ title: `${profileShareTarget.name} on Qlipzagram`, url: shareUrl });
       else if (navigator.clipboard) {
         await navigator.clipboard.writeText(shareUrl);
         setMessage('Profile link copied.');
@@ -7314,7 +7329,7 @@ useEffect(() => {
 
   function shareProfileOnWhatsApp() {
     if (!profileShareTarget) return;
-    const text = `${profileShareTarget.name} on TRELQO ${profileShareUrl(profileShareTarget.id)}`;
+    const text = `${profileShareTarget.name} on Qlipzagram ${profileShareUrl(profileShareTarget.id)}`;
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
     setProfileShareTarget(null);
   }
@@ -7322,10 +7337,10 @@ useEffect(() => {
   async function inviteFriends() {
     const inviteUrl = `${window.location.origin}/`;
     try {
-      if (navigator.share) await navigator.share({ title: 'Join TRELQO CONNECT', text: 'Connect, share reels and chat with me on TRELQO CONNECT.', url: inviteUrl });
+      if (navigator.share) await navigator.share({ title: 'Join Qlipzagram CONNECT', text: 'Connect, share reels and chat with me on Qlipzagram CONNECT.', url: inviteUrl });
       else if (navigator.clipboard) {
         await navigator.clipboard.writeText(inviteUrl);
-        setMessage('TRELQO invite link copied. Share it with your friends.');
+        setMessage('Qlipzagram invite link copied. Share it with your friends.');
       } else setMessage('Sharing is not supported by this browser.');
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return;
@@ -8050,7 +8065,7 @@ useEffect(() => {
             shared_post_id: source.shared_post_id,
             shared_profile_id: source.shared_profile_id ?? null,
             forwarded_from: source.id,
-            forwarded_from_name: source.forwarded_from_name ?? profilesById[source.sender]?.name ?? 'a TRELQO member',
+            forwarded_from_name: source.forwarded_from_name ?? profilesById[source.sender]?.name ?? 'a Qlipzagram member',
           });
         }
         allRows.push(...rows);
@@ -8750,7 +8765,7 @@ useEffect(() => {
           <button className="button button-outline button-full" onClick={() => void signInWithGoogle()} disabled={busy}>Continue with Google</button>
           {unconfirmedEmail && <button className="text-button" onClick={() => void resendConfirmation()} disabled={busy}>{busy ? 'Sending…' : 'Resend confirmation email'}</button>}
           <p role="status" className="status-message">{message}</p>
-          <p className="muted small">{signingUp ? 'Already have an account?' : 'New to TRELQO?'} <button className="link-button" onClick={() => { setSigningUp(!signingUp); setMessage(''); setUnconfirmedEmail(''); }}>{signingUp ? 'Log in' : 'Create an account'}</button></p>
+          <p className="muted small">{signingUp ? 'Already have an account?' : 'New to Qlipzagram?'} <button className="link-button" onClick={() => { setSigningUp(!signingUp); setMessage(''); setUnconfirmedEmail(''); }}>{signingUp ? 'Log in' : 'Create an account'}</button></p>
           <p className="muted tiny">Email confirmation is required. Open the link sent to your inbox before logging in.</p>
         </div>
       </main>
@@ -8879,10 +8894,10 @@ useEffect(() => {
         <div className="global-search-wrap" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setSearchOpen(false); }}>
           <button type="button" className="mobile-search-trigger" aria-label="Open search" onClick={() => { setSearchOpen(true); window.setTimeout(() => searchInputRef.current?.focus(), 0); }}><Icon name="search"/></button>
           <div className="global-search-entry">
-            <label className="search-box"><span aria-hidden="true"><Icon name="search" /></span><FormInput ref={searchInputRef} value={search} onFocus={() => setSearchOpen(true)} onKeyDown={event => { if (event.key === 'Escape') setSearchOpen(false); if (event.key === 'Enter') { event.preventDefault(); submitGlobalSearch(search); } }} onChange={event => setSearch(event.target.value)} placeholder="Search people, posts, products, services…" aria-label="Search TRELQO" /><button type="button" className="global-search-submit" aria-label="Search" onMouseDown={event => event.preventDefault()} onClick={() => submitGlobalSearch(search)}><Icon name="arrow-right" size={17}/></button></label>
+            <label className="search-box"><span aria-hidden="true"><Icon name="search" /></span><FormInput ref={searchInputRef} value={search} onFocus={() => setSearchOpen(true)} onKeyDown={event => { if (event.key === 'Escape') setSearchOpen(false); if (event.key === 'Enter') { event.preventDefault(); submitGlobalSearch(search); } }} onChange={event => setSearch(event.target.value)} placeholder="Search people, posts, products, services…" aria-label="Search Qlipzagram" /><button type="button" className="global-search-submit" aria-label="Search" onMouseDown={event => event.preventDefault()} onClick={() => submitGlobalSearch(search)}><Icon name="arrow-right" size={17}/></button></label>
             {searchOpen && <button type="button" className="search-close" aria-label="Close search" onMouseDown={event => event.preventDefault()} onClick={() => { setSearchOpen(false); setSearch(''); }}><Icon name="close" /></button>}
           </div>
-          {searchOpen && <div className="global-search-panel card" role="listbox" aria-label="TRELQO search results">
+          {searchOpen && <div className="global-search-panel card" role="listbox" aria-label="Qlipzagram search results">
             {search.trim().length < 2 ? <><p className="global-search-hint">Search people, posts, reels, hashtags, communities, jobs and listings.</p>{recentSearches.length > 0 && <><p className="global-search-hint">Recent searches</p>{recentSearches.slice(0, 5).map(item => <button type="button" className="global-search-person" key={item} onMouseDown={event => event.preventDefault()} onClick={() => submitGlobalSearch(item)}><Icon name="search"/><span>{item}</span></button>)}<button type="button" className="text-button" onMouseDown={event => event.preventDefault()} onClick={() => setRecentSearches([])}>Clear recent searches</button></>}</> : <>
               <button type="button" className="global-search-person search-submit-suggestion" onMouseDown={event => event.preventDefault()} onClick={() => submitGlobalSearch(search)}><Icon name="search"/><span>Search all for “{search.trim()}”</span><small>Press Enter</small></button>
               <p className="global-search-hint">People</p>
@@ -8925,7 +8940,7 @@ useEffect(() => {
       <div className="workspace">
         <aside className={`sidebar ${sidebarOpen ? 'sidebar-open' : ''}`}>
           <div className="sidebar-head">
-            <button type="button" className="sidebar-brand" onClick={() => navigate('/')} aria-label="TRELQO home"><Brand /></button>
+            <button type="button" className="sidebar-brand" onClick={() => navigate('/')} aria-label="Qlipzagram home"><Brand /></button>
             <button type="button" className="sidebar-collapse-toggle" aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={() => setSidebarCollapsed(value => !value)}><Icon name={sidebarCollapsed ? 'arrow-right' : 'arrow-left'} /></button>
           </div>
           <nav className="sidebar-nav" aria-label="Main navigation">
@@ -8982,7 +8997,7 @@ useEffect(() => {
 
         <main className="main-content" key={currentPath}>
           <div className="page-heading">
-            <div><p className="eyebrow">TRELQO TECH</p><h1>{currentSection}</h1></div>
+            <div><p className="eyebrow">Qlipzagram TECH</p><h1>{currentSection}</h1></div>
           </div>
           {message && !createKind && <p role="status" className="status-message">{message}</p>}
           {announcement && <button type="button" className="card ap-toast" role="status" onClick={() => { openNotificationTarget(announcement); setAnnouncement(null); }}><strong>{announcement.title}</strong><div className="muted small">{announcement.body.slice(0, 140)}</div></button>}
@@ -9197,7 +9212,7 @@ useEffect(() => {
             </section>
           ) : currentPath === '/settings' ? (
             <section className="settings-card">
-              <header className="settings-hub-header"><button type="button" className="settings-mobile-back" onClick={() => { if (settingsDetailOpen) { setSettingsDetailOpen(false); const url = new URL(window.location.href); url.hash = ''; window.history.replaceState({}, '', url); window.scrollTo(0, 0); } else if (window.history.length > 1) window.history.back(); else navigate('/'); }}>‹ Back</button><p className="eyebrow">TRELQO ACCOUNT CENTER</p><h1>Settings and privacy</h1><p className="muted small">Manage your profile, privacy, account access and app preferences.</p></header>
+              <header className="settings-hub-header"><button type="button" className="settings-mobile-back" onClick={() => { if (settingsDetailOpen) { setSettingsDetailOpen(false); const url = new URL(window.location.href); url.hash = ''; window.history.replaceState({}, '', url); window.scrollTo(0, 0); } else if (window.history.length > 1) window.history.back(); else navigate('/'); }}>‹ Back</button><p className="eyebrow">Qlipzagram ACCOUNT CENTER</p><h1>Settings and privacy</h1><p className="muted small">Manage your profile, privacy, account access and app preferences.</p></header>
               <UsageLimits db={db} />
               <div className={`settings-layout ${settingsDetailOpen ? 'st-open' : ''}`}>
                 <aside className="settings-sidebar" aria-label="Settings navigation">
@@ -9396,7 +9411,7 @@ useEffect(() => {
                   <button role="tab" aria-selected={inboxTab === 'messages'} className={inboxTab === 'messages' ? 'inbox-tab-active' : ''} onClick={() => setInboxTab('messages')}>Messages</button>
                   <button role="tab" aria-selected={inboxTab === 'requests'} className={inboxTab === 'requests' ? 'inbox-tab-active' : ''} onClick={() => setInboxTab('requests')}>Requests {messageRequestCount > 0 && <span className="unread-badge">{messageRequestCount}</span>}</button>
                 </div>
-                {!visibleConversations.length && inboxTab !== 'activity' && <p className="muted small inbox-empty">{inboxTab === 'requests' ? 'No message requests.' : inboxTab === 'groups' ? 'Your group conversations will appear here.' : conversations.length ? 'No conversations here yet.' : 'Start a conversation with a registered TRELQO member.'}</p>}
+                {!visibleConversations.length && inboxTab !== 'activity' && <p className="muted small inbox-empty">{inboxTab === 'requests' ? 'No message requests.' : inboxTab === 'groups' ? 'Your group conversations will appear here.' : conversations.length ? 'No conversations here yet.' : 'Start a conversation with a registered Qlipzagram member.'}</p>}
                 {visibleConversations.map(conversation => (
                   <button key={conversation.id} className={`conversation-link ${activeConversation === conversation.id ? 'conversation-active' : ''}`} onClick={() => {
                     if (activeConversation !== conversation.id) {
@@ -9554,7 +9569,7 @@ useEffect(() => {
                             if (messageSelectionMode || editingMessageId === item.id || (event.target as HTMLElement).closest('button,a,video,audio,input,select,form,img')) return;
                             setMessageMenu({ id: item.id, x: event.clientX, y: event.clientY });
                           }} onContextMenu={event => { if (messageSelectionMode) return; event.preventDefault(); setMessageMenu({ id: item.id, x: event.clientX, y: event.clientY }); }}>
-                            {item.forwarded_from && <small className="message-forwarded-label">Forwarded from {item.forwarded_from_name || profilesById[item.sender]?.name || 'a TRELQO member'}</small>}
+                            {item.forwarded_from && <small className="message-forwarded-label">Forwarded from {item.forwarded_from_name || profilesById[item.sender]?.name || 'a Qlipzagram member'}</small>}
                             {!mine && selectedConversation?.is_group && <strong className="message-sender-name">{getChatName(item.sender, profilesById[item.sender]?.name ?? 'Member')}<VerifiedMark badge={profilesById[item.sender]?.verification_badge} /></strong>}
                             {item.reply_to && <div className="reply-preview">{parentMessage?.content ?? 'Replied to a message'}</div>}
                             {editingMessageId === item.id ? <AppForm className="message-edit-form" onSubmit={event => { event.preventDefault(); void editMessage(item.id); }}>
@@ -9570,7 +9585,7 @@ useEffect(() => {
                                 {sharedPostDetails[item.shared_post_id]?.thumbnail_url && <SignedImage src={sharedPostDetails[item.shared_post_id].thumbnail_url!} alt=""/>}
                                 <span><strong>{item.message_type === 'reel' ? 'Shared a Reel' : 'Shared a post'}</strong><small>{sharedPostDetails[item.shared_post_id]?.owner_name ?? 'Tap to open'}{sharedPostDetails[item.shared_post_id]?.content ? ` · ${sharedPostDetails[item.shared_post_id].content}` : ''}</small></span><Icon name="arrow-up-right" size={16}/>
                               </button>}
-                              {item.shared_profile_id && <button type="button" className="shared-contact-card" onClick={() => openProfile(item.shared_profile_id!)}><Avatar name={profilesById[item.shared_profile_id]?.name ?? item.content} src={profilesById[item.shared_profile_id]?.avatar_url}/><span><strong>{profilesById[item.shared_profile_id]?.name ?? 'TRELQO member'}</strong><small>@{profilesById[item.shared_profile_id]?.username ?? 'member'}</small></span><span className="shared-contact-open">View profile</span></button>}
+                              {item.shared_profile_id && <button type="button" className="shared-contact-card" onClick={() => openProfile(item.shared_profile_id!)}><Avatar name={profilesById[item.shared_profile_id]?.name ?? item.content} src={profilesById[item.shared_profile_id]?.avatar_url}/><span><strong>{profilesById[item.shared_profile_id]?.name ?? 'Qlipzagram member'}</strong><small>@{profilesById[item.shared_profile_id]?.username ?? 'member'}</small></span><span className="shared-contact-open">View profile</span></button>}
                               {item.edited_at && <small className="message-edited">Edited</small>}
                             </>}
                             {itemReactions.length > 0 && <div className="message-reactions">
@@ -9627,7 +9642,7 @@ useEffect(() => {
             </section>
           ) : currentPath === '/ads' ? (
             <section className="stack">
-              <div className="card info-card"><strong>Campaign manager</strong><p className="muted small">Submit image or video ads for review. Approved campaigns are paced against their budget and schedule, with a three-impression-per-viewer daily limit. Charges are recorded in TRELQO campaign analytics; external payment processing is not configured.</p></div>
+              <div className="card info-card"><strong>Campaign manager</strong><p className="muted small">Submit image or video ads for review. Approved campaigns are paced against their budget and schedule, with a three-impression-per-viewer daily limit. Charges are recorded in Qlipzagram campaign analytics; external payment processing is not configured.</p></div>
               <button className="button self-start" onClick={() => setCreateKind('ad')}>＋ Create campaign</button>
               {!campaigns.length && <EmptyState title="No campaigns yet" text="Create an ad campaign and submit it for moderation review." />}
               {campaigns.map(campaign => (
@@ -9889,8 +9904,8 @@ useEffect(() => {
                   <button className="button button-outline button-small" onClick={() => navigate('/profile')}>View profile</button>
                   <button className="button button-outline button-small" onClick={() => navigate('/settings')}>Edit profile</button>
                 </div>
-                <div className="card quick-links"><h3>Grow on TRELQO</h3><button onClick={() => navigate('/jobs')}>Find opportunities <span>→</span></button><button onClick={() => navigate('/business')}>Build your business page <span>→</span></button></div>
-                <p className="muted tiny">TRELQO · Connect. Discover. Grow.</p>
+                <div className="card quick-links"><h3>Grow on Qlipzagram</h3><button onClick={() => navigate('/jobs')}>Find opportunities <span>→</span></button><button onClick={() => navigate('/business')}>Build your business page <span>→</span></button></div>
+                <p className="muted tiny">Qlipzagram · Connect. Discover. Grow.</p>
               </aside>}
             </section>
           )}
@@ -9921,7 +9936,7 @@ useEffect(() => {
               {floatingConversationRows.map(conversation => <button type="button" className="floating-message-row" key={conversation.id} onClick={() => { setFloatingChatConversationId(conversation.id); setActiveConversation(conversation.id); setMessages([]); setMessagesReady(false); setFloatingMessagesOpen(true); }}>
                 <Avatar name={conversation.other_name} src={conversation.other_avatar_url}/><span className="floating-message-copy"><strong>{conversation.other_name}</strong><small>{conversation.last_message || (conversation.is_group ? 'Group conversation' : `@${conversation.other_username}`)}</small></span><time>{conversation.last_message_at ? formatMessageTime(conversation.last_message_at) : ''}</time>{conversation.unread_count > 0 && <i aria-label={`${conversation.unread_count} unread messages`}>{conversation.unread_count > 9 ? '9+' : conversation.unread_count}</i>}
               </button>)}
-              {!conversations.length && <div className="floating-message-empty"><Icon name="message"/><strong>No conversations yet</strong><small>Messages from your TRELQO community will appear here.</small></div>}
+              {!conversations.length && <div className="floating-message-empty"><Icon name="message"/><strong>No conversations yet</strong><small>Messages from your Qlipzagram community will appear here.</small></div>}
               {!!conversations.length && !floatingConversationRows.length && <p className="muted small center-copy">No conversations match that search.</p>}
             </div>
             <button type="button" className="floating-message-compose" onClick={() => { setNewMessageOpen(true); setFloatingMessagesOpen(false); navigate('/messages'); }}>New message</button>
@@ -10000,7 +10015,7 @@ useEffect(() => {
         </section>
       </div>}
       {nicknameEditorOpen && <div className="modal-backdrop" role="presentation" onClick={() => setNicknameEditorOpen(false)}><section className="modal card nickname-dialog" role="dialog" aria-modal="true" aria-labelledby="nickname-title" onClick={event => event.stopPropagation()}><div className="profile-section-heading"><h2 id="nickname-title">Set chat nickname</h2><button type="button" className="text-button" onClick={() => setNicknameEditorOpen(false)}>Close</button></div><p className="muted small">Only you see this nickname. Their profile name and username remain unchanged.</p><label className="field-label">Nickname<FormInput autoFocus value={nicknameDraft} maxLength={40} onChange={event => setNicknameDraft(event.target.value)} placeholder="Enter a nickname"/></label><div className="row end"><button type="button" className="button button-outline" onClick={() => void saveConversationNickname(nicknameTargetId, '')}>Remove</button><button type="button" className="button" disabled={!nicknameDraft.trim()} onClick={() => void saveConversationNickname(nicknameTargetId, nicknameDraft)}>Save nickname</button></div></section></div>}
-      {reportTarget && <ReportDialog targetType={reportTarget.messageId ? 'message' : 'account'} onClose={() => setReportTarget(null)} onSubmit={async (category, subcategory, explanation) => { if (!db || !session) throw new Error('Sign in to submit this report.'); const reason = `${category}: ${subcategory}${explanation ? ` — ${explanation}` : ''}`.slice(0, 500); const { error } = await db.from('message_reports').insert({ reporter_id: session.user.id, reported_user_id: reportTarget.userId, message_id: reportTarget.messageId ?? null, reason }); if (error) throw error; setReportTarget(null); setMessage('Report submitted to TRELQO moderation.'); }}/ >}
+      {reportTarget && <ReportDialog targetType={reportTarget.messageId ? 'message' : 'account'} onClose={() => setReportTarget(null)} onSubmit={async (category, subcategory, explanation) => { if (!db || !session) throw new Error('Sign in to submit this report.'); const reason = `${category}: ${subcategory}${explanation ? ` — ${explanation}` : ''}`.slice(0, 500); const { error } = await db.from('message_reports').insert({ reporter_id: session.user.id, reported_user_id: reportTarget.userId, message_id: reportTarget.messageId ?? null, reason }); if (error) throw error; setReportTarget(null); setMessage('Report submitted to Qlipzagram moderation.'); }}/ >}
       {profileShareTarget && <div className="modal-backdrop dm-modal-backdrop" role="presentation" onClick={() => setProfileShareTarget(null)}>
         <section className="modal card profile-share-dialog" role="dialog" aria-modal="true" aria-label={`Share ${profileShareTarget.name}'s profile`} onClick={event => event.stopPropagation()}>
           <div className="profile-section-heading"><div><h2>Share profile</h2><p className="muted small">{profileShareTarget.name}</p></div><button type="button" className="text-button" onClick={() => setProfileShareTarget(null)}>Close</button></div>
@@ -10167,7 +10182,7 @@ useEffect(() => {
 }
 
 function Brand() {
-  return <span className="brand-mark">TRELQO</span>;
+  return <span className="brand-mark">Qlipzagram</span>;
 }
 
 function SearchResultsSection({
@@ -10453,15 +10468,15 @@ function SearchResultsSection({
 
   const activeResultsCount = tab === 'people' ? people.length : tab === 'posts' ? postResults.length : tab === 'reels' ? reelResults.length : tab === 'hashtags' ? hashtags.length : tab === 'communities' ? communityResults.length : tab === 'marketplace' ? productResults.length : tab === 'services' ? serviceResults.length : people.length + postResults.length + reelResults.length + hashtags.length + productResults.length + serviceResults.length + jobResults.length + communityResults.length;
   return <section className="search-results-page">
-    <header className="search-results-heading"><div><p className="eyebrow">SEARCH TRELQO</p><h2>Results for <span>“{query}”</span></h2><p className="muted small">Searches only include content visible to your account.</p></div><button type="button" className="button button-outline" onClick={() => onSearch(query)}>Edit search</button></header>
+    <header className="search-results-heading"><div><p className="eyebrow">SEARCH Qlipzagram</p><h2>Results for <span>“{query}”</span></h2><p className="muted small">Searches only include content visible to your account.</p></div><button type="button" className="button button-outline" onClick={() => onSearch(query)}>Edit search</button></header>
     <div className="search-tabs" role="tablist" aria-label="Search result categories">{tabs.map(item => <button type="button" key={item.id} role="tab" aria-selected={tab === item.id} className={tab === item.id ? 'active' : ''} onClick={() => chooseTab(item.id)}>{item.label}</button>)}</div>
     {renderFilters()}
     {loading && <div className="search-skeleton-grid" aria-label="Loading search results">{Array.from({ length: tab === 'posts' || tab === 'top' ? 3 : 6 }, (_, index) => <div className="search-result-skeleton" key={index}/>)}</div>}
     {error && <div className="card search-error"><p role="alert">Search failed: {error}</p><button type="button" className="button button-outline button-small" onClick={() => setRetryToken(value => value + 1)}>Retry</button></div>}
     {!loading && !error && normalizedQuery.length < 1 && <div className="card search-history-panel"><div className="row"><h3>Recent searches</h3>{recentSearches.length > 0 && <button className="text-button" onClick={onClearHistory}>Clear history</button>}</div>{recentSearches.length ? <div className="search-history-list">{recentSearches.map(item => <button type="button" key={item} onClick={() => onSearch(item)}><Icon name="search" size={17}/>{item}</button>)}</div> : <p className="muted">Your searches will appear here.</p>}{trendingTags.length > 0 && <><h3 className="search-trending-heading">Popular searches</h3><div className="search-history-list">{trendingTags.map(tag => <button type="button" key={tag.tag} onClick={() => onSearch(`#${tag.tag}`)}><Icon name="megaphone" size={17}/>#{tag.tag}</button>)}</div></>}</div>}
     {!loading && !error && activeResultsCount === 0 && normalizedQuery && <div className="card search-empty"><span className="empty-icon"><Icon name="search"/></span><h3>No results found</h3><p className="muted">Try another name, caption, hashtag, product, service or community.</p>{recentSearches.length > 0 && <div className="search-history-list">{recentSearches.slice(0, 5).map(item => <button key={item} onClick={() => onSearch(item)}>{item}</button>)}</div>}</div>}
-    {!loading && !error && tab === 'top' && people.length > 0 && <section className="search-result-section"><div className="search-result-section-heading"><h3>People</h3><button className="text-button" onClick={() => chooseTab('people')}>See all people</button></div><div className="search-people-list">{people.slice(0, 3).map(person => <article className="card search-person-card" key={person.id}><button className="search-person-identity" onClick={() => onOpenProfile(person.id)}><Avatar name={person.name} src={person.avatar_url} size="large"/><span><strong>{person.name} <VerifiedMark badge={person.verification_badge} rewardBadge={person.reward_badge}/></strong><small>@{person.username}</small><small className="search-person-bio">{person.bio || 'TRELQO member'}</small><small>{person.followers.toLocaleString()} followers</small></span></button><div className="search-person-actions"><button className={`button button-small ${following.has(person.id) ? 'button-outline' : ''}`} onClick={() => onFollow(person.id)}>{following.has(person.id) ? 'Following' : pendingFollowTargets.has(person.id) ? 'Requested' : 'Follow'}</button><button className="button button-outline button-small" onClick={() => onOpenProfile(person.id)}>View profile</button></div></article>)}</div></section>}
-    {!loading && !error && tab === 'people' && people.length > 0 && <div className="search-people-list">{people.map(person => <article className="card search-person-card" key={person.id}><button className="search-person-identity" onClick={() => onOpenProfile(person.id)}><Avatar name={person.name} src={person.avatar_url} size="large"/><span><strong>{person.name} <VerifiedMark badge={person.verification_badge} rewardBadge={person.reward_badge}/></strong><small>@{person.username}</small><small className="search-person-bio">{person.bio || 'TRELQO member'}</small><small>{person.followers.toLocaleString()} followers</small></span></button><div className="search-person-actions"><button className={`button button-small ${following.has(person.id) ? 'button-outline' : ''}`} onClick={() => onFollow(person.id)}>{following.has(person.id) ? 'Following' : pendingFollowTargets.has(person.id) ? 'Requested' : 'Follow'}</button><button className="button button-outline button-small" onClick={() => onOpenProfile(person.id)}>View profile</button></div></article>)}</div>}
+    {!loading && !error && tab === 'top' && people.length > 0 && <section className="search-result-section"><div className="search-result-section-heading"><h3>People</h3><button className="text-button" onClick={() => chooseTab('people')}>See all people</button></div><div className="search-people-list">{people.slice(0, 3).map(person => <article className="card search-person-card" key={person.id}><button className="search-person-identity" onClick={() => onOpenProfile(person.id)}><Avatar name={person.name} src={person.avatar_url} size="large"/><span><strong>{person.name} <VerifiedMark badge={person.verification_badge} rewardBadge={person.reward_badge}/></strong><small>@{person.username}</small><small className="search-person-bio">{person.bio || 'Qlipzagram member'}</small><small>{person.followers.toLocaleString()} followers</small></span></button><div className="search-person-actions"><button className={`button button-small ${following.has(person.id) ? 'button-outline' : ''}`} onClick={() => onFollow(person.id)}>{following.has(person.id) ? 'Following' : pendingFollowTargets.has(person.id) ? 'Requested' : 'Follow'}</button><button className="button button-outline button-small" onClick={() => onOpenProfile(person.id)}>View profile</button></div></article>)}</div></section>}
+    {!loading && !error && tab === 'people' && people.length > 0 && <div className="search-people-list">{people.map(person => <article className="card search-person-card" key={person.id}><button className="search-person-identity" onClick={() => onOpenProfile(person.id)}><Avatar name={person.name} src={person.avatar_url} size="large"/><span><strong>{person.name} <VerifiedMark badge={person.verification_badge} rewardBadge={person.reward_badge}/></strong><small>@{person.username}</small><small className="search-person-bio">{person.bio || 'Qlipzagram member'}</small><small>{person.followers.toLocaleString()} followers</small></span></button><div className="search-person-actions"><button className={`button button-small ${following.has(person.id) ? 'button-outline' : ''}`} onClick={() => onFollow(person.id)}>{following.has(person.id) ? 'Following' : pendingFollowTargets.has(person.id) ? 'Requested' : 'Follow'}</button><button className="button button-outline button-small" onClick={() => onOpenProfile(person.id)}>View profile</button></div></article>)}</div>}
     {!loading && !error && (tab === 'posts' || (tab === 'top' && postResults.length > 0)) && <div className="search-post-results">{postResults.map(post => <div className="search-post-result" key={post.id}><PostCard post={post} comments={comments[post.id] ?? []} commentCount={commentCounts[post.id] ?? null} commentsLoaded={commentsLoaded.has(post.id)} commentsLoading={commentsLoading.has(post.id)} hasMoreComments={commentsHaveMore[post.id] ?? false} onLoadComments={() => onLoadComments(post.id)} liked={likedPosts.has(post.id)} saved={savedItems.has(`post:${post.id}`)} following={following.has(post.owner)} canFollow={post.owner !== currentUserId} isOwner={post.owner === currentUserId} currentUserId={currentUserId} onLike={() => void onLike(post)} onSave={() => onSave(post.id)} onFollow={() => onFollow(post.owner)} onComment={(content, parentId) => onComment(post.id, content, parentId)} onDeletePost={() => onDeletePost(post)} onDeleteComment={commentId => onDeleteComment(post.id, commentId)} onEditComment={(commentId, content) => onEditComment(post.id, commentId, content)} onProfile={onOpenProfile} onOpenReel={() => onOpenReel(post)} onShare={() => onShare(post)} onReport={() => onReport(post)} onHashtag={onHashtag}/><button type="button" className="button button-outline button-small search-post-open" onClick={() => onOpenPost(post)}>Open post details</button></div>)}</div>}
     {!loading && !error && tab === 'reels' && reelResults.length > 0 && <div className="search-reels-grid">{reelResults.map(post => <button type="button" className="search-reel-tile" key={post.id} onClick={() => onOpenReel(post)} aria-label={`Play reel by ${post.owner_name}`}><SignedVideo src={post.media_url} poster={post.thumbnail_url ?? undefined} muted playsInline preload={post.thumbnail_url ? 'none' : 'metadata'} onMouseEnter={event => { void event.currentTarget.play().catch(() => undefined); }} onMouseLeave={event => { event.currentTarget.pause(); event.currentTarget.currentTime = 0; }}/><span className="search-reel-overlay"><span className="search-reel-play"><Icon name="play" size={22}/></span><span><strong>@{post.owner_username || post.owner_name}</strong><small>{post.content}</small></span><b>{post.view_count.toLocaleString()} views</b></span></button>)}</div>}
     {!loading && !error && tab === 'hashtags' && hashtags.length > 0 && <div className="search-hashtag-list">{hashtags.map(tag => <button className="card search-hashtag-row" key={tag.tag} onClick={() => onHashtag(tag.tag)}><span className="search-hashtag-mark">#</span><span><strong>#{tag.tag}</strong><small>{tag.posts.toLocaleString()} matching posts</small></span><Icon name="arrow-right"/></button>)}</div>}
@@ -10588,7 +10603,7 @@ function ScreenTimeDashboard({ db, userId, liveStartedAt }: {
   const maxSeconds = Math.max(1, ...days.map(item => item.total_seconds));
 
   return <section className="screen-time-dashboard stack">
-    <header className="profile-section-heading"><div><p className="eyebrow">YOUR ACTIVITY</p><h2>Screen time</h2><p className="muted small">Usage is counted while TRELQO is visible in one active browser tab.</p></div><button className="button button-outline button-small" disabled={loading} onClick={() => void load()}>{loading ? 'Refreshing…' : 'Refresh'}</button></header>
+    <header className="profile-section-heading"><div><p className="eyebrow">YOUR ACTIVITY</p><h2>Screen time</h2><p className="muted small">Usage is counted while Qlipzagram is visible in one active browser tab.</p></div><button className="button button-outline button-small" disabled={loading} onClick={() => void load()}>{loading ? 'Refreshing…' : 'Refresh'}</button></header>
     {error && <div className="card status-message" role="alert">Screen time failed to load: {error}<button className="button button-outline button-small" onClick={() => void load()}>Retry</button></div>}
     {loading && <div className="card search-result-skeleton" aria-label="Loading screen time"/>}
     {!loading && !error && <>

@@ -2,9 +2,9 @@ self.addEventListener('push', event => {
   let payload = {};
   try { payload = event.data ? event.data.json() : {}; }
   catch { payload = { body: event.data?.text() ?? '' }; }
-  const title = payload.title || 'TRELQO';
+  const title = payload.title || 'Qlipzagram';
   event.waitUntil(self.registration.showNotification(title, {
-    body: payload.body || 'You have a new TRELQO notification.',
+    body: payload.body || 'You have a new Qlipzagram notification.',
     tag: payload.tag || 'trelqo-notification',
     data: { url: payload.url || '/' },
     renotify: true,

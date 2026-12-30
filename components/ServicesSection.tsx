@@ -173,7 +173,7 @@ export function ServicesSection({
         notes: booking.notes,
         dmSent: false,
       });
-      onNotify('Booking submitted. Choose TRELQO DM or WhatsApp to contact the provider.');
+      onNotify('Booking submitted. Choose Qlipzagram DM or WhatsApp to contact the provider.');
       setSelectedService(null);
       setTab('bookings');
       await loadAll();
@@ -184,7 +184,7 @@ export function ServicesSection({
     if (!bookingFollowup || bookingFollowup.ownerId === userId || sendingBookingDm) return;
     setSendingBookingDm(true);
     const summary = [
-      `TRELQO service booking request`,
+      `Qlipzagram service booking request`,
       `Service: ${bookingFollowup.title}`,
       `Preferred time: ${bookingFollowup.date} at ${bookingFollowup.time}`,
       `Customer: ${bookingFollowup.customerName}`,
@@ -196,12 +196,12 @@ export function ServicesSection({
     try {
       const { data: conversationId, error: startError } = await db.rpc('start_conversation', { other_user: bookingFollowup.ownerId, about_listing: null });
       if (startError) throw startError;
-      if (typeof conversationId !== 'string' || !conversationId) throw new Error('Could not open a TRELQO conversation with this provider.');
+      if (typeof conversationId !== 'string' || !conversationId) throw new Error('Could not open a Qlipzagram conversation with this provider.');
       const { error: messageError } = await db.from('messages').insert({ conversation_id: conversationId, sender: userId, content: summary, message_type: 'text' });
       if (messageError) throw messageError;
       const { data: member } = await db.from('conversation_members').select('status').eq('conversation_id', conversationId).eq('user_id', userId).maybeSingle();
       setBookingFollowup(current => current ? { ...current, dmSent: true } : current);
-      onNotify('Booking summary sent in TRELQO Messages.');
+      onNotify('Booking summary sent in Qlipzagram Messages.');
       onOpenConversation(conversationId, member?.status === 'pending' ? 'pending' : 'accepted');
     } catch (error) {
       onNotify(error instanceof Error ? `Could not send booking DM: ${error.message}` : 'Could not send booking DM. Try WhatsApp instead.');
@@ -315,7 +315,7 @@ export function ServicesSection({
     const reason = window.prompt('Why are you reporting this service?');
     if (!reason?.trim()) return;
     const { error } = await db.from('reports').insert({ reporter_id: userId, target_type: 'service', target_id: service.id, reported_user_id: service.owner, reason: reason.trim().slice(0, 500) });
-    onNotify(error ? `Report failed: ${error.message}` : 'Service report sent to TRELQO moderation.');
+    onNotify(error ? `Report failed: ${error.message}` : 'Service report sent to Qlipzagram moderation.');
   }
 
   const filteredServices = useMemo(() => {
@@ -361,10 +361,10 @@ export function ServicesSection({
         <div className="row">
           {bookingFollowup.ownerId === userId
             ? <span className="muted small">This is your service</span>
-            : <button type="button" className="button button-small" disabled={sendingBookingDm || bookingFollowup.dmSent} onClick={() => void sendBookingToProviderByDm()}>{bookingFollowup.dmSent ? 'Sent in TRELQO DM' : sendingBookingDm ? 'Sending…' : 'Send in TRELQO DM'}</button>}
+            : <button type="button" className="button button-small" disabled={sendingBookingDm || bookingFollowup.dmSent} onClick={() => void sendBookingToProviderByDm()}>{bookingFollowup.dmSent ? 'Sent in Qlipzagram DM' : sendingBookingDm ? 'Sending…' : 'Send in Qlipzagram DM'}</button>}
           {(() => {
             const message = [
-              'TRELQO service booking request',
+              'Qlipzagram service booking request',
               `Service: ${bookingFollowup.title}`,
               `Preferred time: ${bookingFollowup.date} at ${bookingFollowup.time}`,
               `Customer: ${bookingFollowup.customerName}`,

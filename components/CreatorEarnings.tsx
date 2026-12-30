@@ -33,7 +33,7 @@ export function CreatorEarnings({ db, onEditProfile }: { db: SupabaseClient; onE
     if (error || !code) { setMessage(error?.message ?? 'Referral code unavailable.'); return; }
     const url = window.location.origin + '/?ref=' + encodeURIComponent(String(code));
     try {
-      if (navigator.share) await navigator.share({ title: 'Join TRELQO', url });
+      if (navigator.share) await navigator.share({ title: 'Join Qlipzagram', url });
       else { await navigator.clipboard.writeText(url); setMessage('Invite link copied: ' + url); }
     } catch { setMessage('Invite link: ' + url); }
   }

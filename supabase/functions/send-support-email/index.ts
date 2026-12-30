@@ -36,7 +36,7 @@ Deno.serve(async request => {
   const { data: ticket, error: ticketError } = await admin.from('support_tickets').select('*').eq('id', ticketId).eq('user_id', authData.user.id).maybeSingle();
   if (ticketError || !ticket) return Response.json({ error: 'Ticket not found for this account.' }, { status: 404, headers: corsHeaders });
   const { data: profile } = await admin.from('profiles').select('name').eq('id', authData.user.id).maybeSingle();
-  const name = profile?.name || authData.user.user_metadata?.name || 'TRELQO member';
+  const name = profile?.name || authData.user.user_metadata?.name || 'Qlipzagram member';
   const email = authData.user.email || '';
   const submittedAt = new Date(ticket.created_at).toISOString();
   const text = [
@@ -59,7 +59,7 @@ Deno.serve(async request => {
         from: fromEmail,
         to: ['trelqotechcontact@gmail.com'],
         reply_to: email || undefined,
-        subject: `[TRELQO Support #${ticket.ticket_number}] ${ticket.subject}`,
+        subject: `[Qlipzagram Support #${ticket.ticket_number}] ${ticket.subject}`,
         text,
       }),
     });

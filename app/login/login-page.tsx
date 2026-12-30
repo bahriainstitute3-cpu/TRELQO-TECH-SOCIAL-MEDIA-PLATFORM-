@@ -44,7 +44,7 @@ export default function LoginPage() {
   return (
     <main className="flex min-h-screen items-center justify-center bg-[#0A0A0A] p-6 text-white">
       <form onSubmit={login} className="w-full max-w-sm space-y-4">
-        <h1 className="text-2xl font-bold">Login to Trelqo</h1>
+        <h1 className="text-2xl font-bold">Login to Qlipzagram</h1>
         <input className={field} type="email" required placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} />
         <input className={field} type="password" required placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} />
         <button type="button" onClick={forgot} disabled={busy} className="block text-sm text-[#D4AF37]">

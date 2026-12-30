@@ -19,7 +19,7 @@ Deno.serve(async request => {
   webpush.setVapidDetails(env('WEB_PUSH_VAPID_SUBJECT'), env('WEB_PUSH_VAPID_PUBLIC_KEY'), env('WEB_PUSH_VAPID_PRIVATE_KEY'));
   const { data: subs, error } = await service.from('push_subscriptions').select('id,endpoint,p256dh,auth').eq('user_id', record.user_id);
   if (error) return new Response(error.message, { status: 500 });
-  const payload = JSON.stringify({ title: record.title || 'TRELQO', body: record.body || 'Open TRELQO to see the update.', url: `/?view=%2F${pages[record.target_type] ?? 'notifications'}`, tag: `activity:${record.id}` });
+  const payload = JSON.stringify({ title: record.title || 'Qlipzagram', body: record.body || 'Open Qlipzagram to see the update.', url: `/?view=%2F${pages[record.target_type] ?? 'notifications'}`, tag: `activity:${record.id}` });
   let sent = 0;
   for (const sub of subs ?? []) {
     const reserved = await service.from('push_notification_deliveries').insert({ notification_id: record.id, subscription_id: sub.id });

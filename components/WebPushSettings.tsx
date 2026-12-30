@@ -63,7 +63,7 @@ export function WebPushSettings({ db, userId }: Props) {
       // requires an active worker, so wait for the browser's activated root
       // registration before checking/creating this device's push subscription.
       const registration = await navigator.serviceWorker.ready;
-      if (!registration.active) throw new Error('The notification service worker did not activate. Reload TRELQO and try again.');
+      if (!registration.active) throw new Error('The notification service worker did not activate. Reload Qlipzagram and try again.');
       const subscription = await registration.pushManager.getSubscription() ?? await registration.pushManager.subscribe({
         userVisibleOnly: true,
         applicationServerKey: applicationKey(vapidPublicKey) as BufferSource,
@@ -103,7 +103,7 @@ export function WebPushSettings({ db, userId }: Props) {
 
   return <section className="card web-push-settings">
     <span className="web-push-icon" aria-hidden="true">{enabled ? <Bell size={19}/> : <BellOff size={19}/>}</span>
-    <div className="web-push-copy"><p className="eyebrow">WEB PUSH</p><h2>Browser notifications</h2><p className="muted small">Get a push when someone follows you, even when TRELQO is not open. Permission is requested only when you enable it.</p>
+    <div className="web-push-copy"><p className="eyebrow">WEB PUSH</p><h2>Browser notifications</h2><p className="muted small">Get a push when someone follows you, even when Qlipzagram is not open. Permission is requested only when you enable it.</p>
       {notice && <p className="status-message" role="status">{notice}</p>}
     </div>
     <button type="button" className={`button ${enabled ? 'button-outline' : ''}`} disabled={busy || !supported} onClick={() => void (enabled ? disablePush() : enablePush())}>{busy ? 'Saving…' : enabled ? 'Turn off notifications' : 'Turn on notifications'}</button>

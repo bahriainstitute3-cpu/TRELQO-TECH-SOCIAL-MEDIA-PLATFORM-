@@ -44,7 +44,7 @@ Deno.serve(async request => {
       let url = '/?view=%2Fnotifications';
       if (notification.target_type === 'conversation') url = '/?view=%2Fmessages';
       else if (notification.target_type === 'post') url = '/?view=%2F';
-      const payload = JSON.stringify({ title: notification.title || 'TRELQO', body: notification.body || 'You have a new notification.', url, tag: `activity:${notification.id}` });
+      const payload = JSON.stringify({ title: notification.title || 'Qlipzagram', body: notification.body || 'You have a new notification.', url, tag: `activity:${notification.id}` });
       try { await webpush.sendNotification({ endpoint: subscription.endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth } }, payload); sent++; }
       catch (sendError) {
         const status = Number((sendError as { statusCode?: number }).statusCode ?? 0);

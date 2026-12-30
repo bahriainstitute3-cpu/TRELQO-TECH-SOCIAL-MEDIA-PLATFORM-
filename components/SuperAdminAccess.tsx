@@ -127,7 +127,7 @@ export function SuperAdminAccess({ db, userId, email, onGranted, onReturn, onLog
     const reauthClient = db;
     try {
       const { data: authData, error: authError } = await reauthClient.auth.signInWithPassword({ email, password: accountPassword });
-      if (authError || authData.user?.id !== userId) throw new Error('Your TRELQO account password could not be verified.');
+      if (authError || authData.user?.id !== userId) throw new Error('Your Qlipzagram account password could not be verified.');
       const { data, error: recoveryError } = await db.rpc('recover_super_admin_credentials', { p_username: username.trim(), p_password: password });
       if (recoveryError) throw new Error(recoveryError.message);
       const result = data as RpcResult | null;
@@ -171,9 +171,9 @@ export function SuperAdminAccess({ db, userId, email, onGranted, onReturn, onLog
 
   return <main className="super-admin-access-page">
     <section className="super-admin-access-card">
-      <div className="super-admin-access-brand"><span className="super-admin-access-mark">T</span><span><strong>TRELQO</strong><small>SECURE ADMINISTRATION</small></span></div>
+      <div className="super-admin-access-brand"><span className="super-admin-access-mark">T</span><span><strong>Qlipzagram</strong><small>SECURE ADMINISTRATION</small></span></div>
       {loadingStatus ? <div className="super-admin-access-loading" role="status"><span className="admin-access-spinner"/>Checking authorized account…</div> : !authorizedLocally || !status?.authorized ? <>
-        <p className="eyebrow">RESTRICTED ACCESS</p><h1>Admin access unavailable</h1><p className="muted">This setup is available only to the verified authorized TRELQO account.</p><button type="button" className="button button-outline" onClick={onReturn}>Return to TRELQO</button>
+        <p className="eyebrow">RESTRICTED ACCESS</p><h1>Admin access unavailable</h1><p className="muted">This setup is available only to the verified authorized Qlipzagram account.</p><button type="button" className="button button-outline" onClick={onReturn}>Return to Qlipzagram</button>
       </> : <>
         <p className="eyebrow">{isSetup ? 'SUPER ADMIN' : 'ONE-TIME PROVISIONING'}</p>
         <h1>{isSetup ? mode === 'recover' ? 'Recover admin access' : 'Admin login' : 'Initial admin setup'}</h1>
@@ -184,7 +184,7 @@ export function SuperAdminAccess({ db, userId, email, onGranted, onReturn, onLog
           <div className="admin-password-checks" aria-label="Password requirements">{[['length', '12 or more characters'], ['upper', 'An uppercase letter'], ['lower', 'A lowercase letter'], ['number', 'A number'], ['symbol', 'A symbol']].map(([key, label]) => <span className={passwordChecks[key as keyof typeof passwordChecks] ? 'passed' : ''} key={key}><Icon name={passwordChecks[key as keyof typeof passwordChecks] ? 'check' : 'close'} size={14}/>{label}</span>)}</div>
           <label className="field-label">Confirm admin password<FormInput type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={confirmPassword} maxLength={128} onChange={event => setConfirmPassword(event.target.value)} required placeholder="Enter it again"/></label>
           {confirmPassword && password !== confirmPassword && <p className="admin-access-inline-error">Passwords do not match.</p>}
-          <p className="muted tiny">The password is sent directly to the database security function for bcrypt hashing. TRELQO does not save or display it in plaintext.</p>
+          <p className="muted tiny">The password is sent directly to the database security function for bcrypt hashing. Qlipzagram does not save or display it in plaintext.</p>
           {error && <p className="status-message" role="alert">{error}</p>}
           <button type="submit" className="button super-admin-primary" disabled={busy || !usernameValid || !strongPassword || password !== confirmPassword}>{busy ? 'Securing account…' : 'Create Super Admin'}</button>
           <button type="button" className="text-button super-admin-recovery-link" disabled={busy} onClick={() => showExistingLogin('')}>Already have an admin account? Log in</button>
@@ -195,10 +195,10 @@ export function SuperAdminAccess({ db, userId, email, onGranted, onReturn, onLog
           <button type="submit" className="button super-admin-primary" disabled={busy || !username.trim() || !password}>{busy ? 'Verifying…' : 'Secure admin login'}</button>
           <button type="button" className="text-button super-admin-recovery-link" onClick={() => { setMode('recover'); setError(''); setNotice(''); setPassword(''); }}>Forgot admin password?</button>
         </AppForm> : <AppForm className="super-admin-access-form" onSubmit={event => void submitRecovery(event)}>
-          <p className="muted small">Forgot your TRELQO account password too? Send a reset link, update that password, then return here to create replacement admin credentials. Recovery expires other Super Admin sessions.</p>
-          <button type="button" className="button button-outline" disabled={busy} onClick={() => void sendAccountPasswordReset()}>{busy ? 'Please wait…' : 'Email me a TRELQO password reset link'}</button>
+          <p className="muted small">Forgot your Qlipzagram account password too? Send a reset link, update that password, then return here to create replacement admin credentials. Recovery expires other Super Admin sessions.</p>
+          <button type="button" className="button button-outline" disabled={busy} onClick={() => void sendAccountPasswordReset()}>{busy ? 'Please wait…' : 'Email me a Qlipzagram password reset link'}</button>
           {notice && <p className="status-message" role="status">{notice}</p>}
-          <label className="field-label">TRELQO account password<FormInput type="password" autoComplete="current-password" value={accountPassword} onChange={event => setAccountPassword(event.target.value)} required/></label>
+          <label className="field-label">Qlipzagram account password<FormInput type="password" autoComplete="current-password" value={accountPassword} onChange={event => setAccountPassword(event.target.value)} required/></label>
           <label className="field-label">New admin username<FormInput autoComplete="username" value={username} maxLength={32} onChange={event => setUsername(event.target.value)} required/></label>
           <label className="field-label">New admin password<FormInput type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={password} maxLength={128} onChange={event => setPassword(event.target.value)} required/></label>
           <label className="field-label">Confirm new admin password<FormInput type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={confirmPassword} maxLength={128} onChange={event => setConfirmPassword(event.target.value)} required/></label>
@@ -207,7 +207,7 @@ export function SuperAdminAccess({ db, userId, email, onGranted, onReturn, onLog
           <button className="button super-admin-primary" disabled={busy || !accountPassword || !usernameValid || !strongPassword || password !== confirmPassword}>{busy ? 'Recovering…' : 'Reset admin credentials'}</button>
           <button type="button" className="text-button super-admin-recovery-link" onClick={() => { setMode('login'); setError(''); setPassword(''); setConfirmPassword(''); setAccountPassword(''); }}>Back to admin login</button>
         </AppForm>}
-        <div className="super-admin-access-footer"><button type="button" className="text-button" onClick={onReturn}>Back to TRELQO</button>{isAdmin && <button type="button" className="text-button danger" disabled={busy} onClick={() => void logoutAdmin()}>Admin logout</button>}</div>
+        <div className="super-admin-access-footer"><button type="button" className="text-button" onClick={onReturn}>Back to Qlipzagram</button>{isAdmin && <button type="button" className="text-button danger" disabled={busy} onClick={() => void logoutAdmin()}>Admin logout</button>}</div>
       </>}
     </section>
   </main>;

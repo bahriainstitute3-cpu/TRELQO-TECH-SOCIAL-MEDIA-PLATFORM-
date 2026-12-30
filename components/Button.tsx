@@ -7,7 +7,7 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   children: ReactNode;
 };
 
-/** Shared button primitive for controls that need consistent Trelqo states. */
+/** Shared button primitive for controls that need consistent Qlipzagram states. */
 export function Button({
   variant = 'primary',
   size = 'default',

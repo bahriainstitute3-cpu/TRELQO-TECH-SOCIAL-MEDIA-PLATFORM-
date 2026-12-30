@@ -291,7 +291,7 @@ export function MarketplaceSection({
   function orderMessage(contact: OrderSellerContact, followup = orderFollowup) {
     if (!followup) return '';
     return [
-      `TRELQO order ${followup.orderNumber}`,
+      `Qlipzagram order ${followup.orderNumber}`,
       `Items: ${contact.itemLines.join('; ')}`,
       `Delivery location: ${followup.city}`,
       `Order total: Rs ${followup.total.toLocaleString()}`,
@@ -308,7 +308,7 @@ export function MarketplaceSection({
         about_listing: null,
       });
       if (conversationError) throw conversationError;
-      if (typeof conversationId !== 'string' || !conversationId) throw new Error('Could not open a TRELQO conversation with this seller.');
+      if (typeof conversationId !== 'string' || !conversationId) throw new Error('Could not open a Qlipzagram conversation with this seller.');
       const { error: sendError } = await db.from('messages').insert({
         conversation_id: conversationId,
         sender: userId,
@@ -322,7 +322,7 @@ export function MarketplaceSection({
         ...current,
         contacts: current.contacts.map(item => item.userId === contact.userId ? { ...item, dmSent: true } : item),
       } : current);
-      onNotify(`Order summary sent to @${contact.username || contact.name} in TRELQO Messages.`);
+      onNotify(`Order summary sent to @${contact.username || contact.name} in Qlipzagram Messages.`);
       onOpenConversation(conversationId, member?.status === 'pending' ? 'pending' : 'accepted');
     } catch (error) {
       onNotify(error instanceof Error ? `Could not send the order DM: ${error.message}` : 'Could not send the order DM. Try WhatsApp instead.');
@@ -517,7 +517,7 @@ export function MarketplaceSection({
     const reason = window.prompt('Why are you reporting this product?');
     if (!reason?.trim()) return;
     const { error } = await db.from('reports').insert({ reporter_id: userId, target_type: 'product', target_id: product.id, reported_user_id: product.owner, reason: reason.trim().slice(0, 500) });
-    onNotify(error ? `Report failed: ${error.message}` : 'Product report sent to TRELQO moderation.');
+    onNotify(error ? `Report failed: ${error.message}` : 'Product report sent to Qlipzagram moderation.');
   }
 
   const filteredProducts = useMemo(() => {
@@ -698,7 +698,7 @@ export function MarketplaceSection({
                 <div className="grow"><strong>{contact.username ? `@${contact.username}` : contact.name}</strong><small className="muted">{contact.itemLines.join(' · ')}</small></div>
                 {contact.userId === userId
                   ? <span className="muted small">This is your product</span>
-                  : <button type="button" className="button button-small" disabled={sendingOrderDm === contact.userId || contact.dmSent} onClick={() => void sendOrderToSellerByDm(contact)}>{contact.dmSent ? 'Sent in TRELQO DM' : sendingOrderDm === contact.userId ? 'Sending…' : 'Send in TRELQO DM'}</button>}
+                  : <button type="button" className="button button-small" disabled={sendingOrderDm === contact.userId || contact.dmSent} onClick={() => void sendOrderToSellerByDm(contact)}>{contact.dmSent ? 'Sent in Qlipzagram DM' : sendingOrderDm === contact.userId ? 'Sending…' : 'Send in Qlipzagram DM'}</button>}
                 {contact.whatsappPhones.map(phone => {
                   const url = whatsappChatUrl(phone, message);
                   return url ? <a className="button button-outline button-small" href={url} target="_blank" rel="noopener noreferrer" key={phone}>WhatsApp</a> : null;
@@ -706,7 +706,7 @@ export function MarketplaceSection({
                 {!contact.whatsappPhones.some(phone => whatsappChatUrl(phone, message)) && <span className="muted tiny">No WhatsApp number</span>}
               </div>;
             })}
-            <p className="muted tiny">The seller must accept a new TRELQO message request before replying. WhatsApp opens a prefilled message; tap Send in WhatsApp to send it.</p>
+            <p className="muted tiny">The seller must accept a new Qlipzagram message request before replying. WhatsApp opens a prefilled message; tap Send in WhatsApp to send it.</p>
           </section>}
           {!orders.length ? <div className="card empty-state"><span className="empty-icon">▤</span><h2>No orders yet</h2><p className="muted">Your marketplace orders will appear here.</p></div> : orders.map(order => (
             <article className="card stack" key={order.id}>

@@ -90,7 +90,7 @@ export default function AccountConfirmationPage() {
       Object.keys(localStorage).filter(item => item.startsWith(pendingKey)).forEach(item => localStorage.removeItem(item));
 
       if (!active) return;
-      setStatus('Account added. Returning to TRELQO…');
+      setStatus('Account added. Returning to Qlipzagram…');
       window.location.replace('/?account_added=1');
     })().catch(error => {
       if (!active) return;
@@ -106,10 +106,10 @@ export default function AccountConfirmationPage() {
   return (
     <main className="setup-page">
       <section className="auth-card" aria-live="polite">
-        <span className="brand-mark">TRELQO<span>.</span></span>
+        <span className="brand-mark">Qlipzagram<span>.</span></span>
         <h1>Account verification</h1>
         <p className={failed ? 'status-message' : undefined}>{status}</p>
-        <a href="/">Return to TRELQO</a>
+        <a href="/">Return to Qlipzagram</a>
       </section>
     </main>
   );

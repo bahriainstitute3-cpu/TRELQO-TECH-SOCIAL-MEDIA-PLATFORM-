@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from ranking import load_weights, rank_candidates
 
-app = FastAPI(title="TRELQO Recommendation Service", version="1.0.0")
+app = FastAPI(title="Qlipzagram Recommendation Service", version="1.0.0")
 
 allowed_origins = [origin.strip() for origin in os.environ.get("ALLOWED_ORIGINS", "*").split(",") if origin.strip()]
 app.add_middleware(

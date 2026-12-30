@@ -1,4 +1,4 @@
-# TRELQO CONNECT — App Screen Map
+# Qlipzagram CONNECT — App Screen Map
 
 Yeh map repo ke current UI code par based hai. Zyada tar screens ek hi app shell mein `?view=...` ke zariye khulti hain. `/admin/login` aur `/admin/dashboard` bhi main app ko re-export karte hain. Jo screen ya flow code mein nahi mila us ke aage `[MISSING]` hai.
 
@@ -30,7 +30,7 @@ Yeh map repo ke current UI code par based hai. Zyada tar screens ek hi app shell
 **States:** Busy submit; success/error status.
 
 ### 4. Account confirmation
-**Sections:** Verification heading; progress/result text; Return to TRELQO link.
+**Sections:** Verification heading; progress/result text; Return to Qlipzagram link.
 **Behavior:** Callback verify karta hai; success par device accounts mein add karke app par wapas bhejta hai.
 **States:** Verifying, success/redirect, invalid/expired/config/profile error.
 **[MISSING]** Error par verification email resend action.

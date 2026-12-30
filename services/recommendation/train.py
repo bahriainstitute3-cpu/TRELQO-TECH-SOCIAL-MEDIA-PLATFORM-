@@ -48,7 +48,7 @@ def train(rows: list[dict[str, Any]], epochs: int = 400, learning_rate: float = 
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Train the TRELQO reel ranking model")
+    parser = argparse.ArgumentParser(description="Train the Qlipzagram reel ranking model")
     parser.add_argument("--input", required=True, help="JSONL rows with features and label (0/1)")
     parser.add_argument("--output", default="weights.json", help="Output weights file")
     parser.add_argument("--epochs", type=int, default=400)

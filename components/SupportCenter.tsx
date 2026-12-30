@@ -66,7 +66,7 @@ export function SupportCenter({ db, userId, isAdmin, onOpenProfile }: { db: Supa
       await load();
     } else {
       submissionId.current = '';
-      setStatus(`Ticket #${data.ticketNumber} was submitted and delivered to TRELQO support.`);
+      setStatus(`Ticket #${data.ticketNumber} was submitted and delivered to Qlipzagram support.`);
       await load();
     }
     setBusy(false);
@@ -79,7 +79,7 @@ export function SupportCenter({ db, userId, isAdmin, onOpenProfile }: { db: Supa
     setStatus('');
     if (!submissionId.current) submissionId.current = crypto.randomUUID();
     const report = {
-      _subject: `[TRELQO Support] ${subject.trim()}`,
+      _subject: `[Qlipzagram Support] ${subject.trim()}`,
       _template: 'table',
       _honey: '',
       Name: name.trim(),
@@ -202,7 +202,7 @@ export function SupportCenter({ db, userId, isAdmin, onOpenProfile }: { db: Supa
   }
 
   return <section className="support-center">
-    <header className="card"><p className="eyebrow">HELP & SUPPORT</p><h1>{isAdmin ? 'TRELQO Support Center' : 'Contact TRELQO support'}</h1><p className="muted">{isAdmin ? 'Review support tickets and continue conversations with users.' : 'Send a private request to the TRELQO support team and track its ticket here.'}</p></header>
+    <header className="card"><p className="eyebrow">HELP & SUPPORT</p><h1>{isAdmin ? 'Qlipzagram Support Center' : 'Contact Qlipzagram support'}</h1><p className="muted">{isAdmin ? 'Review support tickets and continue conversations with users.' : 'Send a private request to the Qlipzagram support team and track its ticket here.'}</p></header>
     {!isAdmin && <AppForm className="card stack support-form" onSubmit={event => void submit(event)}>
       <h2>New support request</h2>
       <div className="form-grid two-col"><label className="field-label">Full name<FormInput value={name} readOnly required /></label><label className="field-label">Registered email<FormInput value={email} readOnly required type="email" /></label></div>
@@ -224,7 +224,7 @@ export function SupportCenter({ db, userId, isAdmin, onOpenProfile }: { db: Supa
         {isAdmin && <div className="row"><button type="button" className="button button-small" disabled={busy} onClick={() => void decide('accept')}>Accept</button><button type="button" className="button button-outline button-small danger" disabled={busy || selected.status === 'closed'} onClick={() => void decide('reject')}>Reject</button><button type="button" className="text-button danger" disabled={busy} onClick={() => void removeTicket()}>Remove</button></div>}
         {selected.attachment_path && <button className="text-button" onClick={async () => { const { data, error: urlError } = await db.storage.from('support-attachments').createSignedUrl(selected.attachment_path!, 60); if (urlError) setError(urlError.message); else window.open(data.signedUrl, '_blank', 'noopener,noreferrer'); }}>Open attached screenshot</button>}
         {!isAdmin && selected.email_delivery_status !== 'sent' && <div className="status-message">Email delivery: {selected.email_delivery_status ?? 'pending'} <button type="button" className="text-button" disabled={busy} onClick={() => void sendEmail(selected.id)}>Retry</button></div>}
-        <div className="support-conversation">{replies.filter(message => isAdmin || !message.is_internal).map(message => <article className={`support-message ${message.sender_id === userId ? 'support-message-own' : ''}`} key={message.id}><small>{message.is_internal ? 'Admin note' : message.sender_id === userId ? 'You' : 'TRELQO Support'} · {new Date(message.created_at).toLocaleString()}</small><p>{message.message}</p></article>)}</div>
+        <div className="support-conversation">{replies.filter(message => isAdmin || !message.is_internal).map(message => <article className={`support-message ${message.sender_id === userId ? 'support-message-own' : ''}`} key={message.id}><small>{message.is_internal ? 'Admin note' : message.sender_id === userId ? 'You' : 'Qlipzagram Support'} · {new Date(message.created_at).toLocaleString()}</small><p>{message.message}</p></article>)}</div>
         <AppForm className="stack" onSubmit={event => void sendReply(event)}><label className="field-label">{isAdmin ? 'Reply to user' : 'Add more information'}<FormTextarea rows={4} value={reply} onChange={event => setReply(event.target.value)} maxLength={20000} /></label>{isAdmin && <label className="checkbox-row"><FormInput type="checkbox" checked={internal} onChange={event => setInternal(event.target.checked)} />Internal admin note (hidden from user)</label>}<button className="button self-start" disabled={busy || !reply.trim()}>{busy ? 'Sending…' : internal ? 'Add internal note' : 'Send reply'}</button></AppForm>
       </div>}
     </div>

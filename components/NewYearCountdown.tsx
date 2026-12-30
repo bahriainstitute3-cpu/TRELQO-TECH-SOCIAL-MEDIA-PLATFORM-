@@ -48,7 +48,7 @@ function CountdownView({ settings, forceShow = false, preview = false }: { setti
 
   return <section className={`new-year-countdown ${preview ? 'new-year-countdown-preview' : ''} countdown-theme-${settings.theme} ${settings.animations_enabled ? 'countdown-animated' : ''} ${parts.complete ? 'countdown-complete' : ''}`} aria-label={parts.complete ? 'Happy New Year 2027' : `${settings.title} countdown`}>
     {settings.animations_enabled && <div className="countdown-stars" aria-hidden="true">{Array.from({ length: 12 }, (_, index) => <i key={index} style={{ '--i': index } as CSSProperties}/>)}</div>}
-    <div className="countdown-copy"><span className="countdown-eyebrow">TRELQO · NEW YEAR CELEBRATION</span><h2>{parts.complete ? 'HAPPY NEW YEAR 2027' : settings.title}</h2>{settings.subtitle && <p>{settings.subtitle}</p>}</div>
+    <div className="countdown-copy"><span className="countdown-eyebrow">Qlipzagram · NEW YEAR CELEBRATION</span><h2>{parts.complete ? 'HAPPY NEW YEAR 2027' : settings.title}</h2>{settings.subtitle && <p>{settings.subtitle}</p>}</div>
     {parts.complete ? <div className="countdown-celebration" role="status" aria-live="polite">{settings.animations_enabled && <span aria-hidden="true">✦　✧　🎉　✧　✦</span>}<strong>Here’s to what we create together.</strong></div> : <div className="countdown-units" aria-live="off">{groups.map(([label, value]) => <div className="countdown-unit" key={label}><strong>{String(value).padStart(2, '0')}</strong><span>{label}</span></div>)}</div>}
     <span className="countdown-orbit countdown-orbit-one" aria-hidden="true"/><span className="countdown-orbit countdown-orbit-two" aria-hidden="true"/>
   </section>;
