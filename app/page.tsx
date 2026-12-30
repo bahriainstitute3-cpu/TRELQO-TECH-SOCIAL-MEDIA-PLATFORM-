@@ -1,4 +1,6 @@
 'use client';
+import { CreatorEarnings, claimReferral } from '../components/CreatorEarnings';
+
 import { DailyLimit, CollabLine, CollabPicker, inviteCollaborators, MentionField } from '../components/Social';
 import { ProfileCompletion, ProfileDetailsEditor } from '../components/ProfileAbout';
 import { VerifiedSeal } from '../components/VerifiedSeal';
@@ -3084,6 +3086,7 @@ export default function Page() {
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [profileSaving, setProfileSaving] = useState(false);
+  useEffect(() => { claimReferral(db, session?.user.id); }, [db, session?.user.id]);
   const [privacySaving, setPrivacySaving] = useState(false);
   const [signingUp, setSigningUp] = useState(false);
   const [passwordRecovery, setPasswordRecovery] = useState(false);
@@ -8992,7 +8995,7 @@ useEffect(() => {
           {currentPath === '/leaderboard' ? (
             <GlobalLeaderboard db={db} currentUserId={session.user.id} following={following} onProfile={openProfile} onFollow={id => void toggleFollow(id)} />
           ) : currentPath === '/rewards' ? (
-            <RewardsHub db={db} userId={session.user.id} />
+            <><><CreatorEarnings db={db} onEditProfile={() => openProfileField('name')} /><RewardsHub onOpenProfile={openProfile} db={db} userId={session.user.id} /></></>
           ) : currentPath === '/verified' ? (
             <VerificationHub db={db} userId={session.user.id} name={profile?.name ?? ''} username={profile?.username ?? ''} />
           ) : currentPath === '/analytics' ? (

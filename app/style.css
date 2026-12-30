@@ -3655,3 +3655,40 @@ body:has(.modal-backdrop) .listing-fab { display: none; }
 .marketplace-section .product-card:hover { transform: translateY(-4px); box-shadow: 0 12px 28px #0004; }
 
 @media (min-width: 768px) { .listing-fab { right: 20px; bottom: calc(env(safe-area-inset-bottom, 0px) + 96px); } }
+
+/* admin avatar size */
+.rewards-admin .data-table td .row > :first-child{width:40px;height:40px;flex:0 0 40px;overflow:hidden;border-radius:50%;display:grid;place-items:center}
+.rewards-admin .data-table img{width:40px!important;height:40px!important;object-fit:cover;border-radius:50%}
+
+/* admin toast */
+.rewards-admin .status-message{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);z-index:1000;background:#111;color:#fff;border:1px solid #888;border-radius:12px;padding:12px 18px;max-width:90vw}
+
+/* rewards admin layout */
+.rewards-admin{display:flex;flex-direction:column;gap:18px;width:100%;min-width:0;max-width:100%}
+.rewards-admin *{box-sizing:border-box}
+.rewards-admin>*{min-width:0;max-width:100%;flex-shrink:0}
+.rewards-admin .card{padding:18px;border-radius:16px;height:auto;max-height:none;overflow:visible}
+.rewards-admin h3{margin:0 0 12px;font-size:18px}
+.rewards-admin .table-wrap{overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch}
+.rewards-admin .data-table{width:100%;min-width:max-content;border-collapse:collapse}
+.rewards-admin .data-table th,.rewards-admin .data-table td{padding:10px 14px;text-align:left;vertical-align:middle;white-space:nowrap}
+.rewards-admin .data-table tbody tr{border-top:1px solid #8883}
+.rewards-admin .data-table tbody tr:hover{background:#8881}
+.rewards-admin .data-table td .row{display:flex;align-items:center;gap:10px;flex-wrap:nowrap}
+.rewards-admin .data-table td small{display:block}
+.rewards-admin .data-table td .button{margin-right:6px}
+.rewards-admin .rewards-admin-form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;align-items:end;margin-bottom:16px}
+.rewards-admin .rewards-admin-toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-bottom:12px}
+.rewards-admin .rewards-admin-toolbar>*{flex:1 1 180px}
+.rewards-admin input:not([type=checkbox]):not([type=file]),.rewards-admin select,.rewards-admin textarea{width:100%;min-width:0;min-height:42px;padding:8px 12px;border-radius:10px;border:1px solid #8886}
+.rewards-admin td input[type=number]{width:100px}
+.rewards-admin .preference-chip{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px;padding:8px 12px;border:1px solid #8884;border-radius:12px}
+.rewards-admin>.button,.rewards-admin>button{align-self:flex-start}
+@media(max-width:640px){
+  .rewards-admin .card{padding:12px}
+  .rewards-admin .rewards-admin-form-grid{grid-template-columns:1fr}
+}
+
+/* reward category chips fix */
+.rewards-admin .preference-chip{display:inline-flex !important;flex-wrap:wrap;align-items:center;gap:10px;width:auto !important;height:auto !important;padding:10px 12px !important}
+.rewards-admin .preference-chip button{position:static !important;display:inline-flex !important;align-items:center;justify-content:center;flex:0 0 auto;width:auto !important;min-width:64px !important;height:32px !important;margin:0 !important;padding:0 12px !important;font-size:13px !important;line-height:1 !important;white-space:nowrap;border:1px solid #8886 !important;border-radius:8px !important}
