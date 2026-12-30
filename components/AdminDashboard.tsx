@@ -86,6 +86,10 @@ export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
   const [bookings, setBookings] = useState<ServiceBookingRecord[]>([]);
   const [applications, setApplications] = useState<JobApplicationRecord[]>([]);
   const [adCampaigns, setAdCampaigns] = useState<AdminAdCampaign[]>([]);
+  const [advertisers, setAdvertisers] = useState<{ id: string; name: string | null; username: string | null; avatar_url: string | null; email: string }[]>([]);
+  useEffect(() => {
+    void db.rpc('admin_ad_advertisers').then(({ data, error }) => { if (error) onNotify(error.message); else setAdvertisers(data ?? []); });
+  }, [db, adCampaigns]);
   const [adAnalytics, setAdAnalytics] = useState<{ campaign_id: string; impressions: number; clicks: number; spent: number }[]>([]);
   const [reports, setReports] = useState<ReportRecord[]>([]);
   const [reportSearch, setReportSearch] = useState('');
@@ -290,8 +294,8 @@ export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
     }
   }
 
-  async function reviewAdCampaign(campaign: AdminAdCampaign, decision: 'approved' | 'rejected' | 'suspended') {
-    const reason = decision === 'approved' ? '' : window.prompt(`${decision === 'rejected' ? 'Rejection' : 'Suspension'} reason for "${campaign.title}":`, '');
+  async function reviewAdCampaign(campaign: AdminAdCampaign, decision: 'approved' | 'rejected' | 'suspended' | 'changes_requested' | 'stopped') {
+    const reason = decision === 'approved' ? '' : window.prompt(`${{ rejected: 'Rejection', suspended: 'Pause', changes_requested: 'Changes needed', stopped: 'Stop' }[decision]} reason for "${campaign.title}":`, '');
     if (reason === null) return;
     const { error } = await db.rpc('review_ad_campaign', {
       p_campaign_id: campaign.id,
@@ -551,16 +555,34 @@ export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
             const stats = adAnalytics.find(item => item.campaign_id === campaign.id);
             return <article className="card stack" key={campaign.id}>
               <div className="row"><div className="grow"><span className="eyebrow">{campaign.audience} · {campaign.placements.join(', ')}</span><h3>{campaign.title}</h3></div><span className={`status-badge ${campaign.review_status}`}>{campaign.review_status}</span></div>
-              <p className="muted small">Advertiser: {campaign.owner} · Budget Rs {Number(campaign.budget).toLocaleString()} · Spent Rs {Number(stats?.spent ?? campaign.spent).toLocaleString()}</p>
+              {(() => {
+                const person = advertisers.find(item => item.id === campaign.owner);
+                const extra = campaign as AdminAdCampaign & { contact_name?: string; contact_type?: string; contact_country_code?: string; contact_phone?: string; daily_budget?: number; starts_at?: string; ends_at?: string; created_at?: string; call_to_action?: string; payment_status?: string };
+                const date = (value?: string) => value ? new Date(value).toLocaleString() : '—';
+                return <>
+                  <div className="row">{person?.avatar_url && <img src={person.avatar_url} alt="" width={44} height={44} style={{ borderRadius: '50%', objectFit: 'cover' }} />}<div className="grow"><strong>{person?.name ?? 'Unnamed'}</strong><div className="muted small">@{person?.username ?? '—'} · {person?.email ?? '—'}</div></div><button type="button" className="text-button" onClick={() => onOpenProfile(campaign.owner)}>View profile</button></div>
+                  <p className="muted small">Contact: {extra.contact_name ?? '—'} · {extra.contact_phone ? `${extra.contact_country_code} ${extra.contact_phone} (${extra.contact_type === 'whatsapp' ? 'WhatsApp' : 'Mobile'})` : 'No number'}</p>
+                  <p className="muted small">Daily limit: {extra.daily_budget ? `Rs ${Number(extra.daily_budget).toLocaleString()}` : 'None'} · Runs {date(extra.starts_at)} to {date(extra.ends_at)} · CTA: {extra.call_to_action} · Submitted {date(extra.created_at)} · Payment: {extra.payment_status}</p>
+                  {extra.payment_status !== 'paid' && campaign.review_status !== 'stopped' && <button type="button" className="button button-outline button-small self-start" onClick={async () => {
+                    if (!window.confirm('Confirm that payment has been received for this campaign?')) return;
+                    const { error } = await db.rpc('admin_mark_ad_paid', { p_id: campaign.id });
+                    if (error) onNotify(error.message); else { onNotify('Payment confirmed.'); await verifyAndLoad(); }
+                  }}>Mark as paid</button>}
+                </>;
+              })()}
+              <p className="muted small">Budget Rs {Number(campaign.budget).toLocaleString()} · Spent Rs {Number(stats?.spent ?? campaign.spent).toLocaleString()}</p>
               {campaign.media_url && (campaign.media_type === 'video' ? <video preload="none" className="campaign-preview" src={campaign.media_url} controls muted playsInline /> : <img className="campaign-preview" src={campaign.media_url} alt={campaign.title} loading="lazy" decoding="async" />)}
               <p>{campaign.content}</p>
               {campaign.destination_url && <a href={safeHttpUrl(campaign.destination_url) ?? undefined} target="_blank" rel="noopener noreferrer">{campaign.destination_url}</a>}
               {campaign.rejection_reason && <p className="status-message">Review note: {campaign.rejection_reason}</p>}
               <p className="muted tiny">Impressions {Number(stats?.impressions ?? 0).toLocaleString()} · Clicks {Number(stats?.clicks ?? 0).toLocaleString()}</p>
               <div className="row">
-                {campaign.review_status !== 'approved' && <button type="button" className="button button-small" onClick={() => void reviewAdCampaign(campaign, 'approved')}>Approve</button>}
+                {['submitted', 'rejected'].includes(campaign.review_status) && <button type="button" className="button button-small" onClick={() => void reviewAdCampaign(campaign, 'approved')}>Approve</button>}
+                {campaign.review_status === 'suspended' && <button type="button" className="button button-small" onClick={() => void reviewAdCampaign(campaign, 'approved')}>Resume</button>}
+                {campaign.review_status === 'submitted' && <button type="button" className="button button-outline button-small" onClick={() => void reviewAdCampaign(campaign, 'changes_requested')}>Request changes</button>}
+                {['approved', 'suspended'].includes(campaign.review_status) && <button type="button" className="text-button danger" onClick={() => void reviewAdCampaign(campaign, 'stopped')}>Stop campaign</button>}
                 {campaign.review_status === 'submitted' && <button type="button" className="button button-outline button-small" onClick={() => void reviewAdCampaign(campaign, 'rejected')}>Reject</button>}
-                {campaign.review_status === 'approved' && <button type="button" className="text-button danger" onClick={() => void reviewAdCampaign(campaign, 'suspended')}>Suspend</button>}
+                {campaign.review_status === 'approved' && <button type="button" className="text-button danger" onClick={() => void reviewAdCampaign(campaign, 'suspended')}>Pause</button>}
               </div>
             </article>;
           })}

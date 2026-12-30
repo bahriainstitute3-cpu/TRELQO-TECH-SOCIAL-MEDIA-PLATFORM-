@@ -7,6 +7,7 @@ import { ProfileLinksEditor, ProfileLinksView } from '../components/ProfileLinks
 import { profileLinkLimit, readProfileLinks, serializeProfileLink, toSafeUrl } from '../lib/profile-links';
 import MediaEditor from '../components/studio/MediaEditor';
 import { PostPoll, PollCreate } from '../components/PostPoll';
+import { PostPinItem } from '../components/PostPinItem';
 import TextPost from '../components/TextPost';
 import { isAdmin as isAdminEmail } from '../lib/admins';
 import { createPortal } from 'react-dom';
@@ -106,6 +107,7 @@ type Profile = {
   reward_badge?: 'diamond' | null;
 };
 type Post = {
+  pinned_at?: string | null;
   id: string;
   owner: string;
   owner_name: string;
@@ -215,7 +217,11 @@ type Campaign = {
   budget: number;
   audience: string;
   status: 'draft' | 'active' | 'paused';
-  review_status: 'draft' | 'submitted' | 'approved' | 'rejected' | 'suspended';
+  review_status: 'draft' | 'submitted' | 'approved' | 'rejected' | 'suspended' | 'changes_requested' | 'stopped';
+  payment_status?: string;
+  contact_phone?: string | null;
+  cost_per_impression?: number;
+  cost_per_click?: number;
   media_url: string | null;
   media_type: 'image' | 'video' | null;
   destination_url: string | null;
@@ -353,10 +359,7 @@ const createOptions: { kind: CreateKind; label: string }[] = [
   { kind: 'post', label: 'Create a post' },
   { kind: 'story', label: 'Add a story / status' },
   { kind: 'product', label: 'List a product' },
-  { kind: 'service', label: 'Offer a service' },
   { kind: 'job', label: 'Create a job' },
-  { kind: 'business', label: 'Create a business page' },
-  { kind: 'community', label: 'Create a community' },
   { kind: 'ad', label: 'Create an ad campaign' },
 ];
 
@@ -1030,6 +1033,17 @@ function VerifiedMark({ badge, rewardBadge }: { badge?: Profile['verification_ba
   return <>{badge && <VerifiedSeal colour={badge} title={title} />}{rewardBadge === 'diamond' && <span className="verified-badge verified-diamond-reward" role="img" aria-label="Diamond collectible reward badge; not identity verification" title="Diamond collectible reward">◆</span>}</>;
 }
 
+function ReelCaption({ text, expanded, onToggle, onHashtag, onMention }: { text: string; expanded: boolean; onToggle: () => void; onHashtag: (tag: string) => void; onMention: (username: string) => void }) {
+  const long = text.length > 100 || text.split('\n').length > 2;
+  const shown = long && !expanded ? `${text.slice(0, 100).split('\n').slice(0, 2).join('\n').trimEnd()}…` : text;
+  return <p className={expanded ? 'expanded' : ''}>
+    {shown.split(/((?<![\w.])[#@][A-Za-z0-9_]+)/g).map((part, index) => /^[#@]\w+$/.test(part)
+      ? <button type="button" key={index} className="reel-link" onClick={() => part.startsWith('#') ? onHashtag(part) : onMention(part.slice(1))}>{part}</button>
+      : <span key={index}>{part}</span>)}
+    {long && <button type="button" className="caption-expand" onClick={onToggle}>{expanded ? ' less' : ' more'}</button>}
+  </p>;
+}
+
 function CaptionWithHashtags({ content, onHashtag }: { content: string; onHashtag?: (tag: string) => void }) {
   const parts = content.split(/(#[a-zA-Z0-9_]+)/g);
 
@@ -1197,6 +1211,7 @@ function PostCard({
         <div className="post-menu-wrap" ref={postMenuRef}>
           <button type="button" className="post-menu-trigger" aria-label="Post options" aria-haspopup="menu" aria-expanded={postMenuOpen} onClick={() => setPostMenuOpen(open => !open)}><Icon name="more" /></button>
           {postMenuOpen && <div className="post-context-menu" role="menu" aria-label="Post options">
+            {db && currentUserId && <PostPinItem db={db} postId={post.id} ownerId={post.owner} userId={currentUserId} />}
             {isOwner ? <>
               <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onEditPost?.(post, 1); }}>Edit post</button>
               <button type="button" role="menuitem" onClick={() => { setPostMenuOpen(false); onDeletePost(); }}>Delete post</button>
@@ -1239,62 +1254,11 @@ function PostCard({
         {post.owner_username && <strong>@{post.owner_username}</strong>}
         <CaptionWithHashtags content={post.content} onHashtag={onHashtag} />
       </div>}
-      {showComments && (
-        <div className="comment-list">
-          {!commentsLoaded && commentsLoading && <p className="muted small">Loading comments…</p>}
-          {rootComments.map(item => (
-            <div className="stack" key={item.id} style={{ gap: 6 }}>
-              <div className="comment comment-row">
-                {editingCommentId === item.id ? <AppForm className="reply-form" onSubmit={event => void submitCommentEdit(event, item.id)}>
-                  <FormInput autoFocus value={editingCommentText} onChange={event => setEditingCommentText(event.target.value)} maxLength={1000} aria-label="Edit comment" />
-                  <button type="submit" className="button button-small" disabled={savingCommentEdit || !editingCommentText.trim()}>{savingCommentEdit ? 'Saving…' : 'Save'}</button>
-                  <button type="button" className="text-button" onClick={() => setEditingCommentId(null)}>Cancel</button>
-                </AppForm> : <span className="comment-body"><Avatar name={item.owner_name} src={item.owner_avatar_url} /><strong>{item.owner_name} <VerifiedMark badge={item.owner_verification_badge} rewardBadge={item.owner_reward_badge} /></strong> {item.content}</span>}
-                <span className="row" style={{ gap: 6 }}>
-                  <button type="button" className="text-button comment-delete" onClick={() => { setReplyingTo(replyingTo === item.id ? null : item.id); setReplyText(''); }}>Reply</button>
-                  {item.owner === currentUserId && (
-                    <button type="button" className="text-button comment-delete" onClick={() => { setEditingCommentId(item.id); setEditingCommentText(item.content); }}>Edit</button>
-                  )}
-                  {item.owner === currentUserId && (
-                    <button type="button" className="text-button danger comment-delete" onClick={() => onDeleteComment(item.id)}>Delete</button>
-                  )}
-                </span>
-              </div>
-              {(repliesByParent.get(item.id) ?? []).length > 0 && (
-                <div className="comment-replies">
-                  {(repliesByParent.get(item.id) ?? []).map(reply => (
-                    <div className="comment comment-row" key={reply.id}>
-                      {editingCommentId === reply.id ? <AppForm className="reply-form" onSubmit={event => void submitCommentEdit(event, reply.id)}>
-                        <FormInput autoFocus value={editingCommentText} onChange={event => setEditingCommentText(event.target.value)} maxLength={1000} aria-label="Edit reply" />
-                        <button type="submit" className="button button-small" disabled={savingCommentEdit || !editingCommentText.trim()}>{savingCommentEdit ? 'Saving…' : 'Save'}</button>
-                        <button type="button" className="text-button" onClick={() => setEditingCommentId(null)}>Cancel</button>
-                      </AppForm> : <span className="comment-body"><Avatar name={reply.owner_name} src={reply.owner_avatar_url} /><strong>{reply.owner_name} <VerifiedMark badge={reply.owner_verification_badge} rewardBadge={reply.owner_reward_badge} /></strong> {reply.content}</span>}
-                      {reply.owner === currentUserId && (
-                        <button type="button" className="text-button comment-delete" onClick={() => { setEditingCommentId(reply.id); setEditingCommentText(reply.content); }}>Edit</button>
-                      )}
-                      {reply.owner === currentUserId && (
-                        <button type="button" className="text-button danger comment-delete" onClick={() => onDeleteComment(reply.id)}>Delete</button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-              {replyingTo === item.id && (
-                <AppForm className="reply-form" onSubmit={e => void submitReply(e, item.id)}>
-                  <FormInput autoFocus value={replyText} onChange={e => setReplyText(e.target.value)} placeholder={`Reply to ${item.owner_name}…`} maxLength={1000} />
-                  <button className="button button-small" disabled={sending || !replyText.trim()}>Reply</button>
-                </AppForm>
-              )}
-            </div>
-          ))}
-          {!rootComments.length && <p className="muted small">Be the first to comment.</p>}
-          {commentsLoaded && hasMoreComments && <button type="button" className="text-button self-start" disabled={commentsLoading} onClick={onLoadComments}>{commentsLoading ? 'Loading…' : 'Load more comments'}</button>}
-          {post.allow_comments !== false ? <AppForm className="inline-form" onSubmit={submitComment}>
-            <MentionField db={db} value={comment} onChange={(event: any) => setComment(event.target.value)} placeholder="Write a comment" maxLength={1000} />
-            <button className="button button-small" disabled={sending || !comment.trim()}>{sending ? 'Sending...' : 'Send'}</button>
-          </AppForm> : <p className="muted small">The creator turned comments off for this post.</p>}
-        </div>
-      )}
+      {showComments && db && currentUserId && <ReelComments db={db} postId={post.id} userId={currentUserId} ownerId={post.owner}
+        renderAvatar={(name, src, className) => <Avatar name={name} src={src} className={className} />}
+        onProfile={onProfile} onSend={(content, parentId) => onComment(content, parentId)} onDelete={onDeleteComment}
+        onReport={(id, author) => window.dispatchEvent(new CustomEvent('trelqo:report-comment', { detail: { id, author } }))}
+        onClose={() => setShowComments(false)} />}
     </article>
   );
 }
@@ -1370,6 +1334,10 @@ function SponsoredAdCard({ ad, placement }: { ad: DeliveredAd; placement: 'feed'
   const impressionRef = useRef('');
   const eventKeyRef = useRef('');
   const [trackingError, setTrackingError] = useState('');
+  const [advertiser, setAdvertiser] = useState<{ name: string | null; username: string | null; avatar_url: string | null } | null>(null);
+  useEffect(() => {
+    void db?.from('profiles').select('name,username,avatar_url').eq('id', ad.owner).maybeSingle().then(({ data }) => setAdvertiser(data));
+  }, [ad.owner]);
   useEffect(() => {
     if (!db || !cardRef.current) return;
     let active = true;
@@ -1395,6 +1363,7 @@ function SponsoredAdCard({ ad, placement }: { ad: DeliveredAd; placement: 'feed'
   };
   return <article ref={cardRef} className={`card sponsored-ad-card ${placement === 'reels' ? 'sponsored-reel-card reel-slide' : ''}`}>
     <span className="sponsored-label">Sponsored</span>
+    {advertiser && <a className="row sponsored-advertiser" href={`/?view=%2Fprofile&user=${ad.owner}`}><Avatar name={advertiser.name ?? advertiser.username ?? 'Advertiser'} src={advertiser.avatar_url} /><strong>{advertiser.name ?? advertiser.username}</strong></a>}
     {ad.media_url && ad.media_type === 'video' ? <video preload="none" src={ad.media_url} controls muted playsInline />
       : ad.media_url ? <img src={ad.media_url} alt={ad.title} loading="lazy" decoding="async" /> : null}
     <div className="sponsored-copy"><h3>{ad.title}</h3><p>{ad.content}</p>
@@ -1523,7 +1492,7 @@ function ReelsViewer({
   posts, promotedJobs, sponsoredAds, onOpenJob, onFeedback, onTrack, onResetPreferences, comments, likedPosts, savedItems, following, pendingFollowTargets, reposts, currentUserId, startPostId, message,
   commentCounts, commentsLoaded, commentsLoading, commentsHaveMore, onLoadComments,
   reelMode, recommendationError, hasMoreReels, loadingMoreReels, onReelModeChange, onLoadMoreReels,
-  onClose, onLike, onSave, onFollow, onRepost, onShare, onComment, onDeleteComment, onProfile, onView, onError, onReport, onCopyLink, onMessage, onOpenContentPreferences, onOpenPost, isAdmin, startTime, onShareToStory, onBlock,
+  onClose, onLike, onSave, onFollow, onRepost, onShare, onComment, onDeleteComment, onProfile, onView, onError, onReport, onCopyLink, onMessage, onOpenContentPreferences, onOpenPost, isAdmin, startTime, onShareToStory, onBlock, onHashtag,
 }: {
   posts: Post[];
   promotedJobs: JobRecord[];
@@ -1572,6 +1541,7 @@ function ReelsViewer({
   startTime: number;
   onShareToStory: (post: Post) => void;
   onBlock: (userId: string) => void;
+  onHashtag: (tag: string) => void;
 }) {
   const feedPosts = posts.filter(post => post.media_type === 'video'
     ? Boolean(post.media_url)
@@ -2259,6 +2229,7 @@ useEffect(() => {
   onOpenPost={() => onOpenPost(post)}
   onReport={() => onReport(post)}
   commentsPanel={close => db && <ReelComments db={db} postId={post.id} userId={currentUserId} ownerId={post.owner}
+    onReport={(id, author) => window.dispatchEvent(new CustomEvent('trelqo:report-comment', { detail: { id, author } }))}
     renderAvatar={(name, src, className) => <Avatar name={name} src={src} className={className} />}
     onProfile={userId => onProfile(userId, post.id, 0)}
     onSend={(content, parentId) => onComment(post.id, content, parentId)}
@@ -2406,8 +2377,11 @@ useEffect(() => {
                     <div className="reel-creator-row"><CollabLine db={db} postId={post.id} onProfile={id => openCreator({ ...post, owner: id })} renderAvatar={(name, src) => <Avatar name={name} src={src} />} owner={{ id: post.owner, username: post.owner_username ?? '', name: post.owner_name ?? null, avatar_url: post.owner_avatar_url ?? null }}><button className="identity-button reel-creator" onClick={() => openCreator(post)}>
                       <Avatar name={post.owner_name} src={post.owner_avatar_url} />
                       <strong>{post.owner_name} <VerifiedMark badge={post.owner_verification_badge} rewardBadge={post.owner_reward_badge} />{post.owner_username && <span className="reel-creator-username"> @{post.owner_username}</span>}</strong>
-                    </button></CollabLine>{post.owner !== currentUserId && <button className={`reel-follow ${following.has(post.owner) || pendingFollowTargets.has(post.owner) ? 'following' : ''}`} onClick={() => onFollow(post.owner)}>{following.has(post.owner) ? 'Following' : pendingFollowTargets.has(post.owner) ? 'Requested' : 'Follow'}</button>}</div>
-                    <p className={expandedCaptionId === post.id ? 'expanded' : ''} onClick={() => setExpandedCaptionId(id => id === post.id ? '' : post.id)}>{post.content}{post.content.length > 100 && <button type="button" className="caption-expand" onClick={event => { event.stopPropagation(); setExpandedCaptionId(id => id === post.id ? '' : post.id); }}>{expandedCaptionId === post.id ? ' less' : ' more'}</button>}</p>
+                    </button></CollabLine>{post.owner !== currentUserId && <button className={`reel-follow ${following.has(post.owner) || pendingFollowTargets.has(post.owner) ? 'following' : ''}`} onClick={() => onFollow(post.owner)}>{following.has(post.owner) ? 'Following' : pendingFollowTargets.has(post.owner) ? 'Requested' : <span role="img" aria-label="Follow">+</span>}</button>}</div>
+                    <ReelCaption text={post.content} expanded={expandedCaptionId === post.id} onToggle={() => setExpandedCaptionId(id => id === post.id ? '' : post.id)} onHashtag={onHashtag} onMention={async username => {
+                      const { data } = await db!.from('profiles').select('id').ilike('username', username.replace(/_/g, '\\_')).maybeSingle();
+                      if (data) openCreator({ ...post, owner: data.id }); else window.alert(`@${username} not found`);
+                    }} />
                   </div>
                 </div>
                 <div className="reel-nav-arrows" aria-label="Reel navigation"><button type="button" onClick={() => scrollToReel(-1)} disabled={postIndex === 0} aria-label="Previous reel"><Icon name="arrow-up" size={22} /></button><button type="button" onClick={() => scrollToReel(1)} disabled={postIndex >= feedPosts.length - 1 && !hasMoreReels} aria-label="Next reel"><Icon name="arrow-down" size={22} /></button></div>
@@ -2442,7 +2416,7 @@ useEffect(() => {
                 
               
                               {commentPostId === post.id && db && (
-                <ReelComments ownerId={post.owner} db={db} postId={post.id} userId={currentUserId}
+                <ReelComments ownerId={post.owner} onReport={(id, author) => window.dispatchEvent(new CustomEvent('trelqo:report-comment', { detail: { id, author } }))} db={db} postId={post.id} userId={currentUserId}
                   renderAvatar={(name, src, className) => <Avatar name={name} src={src} className={className} />}
                   onProfile={userId => onProfile(userId, post.id, videoRefs.current.get(post.id)?.currentTime ?? 0)}
                   onSend={(content, parentId) => onComment(post.id, content, parentId)}
@@ -2792,6 +2766,12 @@ function CreateDialog({
               <label className="field-label">Call to action<FormSelect name="call_to_action" defaultValue="Learn more"><option>Learn more</option><option>Shop now</option><option>Sign up</option><option>Contact us</option><option>Book now</option></FormSelect></label>
               <label className="field-label">Starts<FormInput name="starts_at" type="datetime-local" required defaultValue={localDateTime(1)} /></label>
               <label className="field-label">Ends<FormInput name="ends_at" type="datetime-local" required defaultValue={localDateTime(24 * 7)} /></label>
+            </div>
+            <div className="form-grid-2">
+              <label className="field-label">Contact name<FormInput name="contact_name" required minLength={2} maxLength={80} /></label>
+              <label className="field-label">Contact type<FormSelect name="contact_type" defaultValue="whatsapp"><option value="whatsapp">WhatsApp</option><option value="mobile">Regular mobile number</option></FormSelect></label>
+              <label className="field-label">Country code<FormInput name="contact_country_code" required defaultValue="+92" pattern="\+[1-9][0-9]{0,3}" /></label>
+              <label className="field-label">Phone number<FormInput name="contact_phone" type="tel" required placeholder="3001234567" maxLength={18} /></label>
             </div>
             <fieldset className="ad-placement-fieldset"><legend>Placements</legend>
               {(['feed', 'reels', 'explore'] as const).map((placement, index) => <label className="checkbox-row" key={placement}><FormInput type="checkbox" name="placements" value={placement} defaultChecked={index === 0} />{placement === 'feed' ? 'Home feed' : placement === 'reels' ? 'Reels' : 'Explore'}</label>)}
@@ -3886,7 +3866,7 @@ if (!db) return;if (!db) return;
       db.from('listing_actions').select('listing_id,action').eq('user_id', userId),
       db.from('saved_items').select('post_id,listing_id').eq('user_id', userId),
       db.from('follows').select('followed').eq('follower', userId),
-      db.from('ad_campaigns').select('id,title,content,budget,audience,status,review_status,media_url,media_type,destination_url,call_to_action,placements,starts_at,ends_at,spent,rejection_reason').eq('owner', userId).order('created_at', { ascending: false }),
+      db.from('ad_campaigns').select('id,title,content,budget,audience,status,review_status,media_url,media_type,destination_url,call_to_action,placements,starts_at,ends_at,spent,rejection_reason,payment_status,contact_phone,cost_per_impression,cost_per_click').eq('owner', userId).order('created_at', { ascending: false }),
       db.from('conversation_members').select('conversation_id,user_id,role,status,inbox_category,last_read_at').eq('user_id', userId),
       db.from('blocked_users').select('blocked_user_id').eq('user_id', userId),
     ]);
@@ -4930,6 +4910,15 @@ if (!db) return;if (!db) return;
     return;
   }
 
+  useEffect(() => {
+    const report = (event: Event) => {
+      const { id, author } = (event as CustomEvent<{ id: string; author: string }>).detail;
+      void reportEntity('comment', id, author);
+    };
+    window.addEventListener('trelqo:report-comment', report);
+    return () => window.removeEventListener('trelqo:report-comment', report);
+  }, [session?.user.id]);
+
   async function blockUser(targetId: string) {
     if (!db || !session || targetId === session.user.id) return;
     const target = profilesById[targetId];
@@ -5252,6 +5241,11 @@ useEffect(() => {
         rawPosts = [...rawPosts, ...collabs].sort((a, b) => b.created_at.localeCompare(a.created_at));
       }
       if (generation !== profileGenerationRef.current) return;
+      if (reset && (profileTab === 'posts' || profileTab === 'reels')) {
+        const { data: pins } = await db.from('posts').select('*').eq('owner', targetId).not('pinned_at', 'is', null);
+        const matching = ((pins ?? []) as Post[]).filter(post => (profileTab === 'reels') === (post.media_type === 'video'));
+        rawPosts = [...matching, ...rawPosts.filter(post => !matching.some(pinned => pinned.id === post.id))];
+      }
       const enriched = await enrichPostRows(rawPosts);
       if (generation !== profileGenerationRef.current) return;
       if (profileTab === 'reposted' && repostPage.length) {
@@ -5905,7 +5899,10 @@ useEffect(() => {
       let result = posts.filter(post => `${post.content} ${post.owner_name}`.toLowerCase().includes(normalizedSearch));
       if (feedRankedIds.length && (currentPath === '/' || currentPath === '/explore')) {
         const byId = new Map(result.map(post => [post.id, post]));
-        result = feedRankedIds.flatMap(id => byId.has(id) ? [byId.get(id)!] : []);
+        const fresh = result.filter(post => post.owner === session?.user.id
+          && (!feedRankedIds.includes(post.id) || Date.now() - Date.parse(post.created_at) < 10 * 60 * 1000));
+        for (const post of fresh) byId.delete(post.id);
+        result = [...fresh, ...feedRankedIds.flatMap(id => byId.has(id) ? [byId.get(id)!] : [])];
       }
       return result;
     },
@@ -6791,12 +6788,15 @@ useEffect(() => {
         throw new Error('Ad media must be JPG, PNG, WebP, GIF, MP4 or WebM (images 30 MB or smaller).');
       }
       if (!destinationUrl) throw new Error('Enter a valid HTTP or HTTPS destination URL.');
+      const contactPhone = field('contact_phone').replace(/[\s-]/g, '').replace(/^0+/, '');
+      if (!/^\+[1-9]\d{0,3}$/.test(field('contact_country_code')) || !/^\d{6,14}$/.test(contactPhone)) throw new Error('Enter a valid contact number.');
       if (!placements.length || Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime()) || endsAt <= startsAt) {
         throw new Error('Choose at least one placement and a valid campaign schedule.');
       }
       const uploadMedia = adFile.type.startsWith('video/')
         ? await compressVideo(adFile, percent => setMessage(`Compressing video… ${percent}%`))
         : await optimizePhotoForUpload(adFile);
+      if (uploadMedia.size > 30 * 1024 * 1024) throw new Error('Ad media must be 30 MB or smaller.');
       const cloudUrl = await uploadToCloudinary(uploadMedia, session.user.id);
       const { data: savedCampaign, error } = await db.from('ad_campaigns').insert({
         owner: session.user.id,
@@ -6809,6 +6809,10 @@ useEffect(() => {
         media_type: adFile.type.startsWith('video/') ? 'video' : 'image',
         destination_url: destinationUrl,
         call_to_action: field('call_to_action') || 'Learn more',
+        contact_name: field('contact_name'),
+        contact_type: field('contact_type'),
+        contact_country_code: field('contact_country_code'),
+        contact_phone: contactPhone,
         placements,
         starts_at: startsAt.toISOString(),
         ends_at: endsAt.toISOString(),
@@ -7355,7 +7359,7 @@ useEffect(() => {
 
   async function deleteComment(postId: string, commentId: string) {
     if (!db || !session) return;
-    const { error } = await db.from('post_comments').delete().eq('id', commentId).eq('owner', session.user.id);
+    const { error } = await db.from('post_comments').delete().eq('id', commentId);
     if (error) {
       setMessage(error.message);
       return;
@@ -8803,7 +8807,9 @@ useEffect(() => {
   const viewedCosmetics = profileCosmetics.userId === viewedProfileId ? profileCosmetics.keys : [];
   const viewedListings = listings.filter(listing => listing.owner === viewedProfileId);
   const viewedStats = profileStats[viewedProfileId] ?? { followers: 0, following: 0, posts: 0, reels: 0 };
-  const profileGridPosts = profileItems;
+  const profileGridPosts = profileTab === 'posts' || profileTab === 'reels'
+    ? [...profileItems].sort((a, b) => (b.pinned_at ?? '').localeCompare(a.pinned_at ?? ''))
+    : profileItems;
   const selectedProfilePost = [...posts, ...profileItems, ...(searchResultPost ? [searchResultPost] : [])].find(post => post.id === profilePostId);
   const viewedProfileLinks = readProfileLinks(viewedProfile).slice(0, profileLinkLimit(viewedProfile));
   const storyOwnerIds = [...new Set(stories.map(story => story.owner))];
@@ -8972,7 +8978,7 @@ useEffect(() => {
               onOpenJob={job => { setJobTargetId(job.id); navigate('/jobs'); }} onOpenCommunity={community => { setCatalogSearch(community.title); navigate('/communities'); }} onHashtag={tag => submitGlobalSearch(`#${tag}`)} enrichPosts={enrichPostRows}
             />
           ) : currentPath === '/reels' ? (
-            <ReelsViewer
+            <ReelsViewer onHashtag={tag => searchForHashtag(tag, true)}
               posts={searchResultReelPost && !reelPosts.some(post => post.id === searchResultReelPost.id) ? [...reelPosts, searchResultReelPost] : reelPosts}
               promotedJobs={reelJobs}
               sponsoredAds={sponsoredAds}
@@ -9095,7 +9101,8 @@ useEffect(() => {
                   ) : profileGridPosts.length ? (
                     <div className={`profile-media-grid ${profileTab === 'reels' ? 'profile-reels-grid' : ''}`}>
                       {profileGridPosts.map(post => (
-                        <button key={`${profileTab}-${post.id}`} className="profile-media-tile" onClick={() => post.media_type === 'video' ? openReel(post.id) : setProfilePostId(post.id)} aria-label={`Open ${post.media_type === 'video' ? 'reel' : 'post'} by ${post.owner_name}`}>
+                        <div className="profile-pin-wrap" key={`${profileTab}-${post.id}`}>
+                        <button className="profile-media-tile" onClick={() => post.media_type === 'video' ? openReel(post.id) : setProfilePostId(post.id)} aria-label={`Open ${post.media_type === 'video' ? 'reel' : 'post'} by ${post.owner_name}`}>
                           {post.media_url ? post.media_type === 'video'
                             ? <SignedVideo src={post.media_url} muted playsInline preload="none" poster={post.thumbnail_url ?? undefined} />
                             : <SignedImage src={post.media_urls?.[0] ?? post.media_url} alt={post.content || 'Post image'} />
@@ -9105,6 +9112,14 @@ useEffect(() => {
                           {profileTab === 'reposted' && <span className="profile-repost-label">↻ {post.owner_name}</span>}
                           <span className="profile-media-overlay"><span>♥ {post.like_count}</span><span>▢ {comments[post.id]?.length ?? 0}</span></span>
                         </button>
+                        {post.pinned_at && <span className="profile-pin-label">📌 Pinned</span>}
+                        {post.owner === session.user.id && (profileTab === 'posts' || profileTab === 'reels') && db && <button type="button" className="profile-pin-button" onClick={async () => {
+                          const { error } = await db!.rpc('set_post_pin', { p_post: post.id, p_pinned: !post.pinned_at });
+                          if (error) { setMessage(error.message); return; }
+                          setProfileItems(current => current.map(item => item.id === post.id ? { ...item, pinned_at: post.pinned_at ? null : new Date().toISOString() } : item));
+                          setMessage(post.pinned_at ? 'Post unpinned.' : 'Post pinned to your profile.');
+                        }}>{post.pinned_at ? 'Unpin' : 'Pin'}</button>}
+                        </div>
                       ))}
                     </div>
                   ) : profilePageLoading ? <div className="profile-media-grid" aria-label="Loading profile items">{Array.from({ length: 8 }, (_, index) => <div className="skeleton profile-media-tile" key={index} />)}</div>
@@ -9577,12 +9592,22 @@ useEffect(() => {
                       {daily.map(day => <div className="campaign-trend-row" key={day.activity_date}>
                         <time>{new Date(`${day.activity_date}T00:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' })}</time>
                         <span className="campaign-trend-track"><i style={{ width: `${Math.max(2, Number(day.impressions) / max * 100)}%` }} /><b style={{ width: `${Math.max(Number(day.clicks) ? 2 : 0, Number(day.clicks) / max * 100)}%` }} /></span>
-                        <span className="muted tiny">{day.impressions} impressions · {day.clicks} clicks</span>
+                        <span className="muted tiny">{day.impressions} impressions · {day.clicks} clicks · Rs {(Number(day.impressions) * Number(campaign.cost_per_impression ?? 0.01) + Number(day.clicks) * Number(campaign.cost_per_click ?? 0.1)).toFixed(2)}</span>
                       </div>)}
                     </div> : null;
                   })()}
                   <div className="row">
-                    {campaign.review_status === 'approved' && <button className="button button-outline button-small" onClick={() => void toggleCampaign(campaign)}>{campaign.status === 'active' ? 'Pause campaign' : 'Resume campaign'}</button>}
+                    {campaign.review_status === 'approved' && campaign.payment_status !== 'paid' && <span className="muted small">Approved. Payment confirmation pending.</span>}
+                    {campaign.review_status === 'changes_requested' && db && <button type="button" className="button button-small" onClick={async () => {
+                      const title = window.prompt('Campaign name', campaign.title); if (title === null) return;
+                      const content = window.prompt('Advertisement text', campaign.content); if (content === null) return;
+                      const url = window.prompt('Destination website', campaign.destination_url ?? ''); if (url === null) return;
+                      const phone = window.prompt('Phone number (without country code)', campaign.contact_phone ?? ''); if (phone === null) return;
+                      const { error } = await db.rpc('resubmit_ad_campaign', { p_id: campaign.id, p_title: title, p_content: content, p_url: url, p_phone: phone });
+                      if (error) setMessage(error.message);
+                      else { setCampaigns(current => current.map(item => item.id === campaign.id ? { ...item, title, content, destination_url: url, contact_phone: phone, review_status: 'submitted', rejection_reason: null } : item)); setMessage('Campaign resubmitted for review.'); }
+                    }}>Edit and resubmit</button>}
+                    {campaign.review_status === 'approved' && campaign.payment_status === 'paid' && <button className="button button-outline button-small" onClick={() => void toggleCampaign(campaign)}>{campaign.status === 'active' ? 'Pause campaign' : 'Resume campaign'}</button>}
                     <button className="text-button danger" onClick={() => void deleteCampaign(campaign)}>Delete</button>
                   </div>
                 </article>

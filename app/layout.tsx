@@ -8,6 +8,8 @@ import './badges.css';
 import './settings-tiles.css';
 import './profile.css';
 import './messages.css';
+import './reels.css';
+import './pins.css';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 

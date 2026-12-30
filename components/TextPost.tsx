@@ -23,6 +23,8 @@ export default function TextPost({ db, userId, onClose }: { db: SupabaseClient; 
       const { error: failed } = await db.from('post_polls').insert({ post_id: post.data.id, question: content.slice(0, 140), options: list });
       if (failed) { await db.from('posts').delete().eq('id', post.data.id); setError(failed.message); setBusy(false); return; }
     }
+    const { data: me } = await db.from('profiles').select('is_private').eq('id', userId).maybeSingle();
+    window.alert(me?.is_private ? 'Post publish ho gayi. Aapka account private hai, is liye sirf followers dekh sakenge.' : 'Post publish ho gayi.');
     window.location.reload();
   }
 

@@ -1,0 +1,4 @@
+.profile-pin-wrap { position: relative; display: grid; min-width: 0; }
+.profile-pin-label, .profile-pin-button { position: absolute; top: 6px; z-index: 2; padding: 3px 9px; border: 0; border-radius: 99px; background: #000b; color: #fff; font-size: .7rem; }
+.profile-pin-label { left: 6px; pointer-events: none; }
+.profile-pin-button { right: 6px; cursor: pointer; }

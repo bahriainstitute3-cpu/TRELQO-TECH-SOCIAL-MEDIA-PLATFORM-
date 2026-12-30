@@ -1,9 +1,35 @@
 'use client';
 
+import './creator-analytics.css';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-type MetricDay = { day: string; total_followers: number; followers_gained: number; followers_lost: number; net_follower_growth: number; published_posts: number; reel_posts: number; photo_posts: number; content_views: number; video_views: number; likes: number; comments: number; reposts: number; saves: number; profile_views: number };
+type Key = 'views' | 'likes' | 'comments' | 'saves' | 'shares' | 'gained' | 'lost' | 'visits' | 'posts' | 'reels';
+type Day = { day: string } & Record<Key, number>;
+type Stat = { id: string; views: number; likes: number; comments: number; saves: number; shares: number; watchers: number; avg_watch: number | null; total_watch: number | null; completion: number | null; r25: number | null; r50: number | null; r75: number | null };
+type Dashboard = { followers: number; daily: Day[]; content: Stat[] };
+const TABS = ['Overview', 'Audience', 'Content', 'Reels'] as const;
+const iso = (offset: number) => new Date(Date.now() - offset * 86400000).toISOString().slice(0, 10);
+const rate = (item: Stat) => item.views ? (item.likes + item.comments + item.shares + item.saves) / item.views * 100 : null;
+const percent = (value: number | null) => value === null ? '—' : `${value.toFixed(1)}%`;
+
+function Chart({ title, rows, field, group }: { title: string; rows: Day[]; field: Key; group: 'day' | 'week' | 'month' }) {
+  const buckets = new Map<string, number>();
+  for (const row of rows) {
+    const date = new Date(`${row.day}T00:00:00Z`);
+    if (group === 'week') date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7);
+    const label = group === 'month' ? row.day.slice(0, 7) : date.toISOString().slice(0, 10);
+    buckets.set(label, (buckets.get(label) ?? 0) + row[field]);
+  }
+  const entries = [...buckets];
+  const max = Math.max(1, ...entries.map(entry => entry[1]));
+  const [picked, setPicked] = useState('');
+  return <div className="card stack"><h3>{title}</h3>
+    <div className="ca-chart">{entries.map(([label, value]) => <button type="button" key={label} title={`${label}: ${value}`} aria-label={`${label}: ${value}`} onClick={() => setPicked(`${label}: ${value.toLocaleString()}`)} onPointerEnter={() => setPicked(`${label}: ${value.toLocaleString()}`)}><i style={{ height: `${value / max * 100}%` }} /></button>)}</div>
+    <small className="muted">{picked || `${entries[0]?.[0] ?? ''} → ${entries[entries.length - 1]?.[0] ?? ''}`}</small>
+  </div>;
+}
 export type CreatorContent = {
   id: string; owner: string; content: string; media_url: string | null; media_urls: string[] | null;
   thumbnail_url: string | null; media_type: 'image' | 'video'; created_at: string;
@@ -19,8 +45,15 @@ export function CreatorAnalytics({ db, userId, onEditContent, onOpenContent, onD
   onOpenContent: (post: CreatorContent) => void;
   onDeleteContent: (post: CreatorContent) => Promise<boolean>;
 }) {
-  const [days, setDays] = useState(30);
-  const [rows, setRows] = useState<MetricDay[]>([]);
+  const [preset, setPreset] = useState('30');
+  const [from, setFrom] = useState(iso(29));
+  const [to, setTo] = useState(iso(0));
+  const [data, setData] = useState<Dashboard | null>(null);
+  const [tab, setTab] = useState<typeof TABS[number]>('Overview');
+  const [group, setGroup] = useState<'day' | 'week' | 'month'>('day');
+  const [sortBy, setSortBy] = useState<'views' | 'likes' | 'comments' | 'shares' | 'saves' | 'rate'>('views');
+  const [detailId, setDetailId] = useState('');
+  const [tick, setTick] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [content, setContent] = useState<CreatorContent[]>([]);
@@ -48,16 +81,16 @@ export function CreatorAnalytics({ db, userId, onEditContent, onOpenContent, onD
 
   useEffect(() => {
     let live = true;
-    setLoading(true);
     setError('');
-    void db.rpc('get_creator_analytics', { day_count: days }).then(({ data, error: rpcError }) => {
+    void db.rpc('get_creator_dashboard', { p_from: from, p_to: to }).then(({ data: result, error: rpcError }) => {
       if (!live) return;
       if (rpcError) setError(rpcError.message);
-      else setRows((data ?? []) as MetricDay[]);
+      else setData(result as Dashboard);
       setLoading(false);
     });
     return () => { live = false; };
-  }, [db, days]);
+  }, [db, from, to, tick]);
+  useEffect(() => { const timer = window.setInterval(() => setTick(value => value + 1), 60000); return () => window.clearInterval(timer); }, []);
 
   const loadContent = useCallback(async () => {
     setContentLoading(true);
@@ -110,13 +143,26 @@ export function CreatorAnalytics({ db, userId, onEditContent, onOpenContent, onD
     };
   }, [loadContent]);
 
-  const totals = useMemo(() => rows.reduce((sum, row) => ({
-    posts: sum.posts + Number(row.published_posts), reels: sum.reels + Number(row.reel_posts), photos: sum.photos + Number(row.photo_posts),
-    followers: Math.max(sum.followers, Number(row.total_followers)), gained: sum.gained + Number(row.followers_gained), lost: sum.lost + Number(row.followers_lost),
-    views: sum.views + Number(row.content_views), videoViews: sum.videoViews + Number(row.video_views), likes: Math.max(sum.likes, Number(row.likes)), comments: Math.max(sum.comments, Number(row.comments)), reposts: Math.max(sum.reposts, Number(row.reposts)), saves: Math.max(sum.saves, Number(row.saves)),
-    profileViews: sum.profileViews + Number(row.profile_views),
-  }), { posts: 0, reels: 0, photos: 0, followers: 0, gained: 0, lost: 0, views: 0, videoViews: 0, likes: 0, comments: 0, reposts: 0, saves: 0, profileViews: 0 }), [rows]);
-  const filteredContent = content.filter(post => contentFilter === 'all' || (contentFilter === 'video' ? post.media_type === 'video' : post.media_type !== 'video'));
+  const daily = data?.daily ?? [];
+  const rows = daily.slice(daily.length / 2);
+  const before = daily.slice(0, daily.length / 2);
+  const sum = (list: Day[], field: Key) => list.reduce((total, row) => total + row[field], 0);
+  const stats = useMemo(() => new Map((data?.content ?? []).map(item => [item.id, item])), [data]);
+  const score = (id: string) => { const item = stats.get(id); return item ? (sortBy === 'rate' ? rate(item) ?? -1 : item[sortBy]) : -1; };
+  const filteredContent = content.filter(post => tab !== 'Reels' ? contentFilter === 'all' || (contentFilter === 'video' ? post.media_type === 'video' : post.media_type !== 'video') : post.media_type === 'video')
+    .sort((left, right) => score(right.id) - score(left.id));
+
+  function card(label: string, value: number, previous: number | null, field?: Key) {
+    const change = previous ? (value - previous) / previous * 100 : null;
+    const max = field ? Math.max(1, ...rows.map(row => row[field])) : 1;
+    return <article className="kpi-card" key={label}><span>{label}</span><strong>{value.toLocaleString()}</strong>
+      {previous !== null && <small className={change === null || change === 0 ? 'muted' : change > 0 ? 'ca-up' : 'ca-down'}>{change === null ? (value ? 'New this period' : 'No change') : `${change > 0 ? '▲' : change < 0 ? '▼' : ''} ${Math.abs(change).toFixed(1)}% vs previous`}</small>}
+      {field && rows.length > 1 && <svg className="ca-spark" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"><polyline points={rows.map((row, index) => `${index / (rows.length - 1) * 100},${23 - row[field] / max * 22}`).join(' ')} /></svg>}
+    </article>;
+  }
+  const metric = (label: string, field: Key) => card(label, sum(rows, field), sum(before, field), field);
+  const chart = (title: string, field: Key) => <Chart title={title} rows={rows} field={field} group={group} />;
+  const followersBefore = (data?.followers ?? 0) - sum(rows, 'gained') + sum(rows, 'lost');
 
   async function deleteContent(post: CreatorContent) {
     if (deletingId || post.owner !== userId) return;
@@ -132,21 +178,40 @@ export function CreatorAnalytics({ db, userId, onEditContent, onOpenContent, onD
   }
 
   return <section className="stack creator-analytics">
-    <div className="card row creator-analytics-heading"><div className="grow"><h2>Creator analytics</h2><p className="muted">Results from your published content and profile activity.</p></div><label className="field-label">Period<select value={days} onChange={event => setDays(Number(event.target.value))}><option value={7}>Last 7 days</option><option value={30}>Last 30 days</option><option value={90}>Last 90 days</option></select></label></div>
-    {loading ? <div className="card muted">Loading your analytics…</div> : error ? <div className="card status-message" role="alert">Analytics could not be loaded: {error}</div> : <>
-      <div className="kpi-grid"><article className="kpi-card"><span>Total followers</span><strong>{totals.followers.toLocaleString()}</strong></article><article className="kpi-card"><span>Followers gained</span><strong>{totals.gained.toLocaleString()}</strong></article><article className="kpi-card"><span>Followers lost</span><strong>{totals.lost.toLocaleString()}</strong></article><article className="kpi-card"><span>Net follower growth</span><strong>{(totals.gained - totals.lost).toLocaleString()}</strong><small>Tracked since analytics rollout</small></article><article className="kpi-card"><span>Published posts</span><strong>{totals.posts}</strong></article><article className="kpi-card"><span>Reels</span><strong>{totals.reels}</strong></article><article className="kpi-card"><span>Photo posts</span><strong>{totals.photos}</strong></article><article className="kpi-card"><span>Content views</span><strong>{totals.views.toLocaleString()}</strong><small>Lifetime views on posts published in this period</small></article><article className="kpi-card"><span>Video views</span><strong>{totals.videoViews.toLocaleString()}</strong></article><article className="kpi-card"><span>Likes</span><strong>{totals.likes.toLocaleString()}</strong></article><article className="kpi-card"><span>Comments</span><strong>{totals.comments.toLocaleString()}</strong></article><article className="kpi-card"><span>Reposts</span><strong>{totals.reposts.toLocaleString()}</strong></article><article className="kpi-card"><span>Saves</span><strong>{totals.saves.toLocaleString()}</strong></article><article className="kpi-card"><span>Profile views</span><strong>{totals.profileViews.toLocaleString()}</strong><small>Unique viewers per day</small></article></div>
-      <div className="card stack"><h3>Audience growth</h3><p className="muted small">Daily follower changes collected since analytics rollout.</p><div className="creator-growth-chart" role="img" aria-label={`Follower growth by day over the selected ${days}-day period`}>{rows.map(row => { const max = Math.max(1, ...rows.map(day => Math.max(Number(day.followers_gained), Number(day.followers_lost)))); const gained = Number(row.followers_gained); const lost = Number(row.followers_lost); return <span className="creator-growth-column" key={row.day} title={`${row.day}: +${gained} gained, ${lost} lost`}><i className="creator-growth-gained" style={{ height: `${Math.max(gained ? 3 : 0, gained / max * 100)}%` }} /><i className="creator-growth-lost" style={{ height: `${Math.max(lost ? 3 : 0, lost / max * 100)}%` }} /></span>; })}</div><div className="row"><span className="muted tiny">Earlier</span><span className="muted tiny">Recent</span></div><div className="table-wrap"><table className="data-table"><thead><tr><th>Date</th><th>Followers gained</th><th>Followers lost</th><th>Posts</th><th>Reels</th><th>Photos</th><th>Profile views</th></tr></thead><tbody>{rows.map(row => <tr key={row.day}><td>{new Date(`${row.day}T12:00:00Z`).toLocaleDateString()}</td><td>{row.followers_gained}</td><td>{row.followers_lost}</td><td>{row.published_posts}</td><td>{row.reel_posts}</td><td>{row.photo_posts}</td><td>{row.profile_views}</td></tr>)}</tbody></table></div><p className="muted tiny">Views, likes, and comments are lifetime totals on posts published within the selected period. Impression history, story viewer history, and engagement timestamps are not collected, so reach, impressions, and a time-window engagement rate are unavailable.</p></div>
-    </>}
-    <div className="card stack creator-content-panel">
-      <div className="creator-content-heading"><div><h3>Your content</h3><p className="muted small">All your published posts and videos, with their current views and likes.</p></div><label className="field-label">Show<select value={contentFilter} onChange={event => setContentFilter(event.target.value as 'all' | 'video' | 'image')}><option value="all">All content</option><option value="video">Videos</option><option value="image">Photo posts</option></select></label></div>
+    <div className="card row creator-analytics-heading ca-bar"><div className="grow"><h2>Creator analytics</h2><p className="muted">Dates are in UTC. Updates every minute.</p></div>
+      <label className="field-label">Period<select value={preset} onChange={event => { const value = event.target.value; setPreset(value); if (value !== 'custom') { setFrom(iso(Number(value) - 1)); setTo(iso(0)); } }}><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last 12 months</option><option value="custom">Custom range</option></select></label>
+      {preset === 'custom' && <><label className="field-label">From<input type="date" value={from} max={to} onChange={event => event.target.value && setFrom(event.target.value)} /></label><label className="field-label">To<input type="date" value={to} min={from} max={iso(0)} onChange={event => event.target.value && setTo(event.target.value)} /></label></>}
+      <button type="button" className="button button-small" onClick={() => { setTick(value => value + 1); void loadContent(); }}>Refresh</button>
+    </div>
+    <div className="row ca-tabs" role="tablist">{TABS.map(name => <button type="button" role="tab" aria-selected={tab === name} className={tab === name ? 'active' : ''} key={name} onClick={() => { setTab(name); setDetailId(''); }}>{name}</button>)}
+      {(tab === 'Overview' || tab === 'Audience') && <select aria-label="Group chart by" value={group} onChange={event => setGroup(event.target.value as 'day' | 'week' | 'month')}><option value="day">Daily</option><option value="week">Weekly</option><option value="month">Monthly</option></select>}</div>
+    {error && <div className="card status-message" role="alert">Analytics could not be loaded: {error}</div>}
+    {loading ? <div className="kpi-grid" aria-label="Loading">{[0, 1, 2, 3, 4, 5, 6, 7].map(index => <div className="kpi-card ca-skeleton" key={index} />)}</div> : data && tab === 'Overview' ? <>
+      <div className="kpi-grid">{metric('Reel views', 'views')}{metric('Profile visits', 'visits')}{card('Total followers', data.followers, followersBefore)}{metric('New followers', 'gained')}{metric('Likes', 'likes')}{metric('Comments', 'comments')}{metric('Shares (in messages)', 'shares')}{metric('Saves', 'saves')}{metric('Published posts', 'posts')}{metric('Published reels', 'reels')}</div>
+      <div className="ca-grid">{chart('Reel views', 'views')}{chart('Likes', 'likes')}{chart('Comments', 'comments')}{chart('Shares', 'shares')}</div>
+    </> : data && tab === 'Audience' ? <>
+      <div className="kpi-grid">{card('Total followers', data.followers, followersBefore)}{metric('New followers', 'gained')}{metric('Unfollows', 'lost')}{card('Net growth', sum(rows, 'gained') - sum(rows, 'lost'), null)}</div>
+      <div className="ca-grid">{chart('New followers', 'gained')}{chart('Unfollows', 'lost')}</div>
+      <p className="muted small">Age, gender and verified location are not collected, so demographics are not shown.</p>
+    </> : null}
+    {(tab === 'Content' || tab === 'Reels') && <div className="card stack creator-content-panel">
+      <div className="creator-content-heading"><div><h3>{tab === 'Reels' ? 'Reels analytics' : 'Top performing content'}</h3><p className="muted small">Numbers are for the selected period. Engagement rate = (likes + comments + shares + saves) ÷ views × 100. Views are counted for reels only, once per viewer.</p></div>
+        <label className="field-label">Sort by<select value={sortBy} onChange={event => setSortBy(event.target.value as typeof sortBy)}><option value="views">Views</option><option value="likes">Likes</option><option value="comments">Comments</option><option value="shares">Shares</option><option value="saves">Saves</option><option value="rate">Engagement rate</option></select></label>
+        {tab === 'Content' && <label className="field-label">Show<select value={contentFilter} onChange={event => setContentFilter(event.target.value as 'all' | 'video' | 'image')}><option value="all">All content</option><option value="video">Videos</option><option value="image">Photo posts</option></select></label>}</div>
       {contentActionError && <p className="status-message" role="alert">{contentActionError}</p>}
       {contentLoading ? <p className="muted">Loading your posts and videos…</p> : contentError ? <p className="status-message" role="alert">Your content could not be loaded: {contentError}</p> : filteredContent.length === 0 ? <p className="muted">{content.length ? 'No content matches this filter.' : 'You have not published any posts or videos yet.'}</p> : <div className="creator-content-list">{filteredContent.map(post => {
         const preview = post.thumbnail_url || post.media_url || post.media_urls?.[0] || '';
+        const item = stats.get(post.id);
         return <article className="creator-content-item" key={post.id}>
           <button type="button" className="creator-content-open" onClick={() => onOpenContent(post)} aria-label={`Open ${post.media_type === 'video' ? 'reel' : 'post'}: ${post.content || 'No caption'}`}>
             {preview ? <img className="creator-content-preview" src={preview} alt={post.alt_text || (post.media_type === 'video' ? 'Video thumbnail' : 'Post media')} /> : <div className="creator-content-preview creator-content-placeholder">{post.media_type === 'video' ? 'Video' : 'Post'}</div>}
-            <div className="creator-content-copy"><div className="creator-content-meta"><span>{post.media_type === 'video' ? 'Video' : 'Photo post'}</span><span>{new Date(post.created_at).toLocaleDateString()}</span><span>{post.visibility === 'only_me' ? 'Only me' : post.visibility === 'private' ? 'Followers' : 'Public'}</span></div><p>{post.content || 'No caption'}</p><div className="creator-content-stats"><span>{Number(post.view_count || 0).toLocaleString()} views</span><span>{Number(post.like_count || 0).toLocaleString()} likes</span><span>{post.media_type === 'video' ? 'Watch reel' : 'View post'}</span></div></div>
+            <div className="creator-content-copy"><div className="creator-content-meta"><span>{post.media_type === 'video' ? 'Video' : 'Photo post'}</span><span>{new Date(post.created_at).toLocaleDateString()}</span><span>{post.visibility === 'only_me' ? 'Only me' : post.visibility === 'private' ? 'Followers' : 'Public'}</span></div><p>{post.content || 'No caption'}</p><div className="creator-content-stats">{post.media_type === 'video' && <span>{item?.views ?? 0} views</span>}<span>{item?.likes ?? 0} likes</span><span>{item?.comments ?? 0} comments</span><span>{item?.shares ?? 0} shares</span><span>{item?.saves ?? 0} saves</span>{post.media_type === 'video' && <span>{percent(item ? rate(item) : null)} engagement</span>}</div></div>
           </button>
+          {post.media_type === 'video' && <button type="button" className="text-button ca-more" aria-expanded={detailId === post.id} onClick={() => setDetailId(id => id === post.id ? '' : post.id)}>Analytics</button>}
+          {detailId === post.id && <div className="ca-detail">{!item?.watchers ? <p className="muted">No watch data for this period.</p> : <>
+            <div className="kpi-grid">{[['Viewers with watch data', item.watchers], ['Average watch time', `${item.avg_watch}s`], ['Total watch time', `${item.total_watch}s`], ['Completion rate', percent(item.completion)]].map(([label, value]) => <article className="kpi-card" key={label}><span>{label}</span><strong>{value}</strong></article>)}</div>
+            <h4>Audience retention</h4>{([['25%', item.r25], ['50%', item.r50], ['75%', item.r75], ['End', item.completion]] as const).map(([label, value]) => <div className="ca-retention" key={label}><span>{label}</span><i><b style={{ width: `${value ?? 0}%` }} /></i><span>{percent(value)}</span></div>)}
+            <p className="muted small">Watch time is the furthest point each viewer reached; replays are not added.</p></>}</div>}
           {post.owner === userId && <div className="creator-content-actions post-menu-wrap" ref={openMenuId === post.id ? actionMenuRef : undefined}>
             <button type="button" className="post-menu-trigger" aria-label={`${post.media_type === 'video' ? 'Reel' : 'Post'} options`} aria-haspopup="menu" aria-expanded={openMenuId === post.id} disabled={Boolean(deletingId)} onClick={() => { setContentActionError(''); setOpenMenuId(current => current === post.id ? '' : post.id); }}>
               {deletingId === post.id ? '…' : <span aria-hidden="true">•••</span>}
@@ -158,6 +223,6 @@ export function CreatorAnalytics({ db, userId, onEditContent, onOpenContent, onD
           </div>}
         </article>;
       })}</div>}
-    </div>
+    </div>}
   </section>;
 }

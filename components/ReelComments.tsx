@@ -4,9 +4,10 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { createPortal } from 'react-dom';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getCachedSignedStorageUrls } from '../lib/signed-media';
+import { VerifiedSeal } from './VerifiedSeal';
 
-type Person = { id: string; username: string; name: string; avatar_url: string | null };
-type Row = { id: string; owner: string; content: string; parent_id: string | null; created_at: string; image_path?: string | null };
+type Person = { id: string; username: string; name: string; avatar_url: string | null; verification_badge?: string | null };
+type Row = { id: string; owner: string; content: string; parent_id: string | null; created_at: string; image_path?: string | null; pinned_at?: string | null; updated_at?: string | null };
 
 const PHOTO_BUCKET = 'comment-images';
 const PHOTO_TYPES: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
@@ -46,6 +47,7 @@ type Props = {
   onSend: (content: string, parentId: string | null) => Promise<boolean>;
   onDelete: (commentId: string) => void;
   onClose: () => void;
+  onReport?: (commentId: string, authorId: string) => void;
   onProfile: (userId: string) => void;
   // app ka apna Avatar (page.tsx se) taake profile picture wahi load ho jo baqi app mein hoti hai
   renderAvatar: (name: string, src: string | null, className: string) => ReactNode;
@@ -56,7 +58,13 @@ export function ReelComments(props: Props) {
   return <CommentsPanel key={props.postId} {...props} />;
 }
 
-function CommentsPanel({ db, postId, userId, ownerId, onSend, onDelete, onClose, renderAvatar, onProfile }: Props) {
+function CommentsPanel({ db, postId, userId, ownerId, onSend, onDelete, onClose, renderAvatar, onProfile, onReport }: Props) {
+  const [limit, setLimit] = useState(100);
+  const [admin, setAdmin] = useState(false);
+  const [menuId, setMenuId] = useState('');
+  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
+  const [openThreads, setOpenThreads] = useState<Set<string>>(new Set());
+  useEffect(() => { void db.rpc('is_admin').then(({ data }) => setAdmin(data === true)); }, [db]);
   const [rows, setRows] = useState<Row[]>([]);
   const [people, setPeople] = useState<Record<string, Person>>({});
   const [likes, setLikes] = useState<{ comment_id: string; user_id: string }[]>([]);
@@ -79,14 +87,14 @@ function CommentsPanel({ db, postId, userId, ownerId, onSend, onDelete, onClose,
   const load = useCallback(async () => {
     const { data, count, error: loadError } = await db.from('post_comments')
       .select('*', { count: 'exact' }).eq('post_id', postId)
-      .order('created_at', { ascending: false }).limit(200);
+      .order('pinned_at', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }).limit(limit);
     if (loadError) { setError(loadError.message); setLoading(false); return; }
     const found = (data ?? []) as Row[];
     setRows(found);
     setTotal(count ?? found.length);
     const ids = [...new Set([userId, ownerId, ...found.map(r => r.owner)].filter((id): id is string => Boolean(id)))];
     const [profiles, liked] = await Promise.all([
-      db.from('profiles').select('id,username,name,avatar_url').in('id', ids),
+      db.from('profiles').select('id,username,name,avatar_url,verification_badge').in('id', ids),
       found.length
         ? db.from('post_comment_likes').select('comment_id,user_id').in('comment_id', found.map(r => r.id))
         : Promise.resolve({ data: [] as { comment_id: string; user_id: string }[] }),
@@ -97,9 +105,18 @@ function CommentsPanel({ db, postId, userId, ownerId, onSend, onDelete, onClose,
     const urls = await getCachedSignedStorageUrls(db, PHOTO_BUCKET, paths).catch(() => new Map<string, string>());
     setPhotoUrls(Object.fromEntries(urls));
     setLoading(false);
-  }, [db, postId, userId, ownerId]);
+  }, [db, postId, userId, ownerId, limit]);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let timer = 0;
+    const refresh = () => { window.clearTimeout(timer); timer = window.setTimeout(() => void load(), 400); };
+    const channel = db.channel(`comments-${postId}-${Math.random().toString(36).slice(2)}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'post_comments', filter: `post_id=eq.${postId}` }, refresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'post_comment_likes' }, refresh)
+      .subscribe();
+    return () => { window.clearTimeout(timer); void db.removeChannel(channel); };
+  }, [db, postId, load]);
 
   // @ likhne par username suggestions
   const mention = text.match(/@(\w*)$/)?.[1];
@@ -155,6 +172,7 @@ function CommentsPanel({ db, postId, userId, ownerId, onSend, onDelete, onClose,
       if (sent) {
         setPhoto(null);
         const wasReply = Boolean(replyTo);
+        if (parentId) setOpenThreads(current => new Set(current).add(parentId));
         setText('');
         setReplyTo(null);
         setEmojiOpen(false);
@@ -175,14 +193,30 @@ function CommentsPanel({ db, postId, userId, ownerId, onSend, onDelete, onClose,
     liking.current.add(commentId);
     setError('');
     const mine = likes.some(l => l.comment_id === commentId && l.user_id === userId);
+    const flip = (on: boolean) => setLikes(current => {
+      const rest = current.filter(l => !(l.comment_id === commentId && l.user_id === userId));
+      return on ? [...rest, { comment_id: commentId, user_id: userId }] : rest;
+    });
+    flip(!mine);
     const { error: likeError } = mine
       ? await db.from('post_comment_likes').delete().eq('comment_id', commentId).eq('user_id', userId)
       : await db.from('post_comment_likes').insert({ comment_id: commentId, user_id: userId });
     liking.current.delete(commentId);
-    if (likeError) { setError(likeError.message); return; }
-    setLikes(current => mine
-      ? current.filter(l => !(l.comment_id === commentId && l.user_id === userId))
-      : [...current, { comment_id: commentId, user_id: userId }]);
+    if (likeError) { flip(mine); setError(likeError.message); }
+  }
+
+  async function pin(row: Row) {
+    const { error: pinError } = await db.rpc('set_comment_pin', { p_comment: row.id, p_pinned: !row.pinned_at });
+    if (pinError) setError(pinError.message); else await load();
+  }
+
+  async function saveEdit(event: FormEvent) {
+    event.preventDefault();
+    if (!editing?.text.trim()) return;
+    const { error: editError } = await db.from('post_comments').update({ content: editing.text.trim() }).eq('id', editing.id);
+    if (editError) { setError(editError.message); return; }
+    setEditing(null);
+    await load();
   }
 
   function remove(commentId: string) {
@@ -205,25 +239,39 @@ function CommentsPanel({ db, postId, userId, ownerId, onSend, onDelete, onClose,
       <div className="tk-item" key={row.id}>
         <button type="button" className="tk-user" aria-label={`${person?.name ?? 'Member'} ki profile dekhein`} onClick={() => onProfile(row.owner)}>{avatar(person)}</button>
         <div className="tk-body">
-          <button type="button" className="tk-user tk-name" onClick={() => onProfile(row.owner)}><b>{person?.name ?? 'Member'}</b></button>
-          <p>{row.content.split(/(@\w+)/g).map((part, i) => part.startsWith('@') ? <em key={i}>{part}</em> : part)}</p>
+          <button type="button" className="tk-user tk-name" onClick={() => onProfile(row.owner)}><b>{person?.username ?? person?.name ?? 'Member'}</b>{person?.verification_badge && <VerifiedSeal colour={person.verification_badge} title="Verified" />}</button>
+          {row.pinned_at && <small className="tk-pinned">📌 Pinned</small>}
+          {editing?.id === row.id ? <form className="tk-edit" onSubmit={saveEdit}>
+            <input autoFocus maxLength={1000} aria-label="Edit comment" value={editing.text} onChange={e => setEditing({ id: row.id, text: e.target.value })} />
+            <button type="submit">Save</button><button type="button" onClick={() => setEditing(null)}>Cancel</button>
+          </form> : <p>{row.content.split(/(@\w+)/g).map((part, i) => part.startsWith('@') ? <button type="button" className="tk-mention" key={i} onClick={async () => {
+            const { data } = await db.from('profiles').select('id').ilike('username', part.slice(1).replace(/_/g, '\\_')).maybeSingle();
+            if (data) onProfile(data.id); else setError(`${part} nahi mila.`);
+          }}>{part}</button> : part)}</p>}
           {row.image_path && photoUrls[row.image_path] && (
             <a href={photoUrls[row.image_path]} target="_blank" rel="noreferrer"><img className="tk-photo" src={photoUrls[row.image_path]} alt="Comment photo" loading="lazy" decoding="async" /></a>
           )}
           <div className="tk-meta">
-            <span>{ago(row.created_at)}</span>
+            <span>{ago(row.created_at)}{row.updated_at ? ' · edited' : ''}</span>
             <button type="button" onClick={() => {
               const username = person?.username ?? '';
               setReplyTo({ parent, username });
               setText(username ? `@${username} ` : '');
               input.current?.focus();
             }}><Glyph name="reply" size={13} />Reply</button>
-            {row.owner === userId && <button type="button" className="tk-del" onClick={() => remove(row.id)}><Glyph name="trash" size={13} />Delete</button>}
+            <button type="button" aria-label="Comment options" aria-expanded={menuId === row.id} onClick={() => setMenuId(id => id === row.id ? '' : row.id)}>•••</button>
             {ownerId && likes.some(l => l.comment_id === row.id && l.user_id === ownerId) && (
               <span className="tk-creator" title="Liked by creator">{avatar(people[ownerId], 'tk-mini')}<i>♥</i></span>
             )}
             <button type="button" className={`tk-like ${mine ? 'on' : ''}`} aria-label="Like comment" aria-pressed={mine} onClick={() => void toggleLike(row.id)}><Glyph name="heart" size={15} /><span>{count}</span></button>
           </div>
+          {menuId === row.id && <div className="tk-menu" role="menu" onClick={() => setMenuId('')}>
+            {row.owner === userId && <button type="button" onClick={() => setEditing({ id: row.id, text: row.content })}>Edit comment</button>}
+            {!row.parent_id && (ownerId === userId || (admin && row.pinned_at)) && <button type="button" onClick={() => void pin(row)}>{row.pinned_at ? 'Unpin comment' : 'Pin comment'}</button>}
+            <button type="button" onClick={() => void navigator.clipboard.writeText(row.content).catch(() => setError('Copy nahi ho saka.'))}>Copy comment</button>
+            {row.owner !== userId && onReport && <button type="button" onClick={() => onReport(row.id, row.owner)}>Report comment</button>}
+            {(row.owner === userId || ownerId === userId || admin) && <button type="button" className="tk-danger" onClick={() => remove(row.id)}>Delete comment</button>}
+          </div>}
         </div>
       </div>
     );
@@ -308,6 +356,19 @@ function CommentsPanel({ db, postId, userId, ownerId, onSend, onDelete, onClose,
         .tk .tk-name { display:block; text-align:left; border-radius:4px; }
         .tk .tk-name:hover b { text-decoration:underline; }
         @media (prefers-reduced-motion: reduce) { .tk button, .tk .tk-like.on svg { transition:none; animation:none; } }
+        .reel-comments.tk.tk { background:#0f1014 !important; color:#eef0f4 !important; }
+        .tk.tk .tk-close, .tk.tk .tk-pill, .tk.tk .tk-meta button { background:#1d1f27; border-color:#2a2d38; color:#e9ebf0; }
+        .reel-comments.tk.tk .tk-pill input { color:#eef0f4 !important; }
+        .tk.tk .tk-foot { border-color:#24262f; }
+        .tk.tk .tk-meta .tk-like.on { background:#fe2c55; color:#fff; }
+        .tk.tk em, .tk.tk .tk-mention { color:#8ecbff; }
+        .tk .tk-pinned { display:block; color:#e8c45a; font-size:11px; }
+        .tk .tk-menu { display:grid; width:200px; margin-top:6px; padding:4px; border:1px solid #2a2d38; border-radius:12px; background:#191b22; }
+        .tk .tk-menu button { text-align:left; padding:8px 10px; font-size:13px; }
+        .tk .tk-menu .tk-danger { color:#ff6b6b; }
+        .tk .tk-toggle { margin:0 0 14px; color:#9aa0ad; font-size:12px; font-weight:700; }
+        .tk .tk-edit { display:flex; gap:8px; margin:4px 0 8px; }
+        .tk .tk-edit input { flex:1; min-width:0; padding:6px 10px; border:1px solid #2a2d38; border-radius:8px; background:#1d1f27; color:inherit; }
       `}</style>
       <div className="tk-head">
         <span>Comments<small>{total}</small></span>
@@ -316,12 +377,18 @@ function CommentsPanel({ db, postId, userId, ownerId, onSend, onDelete, onClose,
       <div className="tk-list" ref={list}>
         {loading && <p>Loading comments…</p>}
         {!loading && !rows.length && <p>Be the first to comment.</p>}
-        {rows.filter(r => !r.parent_id).map(root => (
-          <div key={root.id}>
+        {rows.filter(r => !r.parent_id).map(root => {
+          const replies = rows.filter(r => r.parent_id === root.id).sort((x, y) => x.created_at.localeCompare(y.created_at));
+          const open = openThreads.has(root.id);
+          return <div key={root.id}>
             {item(root, root.id)}
-            <div className="tk-replies">{rows.filter(r => r.parent_id === root.id).reverse().map(reply => item(reply, root.id))}</div>
-          </div>
-        ))}
+            {replies.length > 0 && <div className="tk-replies">
+              <button type="button" className="tk-toggle" aria-expanded={open} onClick={() => setOpenThreads(current => { const next = new Set(current); if (open) next.delete(root.id); else next.add(root.id); return next; })}>{open ? 'Hide replies' : `View ${replies.length} ${replies.length === 1 ? 'reply' : 'replies'}`}</button>
+              {open && replies.map(reply => item(reply, root.id))}
+            </div>}
+          </div>;
+        })}
+        {rows.length < total && <button type="button" className="tk-toggle" onClick={() => setLimit(value => value + 100)}>Load more comments</button>}
       </div>
       <div className="tk-foot">
       {error && <p role="alert">{error}</p>}

@@ -1,0 +1,9 @@
+/* Reels: controls stay at the bottom, creator and caption sit above them */
+@media (min-width: 768px) {
+  .reel-player-controls { opacity: 1; }
+  .reel-player-controls .reel-secondary-controls { flex-wrap: nowrap; overflow-x: auto; }
+  .reel-caption { bottom: 112px; padding-bottom: 6px; }
+}
+.reel-caption p { white-space: pre-wrap; overflow-wrap: anywhere; cursor: auto; }
+.reel-link { display: inline; padding: 0; border: 0; background: none; color: #8ecbff; font: inherit; cursor: pointer; }
+.reel-creator-row .reel-follow:not(.following) { width: 34px; min-width: 34px; height: 34px; min-height: 34px; padding: 0; border-radius: 50%; font-size: 1.35rem; line-height: 1; }
