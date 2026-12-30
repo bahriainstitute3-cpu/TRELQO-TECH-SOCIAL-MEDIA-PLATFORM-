@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { UsageLimits } from './UsageLimits';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { StoredAvatar } from './StoredAvatar';
 
@@ -195,19 +196,6 @@ export function CollabInvites({ db, userId }: { db: SupabaseClient | null; userI
 }
 
 export function DailyLimit({ db, kind, refresh }: { db: SupabaseClient | null; kind: 'follow' | 'media_post'; refresh?: unknown }) {
-  const [used, setUsed] = useState<number | null>(null);
-  useEffect(() => {
-    if (!db) return;
-    let live = true;
-    void db.rpc('my_activity_limits').then(({ data, error }) => { if (live && !error) setUsed(Number((data as any)?.[kind] ?? 0)); });
-    return () => { live = false; };
-  }, [db, kind, refresh]);
-  if (used === null) return null;
-  const max = kind === 'follow' ? 10 : 3;
-  const left = Math.max(0, max - used);
-  return <p className="muted small" role="status">
-    {kind === 'follow' ? `Daily follows: ${used}/${max} used. ${left} remaining.`
-      : `Image/Video Posts: ${used}/${max} used. ${left ? `${left} image/video post${left > 1 ? 's' : ''} remaining in your 24-hour allowance.`
-        : "You've reached your daily image/video posting limit. You can publish another image or video when your allowance resets."}`}
-  </p>;
+  // limits and usage both come from Platform Settings
+  return db ? <UsageLimits db={db} show={kind === 'follow' ? ['follows'] : ['posts', 'reels']} refresh={refresh} /> : null;
 }

@@ -206,6 +206,9 @@ export type NotificationRecord = {
   target_id: string;
   is_read: boolean;
   created_at: string;
+  image_url?: string;
+  action_label?: string;
+  action_url?: string;
 };
 
 export type FollowRequestRecord = {

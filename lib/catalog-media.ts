@@ -1,13 +1,13 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { sanitizeFileName } from './supabase';
 import { createImageVariants } from './media-variants';
+import { fetchLimits, tooBig } from './limits';
 
 const MIME_BY_EXTENSION: Record<string, string> = {
   jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',
   mp4: 'video/mp4', webm: 'video/webm', pdf: 'application/pdf',
 };
 const CATALOG_MIMES = new Set(Object.values(MIME_BY_EXTENSION));
-const MAX_FILE_SIZE = 50 * 1024 * 1024;
 
 export function catalogSaveErrorMessage(error: unknown, fallback: string): string {
   if (!error || typeof error !== 'object') return fallback;
@@ -30,12 +30,15 @@ export async function uploadCatalogMedia(
   const paths: string[] = [];
   const urls: string[] = [];
   const bucket = db.storage.from('trelqo-catalog');
+  const limits = await fetchLimits(db);
 
   for (const file of Array.from(files)) {
     const extension = file.name.split('.').pop()?.toLowerCase() ?? '';
     const contentType = file.type || MIME_BY_EXTENSION[extension] || '';
     if (!file.size) throw new Error(`"${file.name}" is empty.`);
-    if (file.size > MAX_FILE_SIZE) throw new Error(`"${file.name}" exceeds the 50 MB upload limit.`);
+    const limit = contentType.startsWith('video/') ? limits.video_mb
+      : contentType.startsWith('image/') ? (folder === 'products' ? limits.product_image_mb : limits.image_mb) : undefined;
+    if (tooBig(file, limit)) throw new Error(`"${file.name}" exceeds the ${limit} MB upload limit.`);
     if (!CATALOG_MIMES.has(contentType)) throw new Error(`"${file.name}" has an unsupported file type.`);
 
     const uploadFile = file.type ? file : new File([file], file.name, { type: contentType, lastModified: file.lastModified });

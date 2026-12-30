@@ -22,7 +22,8 @@ export function SuperAdminAccess({ db, userId, email, onGranted, onReturn, onLog
   const [status, setStatus] = useState<SetupStatus | null>(null);
   const [loadingStatus, setLoadingStatus] = useState(true);
   const [mode, setMode] = useState<'login' | 'recover'>('login');
-  const [username, setUsername] = useState('trelqo_admin');
+  const [existingAccount, setExistingAccount] = useState(false);
+  const [username, setUsername] = useState(() => `admin_${email.split('@')[0].replace(/[^a-zA-Z0-9_.-]/g, '')}`.slice(0, 32));
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [accountPassword, setAccountPassword] = useState('');
@@ -41,7 +42,7 @@ export function SuperAdminAccess({ db, userId, email, onGranted, onReturn, onLog
   const strongPassword = Object.values(passwordChecks).every(Boolean)
     && !['password123!', 'qwerty123456!', 'admin123456!'].includes(password.toLowerCase());
   const usernameValid = /^[a-zA-Z][a-zA-Z0-9_.-]{2,31}$/.test(username.trim());
-  const isSetup = Boolean(status?.is_setup);
+  const isSetup = Boolean(status?.is_setup) || existingAccount;
 
   useEffect(() => {
     let active = true;
@@ -58,6 +59,15 @@ export function SuperAdminAccess({ db, userId, email, onGranted, onReturn, onLog
     return () => { active = false; };
   }, [db]);
 
+  function showExistingLogin(message: string) {
+    setExistingAccount(true);
+    setMode('login');
+    setPassword('');
+    setConfirmPassword('');
+    setError('');
+    setNotice(message);
+  }
+
   async function submitSetup(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const diagnostic = (...args: unknown[]) => { if (process.env.NODE_ENV === 'development') console.info('[super-admin-setup]', ...args); };
@@ -70,6 +80,10 @@ export function SuperAdminAccess({ db, userId, email, onGranted, onReturn, onLog
     try {
       const { data, error: setupError, status: httpStatus } = await db.rpc('setup_super_admin', { p_username: username.trim(), p_password: password });
       diagnostic('RPC response', { data, errorCode: setupError?.code ?? null, errorMessage: setupError?.message ?? null, httpStatus });
+      if (setupError?.code === '23505') {
+        setError('This username is already taken by another admin account. Choose a different username and try again.');
+        return;
+      }
       if (setupError) throw new Error(`${setupError.message} (code ${setupError.code}, HTTP ${httpStatus})`);
       const result = data as RpcResult | null;
       if (!result?.ok) throw new Error(result?.message ?? 'Super Admin setup could not be completed.');
@@ -173,6 +187,7 @@ export function SuperAdminAccess({ db, userId, email, onGranted, onReturn, onLog
           <p className="muted tiny">The password is sent directly to the database security function for bcrypt hashing. TRELQO does not save or display it in plaintext.</p>
           {error && <p className="status-message" role="alert">{error}</p>}
           <button type="submit" className="button super-admin-primary" disabled={busy || !usernameValid || !strongPassword || password !== confirmPassword}>{busy ? 'Securing account…' : 'Create Super Admin'}</button>
+          <button type="button" className="text-button super-admin-recovery-link" disabled={busy} onClick={() => showExistingLogin('')}>Already have an admin account? Log in</button>
         </AppForm> : mode === 'login' ? <AppForm className="super-admin-access-form" onSubmit={event => void submitLogin(event)}>
           <label className="field-label">Admin username<FormInput autoComplete="username" value={username} onChange={event => setUsername(event.target.value)} required/></label>
           <label className="field-label">Admin password<div className="admin-password-field"><FormInput type={showPassword ? 'text' : 'password'} autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} required/><button type="button" aria-label={showPassword ? 'Hide password' : 'Show password'} onClick={() => setShowPassword(value => !value)}>{showPassword ? 'Hide' : 'Show'}</button></div></label>

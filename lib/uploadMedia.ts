@@ -15,8 +15,6 @@ function videoSeconds(file: File): Promise<number> {
 
 export async function uploadMedia(file: File, userId: string) {
   const isVideo = file.type.startsWith("video/");
-  const maxMB = isVideo ? 50 : 10;
-  if (file.size > maxMB * 1024 * 1024) throw new Error(`Max ${maxMB} MB`);
   if (isVideo && (await videoSeconds(file)) > MAX_SECONDS) throw new Error("Video 100 seconds or shorter only");
 
   const form = new FormData();

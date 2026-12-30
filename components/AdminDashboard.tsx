@@ -10,6 +10,8 @@ import { AdminPerson } from './AdminPerson';
 import { SupportCenter } from './SupportCenter';
 import { RewardsAdminPanel } from './RewardsAdminPanel';
 import { NewYearCountdownAdmin } from './NewYearCountdown';
+import { AdminBroadcasts } from './AdminBroadcasts';
+import { AdminPlatformSettings } from './AdminPlatformSettings';
 import {
   ADMIN_EMAIL,
   AdminLogRecord,
@@ -59,7 +61,7 @@ type AdminAdCampaign = {
   rejection_reason: string | null;
 };
 
-type AdminTab = 'listings' | 'business' | 'overview' | 'users' | 'verified' | 'verification-applications' | 'screen-time' | 'orders' | 'bookings' | 'applications' | 'ads' | 'reports' | 'support' | 'logs' | 'rewards' | 'new-year-countdown';
+type AdminTab = 'listings' | 'business' | 'overview' | 'users' | 'verified' | 'verification-applications' | 'screen-time' | 'orders' | 'bookings' | 'applications' | 'ads' | 'reports' | 'support' | 'logs' | 'rewards' | 'new-year-countdown' | 'notifications' | 'platform-settings';
 
 type Props = {
   db: SupabaseClient;
@@ -380,6 +382,8 @@ export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
       <div className="admin-tabs" role="tablist">
         {([
           ['overview', 'Overview'],
+          ['notifications', 'Custom Notifications'],
+          ['platform-settings', 'Platform Settings'],
           ['users', `Users (${users.length})`],
           ['verified', 'Verified Activity'],
           ['verification-applications', 'Verification applications'],
@@ -467,6 +471,8 @@ export function AdminDashboard({ db, onNotify, onOpenProfile }: Props) {
         </div>
       )}
 
+      {tab === 'notifications' && <AdminBroadcasts db={db} onNotify={onNotify} />}
+      {tab === 'platform-settings' && <AdminPlatformSettings db={db} onNotify={onNotify} onOpenProfile={onOpenProfile} />}
       {tab === 'verified' && <VerifiedActivityAdmin db={db} onNotify={onNotify} />}
       {tab === 'listings' && <ListingReviewAdmin db={db} onNotify={onNotify} />}
       {tab === 'verification-applications' && <VerificationApplicationsAdmin db={db} onNotify={onNotify} onOpenProfile={onOpenProfile} />}

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { Megaphone } from 'lucide-react';
 import { CollabInvites } from './Social';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { StoredAvatar } from './StoredAvatar';
@@ -20,6 +21,8 @@ type Props = {
   onMarkAllRead: () => void;
   onRespondFollowRequest: (requesterId: string, accept: boolean) => void;
   onOpenTarget: (notif: NotificationRecord) => void;
+  onDelete?: (id: string) => void;
+  onLoadOlder?: () => void;
 };
 
 type DisplayItem = { notification: NotificationRecord; grouped: NotificationRecord[]; actorIds: string[] };
@@ -47,15 +50,16 @@ function dateGroup(value: string) {
 
 export function NotificationsSection({
   db, userId, notifications, profilesById = {}, followRequests, followingIds = [], onFollowBack,
-  onMarkRead, onMarkAllRead, onRespondFollowRequest, onOpenTarget,
+  onMarkRead, onMarkAllRead, onRespondFollowRequest, onOpenTarget, onDelete, onLoadOlder,
 }: Props) {
-  const [filter, setFilter] = useState<'all' | 'follows' | 'engagement'>('all');
+  const [filter, setFilter] = useState<'all' | 'follows' | 'engagement' | 'announcements'>('all');
   const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
   const unreadCount = notifications.filter(item => !item.is_read).length;
 
   const visibleNotifications = useMemo(() => notifications.filter(notification => {
     if (filter === 'follows') return ['new_follower', 'follow_request', 'follow_accepted'].includes(notification.kind);
     if (filter === 'engagement') return ['post_like', 'post_comment', 'comment_reply'].includes(notification.kind);
+    if (filter === 'announcements') return notification.kind === 'announcement';
     return true;
   }), [filter, notifications]);
 
@@ -124,7 +128,7 @@ export function NotificationsSection({
       {db && userId && <CollabInvites db={db} userId={userId} />}
 
       <div className="activity-filters" role="tablist" aria-label="Activity filters">
-        {([['all', 'All activity'], ['follows', 'Follows'], ['engagement', 'Likes & comments']] as const).map(([key, label]) => (
+        {([['all', 'All activity'], ['follows', 'Follows'], ['engagement', 'Likes & comments'], ['announcements', 'Announcements']] as const).map(([key, label]) => (
           <button key={key} type="button" role="tab" aria-selected={filter === key} className={filter === key ? 'activity-filter-active' : ''} onClick={() => setFilter(key)}>{label}</button>
         ))}
       </div>
@@ -144,6 +148,17 @@ export function NotificationsSection({
             <h3>{group.label}</h3>
             {group.items.map(item => {
               const n = item.notification;
+              if (n.kind === 'announcement') return <div className={`announcement-item ${n.is_read ? '' : 'unread'}`} key={n.id}>
+                <span className="announcement-icon" aria-hidden="true">{n.image_url ? <img src={n.image_url} alt="" loading="lazy" /> : <Megaphone size={20} />}</span>
+                <div>
+                  <button type="button" className="notification-main" onClick={() => activate(item)}><span className="notification-copy"><strong>{n.title}</strong><p>{n.body}</p><span className="notification-time">{new Date(n.created_at).toLocaleString()} · {n.is_read ? 'Read' : 'Unread'}</span></span></button>
+                  <div className="ap-actions">
+                    {n.action_label && <button type="button" className="button button-small" onClick={() => activate(item)}>{n.action_label}</button>}
+                    {!n.is_read && <button type="button" className="text-button" onClick={() => onMarkRead(n.id)}>Mark as read</button>}
+                    {onDelete && <button type="button" className="text-button danger" onClick={() => onDelete(n.id)}>Delete</button>}
+                  </div>
+                </div>
+              </div>;
               const actor = n.actor_id ? profilesById[n.actor_id] : undefined;
               const firstName = actor?.name?.trim() || n.title || 'Member';
               const title = n.kind === 'post_like' && item.actorIds.length > 1
@@ -162,11 +177,13 @@ export function NotificationsSection({
                 {canFollowBack && onFollowBack ? <button type="button" className="button button-small notification-follow-back" onClick={() => onFollowBack(n.actor_id!)}>Follow back</button>
                   : preview ? <button type="button" className="notification-thumbnail" onClick={() => activate(item)} aria-label="Open related post"><img src={preview} alt="" loading="lazy" decoding="async" /></button> : null}
                 {!n.is_read && <span className="notification-unread-dot" aria-label="Unread" />}
+                {onDelete && <button type="button" className="text-button danger" aria-label="Delete notification" onClick={() => item.grouped.forEach(row => onDelete(row.id))}>✕</button>}
               </div>;
             })}
           </section>)}
         </div>
       )}
+      {onLoadOlder && <button type="button" className="button button-outline button-small" onClick={onLoadOlder}>Load older notifications</button>}
     </section>
   );
 }

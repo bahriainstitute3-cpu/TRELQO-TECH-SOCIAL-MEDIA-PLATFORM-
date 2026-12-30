@@ -23,7 +23,6 @@ import {
   ALLOWED_POST_MEDIA_TYPES,
   DeviceAccount,
   MAX_DM_ATTACHMENT_BYTES,
-  MAX_PROFILE_IMAGE_BYTES,
   activeDeviceAccountStorageKey,
   deviceAccountsStorageKey,
   escapeIlikePattern,
@@ -53,6 +52,10 @@ import { matchesExactCatalogLocation } from '../lib/catalog-location';
 import { COUNTRIES } from '../lib/countries';
 import { GlobalLeaderboard } from '../components/GlobalLeaderboard';
 import { SupportCenter } from '../components/SupportCenter';
+import { OfficialFollowPrompt } from '../components/OfficialFollowPrompt';
+import { UsageLimits } from '../components/UsageLimits';
+import '../components/admin-platform.css';
+import { deviceId, secureSignIn, securePasswordReset, tooBig, usePlatformLimits, verifyCloudUpload } from '../lib/limits';
 import { RewardsPanel } from '../components/RewardsPanel';
 import { RewardsHub } from '../components/RewardsHub';
 import { NewYearCountdownBanner } from '../components/NewYearCountdown';
@@ -538,7 +541,7 @@ function publishErrorMessage(error: unknown) {
   const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
   const name = error instanceof Error ? error.name : '';
   console.error('Trelqo media publish failed', { name, code, message: details });
-  if (/daily image\/video posting limit/.test(details)) return details;
+  if (/limit reached/i.test(details)) return details;
   if (name === 'TypeError' && /fetch|network|failed to fetch/i.test(details)) return 'Network connection failed during upload. Check your connection and try again.';
   if (code === '42501' || /row-level security|permission denied|not authorized/i.test(details)) return 'Supabase denied this upload or publish. Check that the latest post and story storage migrations are applied and that your account is active.';
   if (/jwt|token.*expired|session.*expired/i.test(details)) return 'Your sign-in session expired. Sign in again before uploading.';
@@ -3153,6 +3156,10 @@ export default function Page() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(true);
   const [isAdmin, setIsAdmin] = useState(false);
+  const limits = usePlatformLimits(db);
+  const [unreadTotal, setUnreadTotal] = useState(0);
+  const [hasOlderNotifications, setHasOlderNotifications] = useState(true);
+  const [announcement, setAnnouncement] = useState<NotificationRecord | null>(null);
   const [userCity, setUserCity] = useState('');
   const [userCountry, setUserCountry] = useState('Pakistan');
   const [cityDetecting, setCityDetecting] = useState(false);
@@ -4759,12 +4766,17 @@ if (!db) return;if (!db) return;
     const channel = db.channel(`trelqo-live-${session.user.id}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${session.user.id}` }, payload => {
         const incoming = payload.new as NotificationRecord;
-        setNotifications(curr => curr.some(item => item.id === incoming.id) ? curr : [incoming, ...curr].slice(0, 80));
+        setNotifications(curr => curr.some(item => item.id === incoming.id) ? curr : [incoming, ...curr]);
+        if (incoming.kind === 'announcement') setAnnouncement(incoming);
         if (incoming.actor_id) {
           void db.from('profiles').select('id,name,username,avatar_url').eq('id', incoming.actor_id).maybeSingle().then(({ data }) => {
             if (data) setProfilesById(current => ({ ...current, [data.id]: data }));
           });
         }
+      })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'notifications', filter: `user_id=eq.${session.user.id}` }, payload => {
+        const changed = payload.new as NotificationRecord;
+        setNotifications(curr => curr.map(item => item.id === changed.id ? { ...item, ...changed } : item));
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'follow_requests', filter: `target=eq.${session.user.id}` }, () => {
         void loadTrelqoExtras(session.user.id);
@@ -4773,6 +4785,20 @@ if (!db) return;if (!db) return;
 
   return () => { void db.removeChannel(channel); };
   }, [session?.user.id, loadTrelqoExtras]);
+
+  useEffect(() => {
+    if (!db || !session?.user.id) { setUnreadTotal(0); return; }
+    let active = true;
+    void db.from('notifications').select('id', { count: 'exact', head: true }).eq('user_id', session.user.id).eq('is_read', false)
+      .then(({ count }) => { if (active) setUnreadTotal(count ?? 0); });
+    return () => { active = false; };
+  }, [session?.user.id, notifications]);
+
+  useEffect(() => {
+    if (!announcement) return;
+    const timer = window.setTimeout(() => setAnnouncement(null), 8000);
+    return () => window.clearTimeout(timer);
+  }, [announcement]);
 
   async function handleDetectCity() {
     setCityDetecting(true);
@@ -4844,8 +4870,31 @@ if (!db) return;if (!db) return;
     await loadTrelqoExtras(session.user.id);
   }
 
+  async function deleteNotification(id: string) {
+    if (!db || !session) return;
+    const { error } = await db.from('notifications').delete().eq('id', id).eq('user_id', session.user.id);
+    if (error) setMessage(error.message);
+    else setNotifications(curr => curr.filter(n => n.id !== id));
+  }
+
+  async function loadOlderNotifications() {
+    const last = notifications[notifications.length - 1];
+    if (!db || !session || !last) return;
+    const { data, error } = await db.from('notifications').select('*').eq('user_id', session.user.id)
+      .lte('created_at', last.created_at).order('created_at', { ascending: false }).limit(50);
+    if (error) { setMessage(error.message); return; }
+    const fresh = ((data ?? []) as NotificationRecord[]).filter(row => !notifications.some(n => n.id === row.id));
+    setHasOlderNotifications(fresh.length > 0);
+    setNotifications(curr => [...curr, ...fresh]);
+  }
+
   function openNotificationTarget(notif: NotificationRecord) {
-    if (notif.target_type === 'profile' && notif.target_id) openProfile(notif.target_id);
+    if (notif.kind === 'announcement') {
+      const target = notif.action_url ?? '';
+      if (target.startsWith('https://')) window.open(target, '_blank', 'noopener,noreferrer');
+      else if (target.startsWith('/') && !target.startsWith('//')) navigate(target);
+      else navigate('/notifications');
+    } else if (notif.target_type === 'profile' && notif.target_id) openProfile(notif.target_id);
     else if (notif.target_type === 'conversation' && notif.target_id) {
       navigate('/messages');
       setActiveConversation(notif.target_id);
@@ -5923,9 +5972,9 @@ useEffect(() => {
       ? await db.auth.signUp({
         email,
         password,
-        options: { data: { name: name.trim() }, emailRedirectTo: getAppRedirectUrl('/') },
+        options: { data: { name: name.trim(), device_id: deviceId() }, emailRedirectTo: getAppRedirectUrl('/') },
       })
-      : await db.auth.signInWithPassword({ email, password });
+      : await secureSignIn(db, email, password);
 
     if (result.error?.message === 'Email not confirmed') {
       setUnconfirmedEmail(email);
@@ -5988,9 +6037,7 @@ useEffect(() => {
     }
     setBusy(true);
     setMessage('');
-    const { error } = await db.auth.resetPasswordForEmail(email.trim(), {
-      redirectTo: getAppRedirectUrl('/'),
-    });
+    const { error } = await securePasswordReset(db, email.trim(), getAppRedirectUrl('/'));
     setMessage(error ? error.message : 'Password reset link sent. Check your inbox and spam folder.');
     setBusy(false);
   }
@@ -6154,17 +6201,17 @@ useEffect(() => {
         setMessage('Username must be 3–30 characters and use only letters, numbers, and underscores.');
         return;
       }
-      if (!displayName || displayName.length > 60) {
-        setMessage('Enter a name between 1 and 60 characters.');
+      if (!displayName || displayName.length > (limits.profile_name_chars ?? 60)) {
+        setMessage(`Enter a name between 1 and ${limits.profile_name_chars ?? 60} characters.`);
         return;
       }
-      if (bio.length > 1000) {
-        setMessage('Bio must be 1000 characters or fewer.');
+      if (bio.length > (limits.profile_bio_chars ?? 1000)) {
+        setMessage(`Bio must be ${limits.profile_bio_chars ?? 1000} characters or fewer.`);
         return;
       }
       if (accountAvatarFile) {
-        if (!['image/jpeg', 'image/png', 'image/webp'].includes(accountAvatarFile.type) || accountAvatarFile.size > MAX_PROFILE_IMAGE_BYTES) {
-          setMessage('Profile photo must be JPG, PNG or WebP and 10 MB or smaller.');
+        if (!['image/jpeg', 'image/png', 'image/webp'].includes(accountAvatarFile.type) || tooBig(accountAvatarFile, limits.avatar_mb)) {
+          setMessage(`Profile photo must be JPG, PNG or WebP${limits.avatar_mb ? ` and ${limits.avatar_mb} MB or smaller` : ''}.`);
           return;
         }
       }
@@ -6178,10 +6225,7 @@ useEffect(() => {
     });
     try {
       if (accountMode === 'login') {
-        const { data, error } = await pendingClient.auth.signInWithPassword({
-          email: normalizedEmail,
-          password: accountPassword,
-        });
+        const { data, error } = await secureSignIn(pendingClient, normalizedEmail, accountPassword);
         if (error) throw error;
         if (!data.session) throw new Error('Email confirmation is required before this account can be added.');
         const userId = data.session.user.id;
@@ -6218,7 +6262,7 @@ useEffect(() => {
         email: normalizedEmail,
         password: accountPassword,
         options: {
-          data: { name: displayName, username: normalizedUsername, bio },
+          data: { name: displayName, username: normalizedUsername, bio, device_id: deviceId() },
           emailRedirectTo: getAccountConfirmationUrl(pendingKey),
         },
       });
@@ -6504,8 +6548,8 @@ useEffect(() => {
         setBusy(false);
         return;
       }
-      if (mediaFile instanceof File && !mediaFile.type.startsWith('video/') && mediaFile.size > 15 * 1024 * 1024) {
-        setMessage('Story images must be 15 MB or smaller.');
+      if (mediaFile instanceof File && !mediaFile.type.startsWith('video/') && tooBig(mediaFile, limits.image_mb)) {
+        setMessage(`Story images must be ${limits.image_mb} MB or smaller.`);
         setBusy(false);
         return;
       }
@@ -6610,9 +6654,9 @@ useEffect(() => {
         const preparedFiles = mediaType === 'video'
           ? [await compressVideo(mediaFiles[0], percent => setMessage(`Compressing video… ${percent}%`))]
           : await Promise.all(mediaFiles.map(file => optimizePhotoForUpload(file)));
-        if (preparedFiles.some(file => file.size > (mediaType === 'video' ? 50 : 15) * 1024 * 1024)
-          || (mediaType === 'image' && preparedFiles.reduce((total, file) => total + file.size, 0) > 40 * 1024 * 1024)) {
-          setMessage(mediaType === 'video' ? 'Videos must be 50 MB or smaller.' : 'Each image must be 15 MB or smaller and the full post must be 40 MB or smaller.');
+        const mediaLimit = mediaType === 'video' ? limits.video_mb : limits.post_image_mb;
+        if (preparedFiles.some(file => tooBig(file, mediaLimit))) {
+          setMessage(`${mediaType === 'video' ? 'Videos' : 'Each image'} must be ${mediaLimit} MB or smaller.`);
           setBusy(false);
           return;
         }
@@ -6626,7 +6670,9 @@ useEffect(() => {
             const uploadMedia = preparedFiles[index];
             if (useCloud) {
               setMessage('Uploading...');
-              mediaUrls.push(await uploadToCloudinary(uploadMedia, publisherId));
+              const cloudUrl = await uploadToCloudinary(uploadMedia, publisherId);
+              if (limits.cloudinary_verification !== undefined) await verifyCloudUpload(db, cloudUrl);
+              mediaUrls.push(cloudUrl);
               continue;
             }
             const path = `${publisherId}/${mediaType}/${crypto.randomUUID()}-${sanitizeFileName(uploadMedia.name)}`;
@@ -6978,8 +7024,9 @@ useEffect(() => {
       } else {
         const { data: status, error } = await db.rpc('request_or_follow_user', { target_user: otherId });
         if (error) throw error;
-        void db.rpc('my_activity_limits').then(({ data }) => {
-          if (data) setMessage(`${status === 'requested' ? 'Follow request sent. ' : ''}${Math.max(0, 10 - Number((data as { follow: number }).follow))} follows remaining in your 24-hour allowance.`);
+        void db.rpc('my_platform_usage').then(({ data }) => {
+          const follows = (data as { follows?: { used: number; limit: number | null } } | null)?.follows;
+          if (follows?.limit != null) setMessage(`${status === 'requested' ? 'Follow request sent. ' : ''}${Math.max(0, follows.limit - follows.used)} follows remaining this hour.`);
         });
         if (status === 'requested') {
           setFollowing(current => { const next = new Set(current); next.delete(otherId); return next; });
@@ -7014,7 +7061,7 @@ useEffect(() => {
       }
       const detail = errorText(error);
       const normalized = detail.toLowerCase();
-      setMessage(normalized.includes('daily follow limit') ? detail : normalized.includes('request_or_follow_user') || normalized.includes('pgrst202')
+      setMessage(normalized.includes('limit reached') ? detail : normalized.includes('request_or_follow_user') || normalized.includes('pgrst202')
         ? 'Follow is not configured on this Supabase project yet. Apply migration 030_follow_request_rpc_repair.sql, then reload the app.'
         : normalized.includes('unavailable for this account')
           ? 'You cannot follow this account. One of the accounts may have blocked the other.'
@@ -8323,7 +8370,8 @@ useEffect(() => {
       const file = form.get(fieldName);
       if (!(file instanceof File) || file.size === 0) return { url: existingUrl, error: '', replaced: false };
       if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) return { url: existingUrl, error: 'Profile photos must be JPG, PNG or WebP.', replaced: false };
-      if (file.size > MAX_PROFILE_IMAGE_BYTES) return { url: existingUrl, error: 'Profile photos must be 10 MB or smaller.', replaced: false };
+      const photoLimit = fieldName === 'avatar' ? limits.avatar_mb : limits.cover_mb;
+      if (tooBig(file, photoLimit)) return { url: existingUrl, error: `${fieldName === 'avatar' ? 'Profile picture' : 'Cover photo'} must be ${photoLimit} MB or smaller.`, replaced: false };
       const optimizedFile = await optimizePhotoForUpload(file, fieldName === 'avatar' ? 256 : 1600, fieldName === 'avatar');
       const bucket: MediaBucket = fieldName === 'avatar' ? 'avatars' : 'trelqo-media';
       const path = `${session.user.id}/profile/${fieldName}-${crypto.randomUUID()}-${sanitizeFileName(optimizedFile.name)}`;
@@ -8690,7 +8738,7 @@ useEffect(() => {
           <Brand />
           <div><p className="eyebrow">Connect. Discover. Grow.</p><h1>{signingUp ? 'Join the community' : 'Welcome back'}</h1><p className="muted">A home for people building businesses, finding work and sharing opportunities.</p></div>
           <AppForm className="stack" onSubmit={submitAuth}>
-            {signingUp && <label className="field-label">Name<FormInput value={name} onChange={event => setName(event.target.value)} required maxLength={60} autoComplete="name" /></label>}
+            {signingUp && <label className="field-label">Name<FormInput value={name} onChange={event => setName(event.target.value)} required maxLength={limits.profile_name_chars ?? 60} autoComplete="name" /></label>}
             <label className="field-label">Email<FormInput type="email" value={email} onChange={event => setEmail(event.target.value)} required autoComplete="email" /></label>
             <label className="field-label">Password<FormInput type="password" value={password} onChange={event => setPassword(event.target.value)} required minLength={8} autoComplete={signingUp ? 'new-password' : 'current-password'} /></label>
             <button className="button button-full" disabled={busy}>{busy ? 'Please wait…' : signingUp ? 'Create account' : 'Log in'}</button>
@@ -8815,7 +8863,7 @@ useEffect(() => {
   const storyOwnerIds = [...new Set(stories.map(story => story.owner))];
   const activeStory = stories[storyViewerIndex];
 
-  const unreadNotificationCount = notifications.filter(n => !n.is_read).length + followRequests.length;
+  const unreadNotificationCount = Math.max(unreadTotal, notifications.filter(n => !n.is_read).length) + followRequests.length;
   const canSeeAdminLogin = isAdminEmail(session.user.email?.trim()) && Boolean(session.user.email_confirmed_at);
   const visibleNav = navigation.filter(item => item.path !== '/admin' || canSeeAdminLogin);
 
@@ -8934,6 +8982,8 @@ useEffect(() => {
             <div><p className="eyebrow">TRELQO TECH</p><h1>{currentSection}</h1></div>
           </div>
           {message && !createKind && <p role="status" className="status-message">{message}</p>}
+          {announcement && <button type="button" className="card ap-toast" role="status" onClick={() => { openNotificationTarget(announcement); setAnnouncement(null); }}><strong>{announcement.title}</strong><div className="muted small">{announcement.body.slice(0, 140)}</div></button>}
+          {db && currentPath === '/' && <OfficialFollowPrompt db={db} userId={session.user.id} onFollowed={() => void loadWorkspace(session.user.id)} onProfile={openProfile} />}
           {loading && <p className="muted loading-message">Syncing your workspace…</p>}
           {loading && currentPath === '/' && posts.length === 0 && <div className="feed-initial-skeleton" role="status" aria-label="Loading home feed">
             {[0, 1, 2].map(item => <article className="feed-skeleton-card" key={item} aria-hidden="true"><div className="feed-skeleton-author"><span/><i/><i/></div><div className="feed-skeleton-copy"/><div className="feed-skeleton-media"/><div className="feed-skeleton-actions"/></article>)}
@@ -9145,6 +9195,7 @@ useEffect(() => {
           ) : currentPath === '/settings' ? (
             <section className="settings-card">
               <header className="settings-hub-header"><button type="button" className="settings-mobile-back" onClick={() => { if (settingsDetailOpen) { setSettingsDetailOpen(false); const url = new URL(window.location.href); url.hash = ''; window.history.replaceState({}, '', url); window.scrollTo(0, 0); } else if (window.history.length > 1) window.history.back(); else navigate('/'); }}>‹ Back</button><p className="eyebrow">TRELQO ACCOUNT CENTER</p><h1>Settings and privacy</h1><p className="muted small">Manage your profile, privacy, account access and app preferences.</p></header>
+              <UsageLimits db={db} />
               <div className={`settings-layout ${settingsDetailOpen ? 'st-open' : ''}`}>
                 <aside className="settings-sidebar" aria-label="Settings navigation">
                   <label className="settings-search"><Icon name="search"/><FormInput type="search" value={settingsSearch} onChange={event => setSettingsSearch(event.target.value)} placeholder="Search settings" aria-label="Search settings categories"/><button type="button" aria-label="Clear settings search" hidden={!settingsSearch} onClick={() => setSettingsSearch('')}>×</button></label>
@@ -9194,7 +9245,7 @@ useEffect(() => {
                   <button type="button" className="button button-outline button-small" onClick={() => openAccountManager('login')}>Switch / add</button>
                 </div>
                 <p className="muted small">Signed in as <strong>{session.user.email ?? 'Email not provided'}</strong></p>
-                {session.user.email && <button type="button" className="text-button self-start" disabled={busy} onClick={async () => { setBusy(true); const { error } = await db.auth.resetPasswordForEmail(session.user.email!, { redirectTo: getAppRedirectUrl('/') }); setMessage(error ? `Password reset could not be sent: ${error.message}` : 'Password reset link sent. Check your email inbox and spam folder.'); setBusy(false); }}>{busy ? 'Sending password reset…' : 'Change password'}</button>}
+                {session.user.email && <button type="button" className="text-button self-start" disabled={busy} onClick={async () => { setBusy(true); const { error } = await securePasswordReset(db, session.user.email!, getAppRedirectUrl('/')); setMessage(error ? `Password reset could not be sent: ${error.message}` : 'Password reset link sent. Check your email inbox and spam folder.'); setBusy(false); }}>{busy ? 'Sending password reset…' : 'Change password'}</button>}
                 <div className="device-account-list">
                   {deviceAccounts.map(account => <div className={`device-account-row ${account.id === session.user.id ? 'device-account-active' : ''}`} key={account.id}>
                     <Avatar name={account.name} src={account.avatar_url} />
@@ -9216,11 +9267,11 @@ useEffect(() => {
                   <label className="field-label">Cover photo<FormInput name="cover" type="file" accept="image/jpeg,image/png,image/webp,image/gif" />{profile?.cover_url && <SignedImage className="cover-photo-preview" src={profile.cover_url} alt="Current cover photo" />}</label>
                 </div>
                 <label className="field-label">Username<FormInput name="username" defaultValue={profile?.username ?? ''} required minLength={3} maxLength={30} pattern="[a-zA-Z0-9_]+" autoCapitalize="none" /></label>
-                <label className="field-label">Name<FormInput name="name" defaultValue={profile?.name ?? ''} required maxLength={60} /></label>
+                <label className="field-label">Name<FormInput name="name" defaultValue={profile?.name ?? ''} required maxLength={limits.profile_name_chars ?? 60} /></label>
                 <label className="field-label">Headline<FormInput name="headline" defaultValue={profile?.headline ?? ''} maxLength={120} placeholder="Founder, designer, developer…" /></label>
                 <label className="field-label">Location<FormInput name="location" defaultValue={profile?.location ?? ''} maxLength={100} placeholder="City, country or remote" /></label>
                 <label className="field-label">City (for local discovery)<FormInput name="city" defaultValue={profile?.city ?? userCity} maxLength={80} placeholder="Lahore, Karachi, Islamabad…" /></label>
-                <label className="field-label">Bio<FormTextarea name="bio" defaultValue={profile?.bio ?? ''} rows={4} maxLength={1000} /></label>
+                <label className="field-label">Bio<FormTextarea name="bio" defaultValue={profile?.bio ?? ''} rows={4} maxLength={limits.profile_bio_chars ?? 1000} /></label>
                 <label className="field-label">Skills<FormInput name="skills" defaultValue={profile?.skills ?? ''} maxLength={300} placeholder="Design, sales, strategy…" /></label>
                 <ProfileLinksEditor initial={readProfileLinks(profile)} limit={profileLinkLimit(profile)} />
                 <ProfileDetailsEditor db={db} userId={session.user.id} />
@@ -9376,6 +9427,8 @@ useEffect(() => {
                     onMarkAllRead={() => void markAllNotificationsRead()}
                     onRespondFollowRequest={(reqId, accept) => void respondFollowRequest(reqId, accept)}
                     onOpenTarget={openNotificationTarget}
+                    onDelete={id => void deleteNotification(id)}
+                    onLoadOlder={hasOlderNotifications && notifications.length >= 50 ? () => void loadOlderNotifications() : undefined}
                   />
                 ) : activeConversation ? (
                   <>
@@ -9656,6 +9709,8 @@ useEffect(() => {
               onMarkAllRead={() => void markAllNotificationsRead()}
               onRespondFollowRequest={(reqId, accept) => void respondFollowRequest(reqId, accept)}
               onOpenTarget={openNotificationTarget}
+              onDelete={id => void deleteNotification(id)}
+              onLoadOlder={hasOlderNotifications && notifications.length >= 50 ? () => void loadOlderNotifications() : undefined}
             />
           ) : currentPath === '/admin/login' ? (
             <SuperAdminAccess db={db} userId={session.user.id} email={session.user.email ?? ''} isAdmin={isAdmin} onGranted={() => { setIsAdmin(true); navigate('/admin/dashboard'); }} onReturn={() => navigate('/')} onLogout={() => { setIsAdmin(false); navigate('/admin/login'); }} />
@@ -10030,9 +10085,9 @@ useEffect(() => {
           </div>
           <AppForm className="stack" onSubmit={event => void submitDeviceAccount(event)}>
             {accountMode === 'create' && <>
-              <label className="field-label">Name<FormInput value={accountName} onChange={event => setAccountName(event.target.value)} required maxLength={60} autoComplete="name" /></label>
+              <label className="field-label">Name<FormInput value={accountName} onChange={event => setAccountName(event.target.value)} required maxLength={limits.profile_name_chars ?? 60} autoComplete="name" /></label>
               <label className="field-label">Username<FormInput value={accountUsername} onChange={event => setAccountUsername(event.target.value.toLowerCase())} required minLength={3} maxLength={30} pattern="[a-zA-Z0-9_]+" autoCapitalize="none" autoComplete="username" /></label>
-              <label className="field-label">Bio<FormTextarea value={accountBio} onChange={event => setAccountBio(event.target.value)} maxLength={1000} rows={3} /></label>
+              <label className="field-label">Bio<FormTextarea value={accountBio} onChange={event => setAccountBio(event.target.value)} maxLength={limits.profile_bio_chars ?? 1000} rows={3} /></label>
               <label className="field-label">Profile picture<FormInput type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={event => setAccountAvatarFile(event.target.files?.[0] ?? null)} /><span className="muted tiny">JPG, PNG, WebP or GIF, up to 10 MB.</span></label>
             </>}
             <label className="field-label">Email<FormInput type="email" value={accountEmail} onChange={event => setAccountEmail(event.target.value)} required autoComplete="email" /></label>
