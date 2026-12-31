@@ -6,7 +6,7 @@ const CRAWLERS = '.*(facebookexternalhit|Facebot|meta-externalagent|WhatsApp|Tel
 export default phase => ({
   // Keep the development cache separate from build output so a
   // running dev server cannot serve stale chunk manifests after a build.
-  distDir: phase === 'phase-development-server' ? '.next-dev' : '.next-build',
+  distDir: phase === 'phase-development-server' ? '.next-dev' : '.next',
   trailingSlash: true,
   devIndicators: false,
   async rewrites() {
