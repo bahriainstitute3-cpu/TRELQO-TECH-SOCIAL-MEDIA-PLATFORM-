@@ -8690,6 +8690,17 @@ useEffect(() => {
     setSidebarOpen(false);
   }
 
+  async function deleteStory(storyId: string) {
+    if (!db || !session?.user.id || !window.confirm('Delete this story?')) return;
+    const { data, error } = await db.from('stories').delete().eq('id', storyId).eq('owner', session.user.id).select('id');
+    if (error || !data?.length) {
+      window.alert(`Story could not be deleted${error ? `: ${error.message}` : '.'}`);
+      return;
+    }
+    setStoryViewerIndex(-1);
+    setStories(current => current.filter(story => story.id !== storyId));
+  }
+
   function openSharedStoryReel(postId: string) {
     setStoryViewerIndex(-1);
     navigate('/reels');
@@ -9099,7 +9110,8 @@ useEffect(() => {
           avatar={<Avatar name={profile?.name ?? 'Account'} src={profile?.avatar_url} />}
           badge={profile ? <VerifiedMark badge={profile.verification_badge} rewardBadge={profile.reward_badge} /> : null}
           unreadNotifications={unreadNotificationCount} unreadMessages={unreadConversationCount}
-          onNavigate={navigate} onLogout={() => void signOut()} onClose={() => setSidebarOpen(false)} />}
+          onNavigate={navigate} onLogout={() => void signOut()} onClose={() => setSidebarOpen(false)}
+          adminTile={canSeeAdminLogin ? { path: isAdmin ? '/admin/dashboard' : '/admin/login', label: isAdmin ? 'Super Admin dashboard' : 'Admin login' } : null} />}
         {sidebarOpen && <button type="button" className="sidebar-scrim" aria-label="Close navigation menu" onClick={() => setSidebarOpen(false)} />}
 
         <main className="main-content" key={currentPath}>
@@ -10044,7 +10056,10 @@ useEffect(() => {
         <section className="modal card story-viewer" role="dialog" aria-modal="true" aria-label={`${activeStory.owner_name}'s story`} onClick={event => event.stopPropagation()}>
           <div className="row story-viewer-heading">
             <button type="button" className="identity-button story-owner-button" onClick={() => { setStoryViewerIndex(-1); openProfile(activeStory.owner); }}><Avatar name={activeStory.owner_name} src={activeStory.owner_avatar_url} /><strong>{activeStory.owner_name}</strong></button>
-            <button type="button" className="icon-button" aria-label="Close story" onClick={() => setStoryViewerIndex(-1)}>×</button>
+            <div className="row">
+              {activeStory.owner === session.user.id && <details className="profile-more" key={activeStory.id}><summary aria-label="Story options">⋮</summary><div><button type="button" className="text-button danger" onClick={() => void deleteStory(activeStory.id)}>Delete</button></div></details>}
+              <button type="button" className="icon-button" aria-label="Close story" onClick={() => setStoryViewerIndex(-1)}>×</button>
+            </div>
           </div>
           <div className="story-media">
             {activeStory.media_url && (activeStory.media_type === 'video'

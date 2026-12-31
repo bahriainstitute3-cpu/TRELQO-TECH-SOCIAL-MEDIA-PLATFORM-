@@ -6,6 +6,7 @@ type Props = {
   name: string; username: string; avatar: ReactNode; badge: ReactNode;
   unreadNotifications: number; unreadMessages: number;
   onNavigate: (path: string) => void; onLogout: () => void; onClose: () => void;
+  adminTile?: { path: string; label: string } | null;
 };
 
 const TILES = [
@@ -14,7 +15,7 @@ const TILES = [
   ['/verified', 'Verification', 'shield'], ['/settings', 'Settings', 'settings'], ['/support', 'Help & support', 'life-buoy'],
 ] as const;
 
-export function MobileDrawer({ name, username, avatar, badge, unreadNotifications, unreadMessages, onNavigate, onLogout, onClose }: Props) {
+export function MobileDrawer({ name, username, avatar, badge, unreadNotifications, unreadMessages, onNavigate, onLogout, onClose, adminTile }: Props) {
   useEffect(() => {
     const previous = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -39,6 +40,9 @@ export function MobileDrawer({ name, username, avatar, badge, unreadNotification
       {TILES.map(([path, label, icon]) => <button type="button" className="mobile-drawer-tile" key={path} onClick={() => go(path)}>
         <Icon name={icon} /><span>{label}</span>{count(path) > 0 && <b>{count(path)}</b>}<i aria-hidden="true">›</i>
       </button>)}
+      {adminTile && <button type="button" className="mobile-drawer-tile" onClick={() => go(adminTile.path)}>
+        <Icon name="shield" /><span>{adminTile.label}</span><i aria-hidden="true">›</i>
+      </button>}
       <button type="button" className="mobile-drawer-tile" onClick={() => { if (window.confirm('Log out of this account?')) { onClose(); onLogout(); } }}>
         <Icon name="close" /><span>Log out</span><i aria-hidden="true">›</i>
       </button>
