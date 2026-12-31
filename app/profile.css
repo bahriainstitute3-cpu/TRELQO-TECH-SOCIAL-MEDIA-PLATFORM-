@@ -72,3 +72,28 @@
 .tt-profile .profile-quick-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .tt-profile .profile-quick-links .button { border-radius: 999px; }
 @media (max-width: 420px) { .tt-card { grid-template-columns: minmax(0, 1fr); gap: 12px; } .tt-card > div + div { padding-top: 12px; border-top: 1px solid #2a3a5e; border-left: 0; } .tt-profile .tt-avatar .avatar { width: 108px; height: 108px; } }
+
+/* Fix: keep every profile element inside the card (long links, names, counts, small screens) */
+.profile-page .tt-profile { grid-template-columns: minmax(0, 1fr); }
+.profile-page .tt-profile > * { min-width: 0; max-width: 100%; }
+.profile-page .tt-name { overflow-wrap: anywhere; }
+.profile-page .tt-handle { overflow-wrap: anywhere; }
+.profile-page .tt-stats { grid-auto-columns: minmax(0, 1fr); }
+.profile-page .tt-stats > * { min-width: 0; min-height: 0; }
+.profile-page .tt-stats strong, .profile-page .tt-stats small { max-width: 100%; overflow-wrap: anywhere; }
+.profile-page .tt-card > div > * { min-width: 0; }
+.profile-page .tt-card > div > div { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; }
+.profile-page .tt-card .tt-link { flex-wrap: wrap; justify-content: flex-start; width: 100%; min-width: 0; }
+.profile-page .tt-card .tt-link span { flex: 1 1 0; min-width: 0; }
+.profile-page .tt-card .tt-link b { flex: 1 0 100%; padding-left: 21px; }
+.profile-page .tt-card .tt-meta { overflow-wrap: anywhere; }
+.profile-page .tt-card .tt-meta svg { flex: none; }
+.profile-page .tt-actions > .button { padding-inline: 6px; }
+.profile-page .tt-actions .profile-more { flex: none; }
+.profile-page .tt-actions .profile-more summary { display: grid; place-items: center; padding: 0; }
+.profile-page .tt-actions .profile-more > div { top: auto; bottom: calc(100% + 6px); }
+@media (max-width: 420px) {
+  .profile-page .tt-profile { padding-inline: 10px; }
+  .profile-page .tt-actions { gap: 6px; }
+  .profile-page .tt-stats strong { font-size: clamp(.8rem, 3.8vw, 1rem); }
+}
