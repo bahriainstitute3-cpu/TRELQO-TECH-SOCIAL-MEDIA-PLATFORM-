@@ -49,26 +49,3 @@
 .profile-page .profile-media-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; }
 .profile-page .profile-media-grid .profile-media-tile { aspect-ratio: 4 / 5; border-radius: 0; }
 .profile-page .profile-media-grid.profile-reels-grid .profile-media-tile { aspect-ratio: 9 / 16; }
-
-/* Card design: waves, glow avatar, info panel, pill buttons */
-.profile-page .tt-profile { position: relative; isolation: isolate; border-color: #14213f; }
-.profile-page .tt-profile:not(.reward-background) { background: #050914 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 700 500' preserveAspectRatio='none' fill='none'%3E%3Cg stroke='%231677ff' stroke-linecap='round'%3E%3Cpath d='M-20 210C120 250 150 40 330 -20' stroke-width='34' opacity='.07'/%3E%3Cpath d='M-20 350C140 390 190 150 330 90' stroke-width='3' opacity='.25'/%3E%3Cpath d='M360 520C420 330 600 400 720 150' stroke-width='40' opacity='.09'/%3E%3Cpath d='M400 520C470 360 610 420 720 210' stroke-width='3' opacity='.55'/%3E%3Cpath d='M430 -20C520 120 620 20 720 110' stroke-width='22' opacity='.07'/%3E%3C/g%3E%3C/svg%3E") center / cover no-repeat; }
-.profile-page .tt-profile .tt-cover { position: absolute; inset: 0 0 auto; z-index: -1; height: 190px; margin: 0; opacity: .35; -webkit-mask-image: linear-gradient(#000 40%, transparent); mask-image: linear-gradient(#000 40%, transparent); }
-.tt-profile .tt-avatar { margin-top: 10px; }
-.tt-profile .tt-avatar .avatar { width: 128px; height: 128px; border: 4px solid #1e90ff; box-shadow: 0 0 0 4px #06101f, 0 0 28px #1e90ff99; }
-.tt-corner { position: absolute; top: 12px; z-index: 2; border: 1px solid #2a3a5e; border-radius: 50%; background: #0b1428cc; color: #fff; }
-.tt-corner-left { left: 12px; }
-.tt-corner-right { right: 12px; }
-.tt-profile .tt-stats > * + * { border-left: 1px solid #2a3a5e; }
-.tt-card { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); width: min(100%, 490px); padding: 12px 6px; border: 1px solid #33415f; border-radius: 20px; background: #0d1528d9; text-align: left; }
-.tt-card > div { display: grid; align-content: start; gap: 10px; min-width: 0; padding: 0 12px; }
-.tt-card > div + div { border-left: 1px solid #2a3a5e; }
-.tt-card h3 { margin: 0 0 2px; font-size: .85rem; }
-.tt-card p { margin: 0; font-size: .82rem; line-height: 1.45; overflow-wrap: anywhere; }
-.tt-card .tt-link { font-weight: 500; font-size: .82rem; text-align: left; }
-.tt-card .tt-meta { display: flex; align-items: center; gap: 8px; }
-.tt-profile .tt-actions > .button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid #1e78ff; border-radius: 999px; background: #070d1c; color: #fff; }
-.tt-profile .tt-actions > .profile-primary-action { background: #0f3f9e; box-shadow: 0 0 18px #1e78ff77; }
-.tt-profile .profile-quick-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
-.tt-profile .profile-quick-links .button { border-radius: 999px; }
-@media (max-width: 420px) { .tt-card { grid-template-columns: minmax(0, 1fr); gap: 12px; } .tt-card > div + div { padding-top: 12px; border-top: 1px solid #2a3a5e; border-left: 0; } .tt-profile .tt-avatar .avatar { width: 108px; height: 108px; } }
