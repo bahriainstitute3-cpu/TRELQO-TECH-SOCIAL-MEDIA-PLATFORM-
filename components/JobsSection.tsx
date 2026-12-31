@@ -244,7 +244,7 @@ export function JobsSection({
             </FormSelect>
           </div>
           {loading ? <p className="muted">Loading jobs…</p> : !filteredJobs.length ? (
-            <div className="card empty-state"><span className="empty-icon">▣</span><h2>No jobs available</h2><p className="muted">Official TRELQO TECH career openings will appear here.</p></div>
+            <div className="card empty-state"><span className="empty-icon">▣</span><h2>No jobs available</h2><p className="muted">Official Qlipzagram TECH career openings will appear here.</p></div>
           ) : (
             <div className="listing-grid">
               {filteredJobs.map(job => {
@@ -366,7 +366,7 @@ export function JobsSection({
             <AppForm className="jf-form" onSubmit={e => void saveJob(e)}>
             <div className="jf-body">
               <label className="field-label">Job title<FormInput name="title" required defaultValue={editingJob?.title ?? ''} /></label>
-              <label className="field-label">Company name<FormInput name="company_name" required defaultValue={editingJob?.company_name ?? (isAdmin ? 'TRELQO TECH' : '')} /></label>
+              <label className="field-label">Company name<FormInput name="company_name" required defaultValue={editingJob?.company_name ?? (isAdmin ? 'Qlipzagram TECH' : '')} /></label>
               <label className="field-label">Category<FormSelect name="category" defaultValue={editingJob?.category ?? JOB_CATEGORIES[0]}>{JOB_CATEGORIES.map(c => <option key={c}>{c}</option>)}</FormSelect></label>
               <label className="field-label">Employment type<FormSelect name="employment_type" defaultValue={editingJob?.employment_type ?? 'full_time'}><option value="full_time">Full-time</option><option value="part_time">Part-time</option><option value="contract">Contract</option><option value="internship">Internship</option><option value="freelance">Freelance</option></FormSelect></label>
               <label className="field-label">Work mode<FormSelect name="work_mode" defaultValue={editingJob?.work_mode ?? 'remote'}><option value="remote">Remote</option><option value="onsite">Onsite</option><option value="hybrid">Hybrid</option></FormSelect></label>
