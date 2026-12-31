@@ -5,11 +5,6 @@ const MANAGED = 'video.reel-video, .feed-autoplay-video-wrap video';
 
 export function MobileRuntime() {
   useEffect(() => {
-    if ('serviceWorker' in navigator) {
-      void navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(error => {
-        console.warn('Qlipzagram service worker could not register:', error);
-      });
-    }
     const videos = () => Array.from(document.querySelectorAll<HTMLVideoElement>(MANAGED));
     const stopAll = () => videos().forEach(v => v.pause());
     // Only one Reel / feed video may play at a time.

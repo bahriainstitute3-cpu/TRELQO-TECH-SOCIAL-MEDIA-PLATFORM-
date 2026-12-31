@@ -151,24 +151,22 @@ export default function MediaEditor({ file, allowPhotoMusic, onClose, onDone }: 
 
   return <div className="me" role="dialog" aria-modal="true" aria-label="Media editor">
     <style>{`
-      .me{position:fixed;inset:0;z-index:20001;height:100dvh;background:#000;color:#fff;display:flex;flex-direction:column;align-items:center;gap:8px;padding:max(10px,env(safe-area-inset-top)) 0 env(safe-area-inset-bottom)}
-      .me header,.me nav,.me section{width:100%;max-width:480px;display:flex;gap:8px;align-items:center;padding:0 12px;box-sizing:border-box;flex-shrink:0}
+      .me{position:fixed;inset:0;z-index:200;background:#000;color:#fff;display:flex;flex-direction:column;align-items:center;gap:8px;padding:max(10px,env(safe-area-inset-top)) 12px max(10px,env(safe-area-inset-bottom))}
+      .me header,.me nav,.me section{width:100%;max-width:480px;display:flex;gap:8px;align-items:center}
       .me header{justify-content:space-between}
-      .me canvas{flex:1;min-height:0;max-width:100%;aspect-ratio:9/16;touch-action:none;border-radius:14px}
-      .me section{flex-wrap:wrap;justify-content:center;max-height:24dvh;overflow:auto}
-      .me nav{overflow-x:auto;border-top:1px solid #262626;gap:0}
+      .me canvas{flex:1;min-height:0;max-width:100%;aspect-ratio:9/16;touch-action:none;border-radius:12px}
+      .me section{flex-wrap:wrap;justify-content:center;max-height:28dvh;overflow:auto}
+      .me nav{overflow-x:auto}
       .me button,.me .me-file{background:#222;color:#fff;border:0;border-radius:999px;padding:9px 14px;cursor:pointer;white-space:nowrap}
-      .me nav button{flex:1;background:none;border-radius:0;color:#999;padding:14px 10px;border-top:2px solid transparent}
-      .me nav button[aria-pressed=true]{color:#fff;border-top-color:#fff}
-      .me section button[aria-pressed=true],.me .me-main{background:#0095f6}
+      .me button[aria-pressed=true],.me .me-main{background:#0095f6}
       .me label{display:flex;gap:8px;align-items:center;width:100%}
       .me input[type=range]{flex:1}
-      .me input[type=text]{flex:1;min-width:0;padding:9px;border-radius:8px;border:0;background:#222;color:#fff;font-size:16px}
+      .me input[type=text]{flex:1;min-width:0;padding:9px;border-radius:8px;border:0;background:#222;color:#fff}
     `}</style>
     <header>
       <button type="button" onClick={onClose}>Cancel</button>
       <button type="button" onClick={togglePlay} hidden={!isVideo && !music}>{playing ? 'Pause' : 'Play'}</button>
-      <button type="button" className="me-main" disabled={!ready || busy} onClick={done}>Next</button>
+      <button type="button" className="me-main" disabled={!ready || busy} onClick={done}>Done</button>
     </header>
     <canvas ref={canvas} width={360} height={640} onPointerDown={drag} onPointerMove={drag} />
     {status && <p role="status">{status}</p>}
