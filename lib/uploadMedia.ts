@@ -15,9 +15,7 @@ function videoSeconds(file: File): Promise<number> {
 
 export async function uploadMedia(file: File, userId: string) {
   const isVideo = file.type.startsWith("video/");
-  const seconds = isVideo ? await videoSeconds(file) : 0;
-  // Camera recordings can report Infinity; the camera already limits them to 60 seconds.
-  if (Number.isFinite(seconds) && seconds > MAX_SECONDS) throw new Error("Video 100 seconds or shorter only");
+  if (isVideo && (await videoSeconds(file)) > MAX_SECONDS) throw new Error("Video 100 seconds or shorter only");
 
   const form = new FormData();
   form.append("file", file);

@@ -6,7 +6,6 @@ import { ProfileCategory } from '../components/ProfileCategory';
 import { ProfileLinksEditor, ProfileLinksView } from '../components/ProfileLinks';
 import { profileLinkLimit, readProfileLinks, serializeProfileLink, toSafeUrl } from '../lib/profile-links';
 import MediaEditor from '../components/studio/MediaEditor';
-import CameraCapture from '../components/studio/CameraCapture';
 import { PostPoll, PollCreate } from '../components/PostPoll';
 import TextPost from '../components/TextPost';
 import { isAdmin as isAdminEmail } from '../lib/admins';
@@ -2658,7 +2657,7 @@ function CreateDialog({
   initialDraft?: PostDraft | null;
   initialStep?: number;
   initialContent?: string;
-  uploadIntent?: 'image' | 'video' | 'camera' | 'reel' | null;
+  uploadIntent?: 'image' | 'video' | null;
   onClose: () => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onClearMessage: () => void;
@@ -2714,7 +2713,7 @@ function CreateDialog({
   useEffect(() => { onClearMessage(); }, [kind, onClearMessage]);
   useEffect(() => {
     if (kind !== 'post' || !uploadIntent) return;
-    const timer = window.setTimeout(() => uploadIntent === 'camera' || uploadIntent === 'reel' ? setCameraTarget('post') : (uploadIntent === 'image' ? galleryInputRef.current : videoInputRef.current)?.click(), 0);
+    const timer = window.setTimeout(() => (uploadIntent === 'image' ? galleryInputRef.current : videoInputRef.current)?.click(), 0);
     return () => window.clearTimeout(timer);
   }, [kind, uploadIntent]);
   useEffect(() => {
@@ -2808,9 +2807,9 @@ function CreateDialog({
               <legend>Select media</legend>
               <DailyLimit db={db} kind="media_post" refresh={busy} />
               <div className="composer-media-actions"><button type="button" className="composer-media-button" onClick={() => setCameraTarget('post')}><Icon name="camera"/> Camera</button><button type="button" className="composer-media-button" onClick={() => galleryInputRef.current?.click()}><Icon name="plus"/> Gallery</button></div>
-              <FormInput ref={galleryInputRef} className="composer-file-input" type="file" name="media" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" multiple onChange={event => { if (event.currentTarget.files?.length) setPostStep(step => Math.max(step, 1)); const files = Array.from(event.currentTarget.files ?? []); setSelectedMedia(files); setSelectedCameraMedia([]); if (cameraInputRef.current) cameraInputRef.current.value = ''; if (videoInputRef.current) videoInputRef.current.value = ''; }} aria-label="Choose photos or a video from gallery" />
-            <FormInput ref={videoInputRef} className="composer-file-input" type="file" name="video_media" accept="video/mp4,video/webm" onChange={event => { if (event.currentTarget.files?.length) setPostStep(step => Math.max(step, 1)); setSelectedMedia(Array.from(event.currentTarget.files ?? [])); setSelectedCameraMedia([]); if (galleryInputRef.current) galleryInputRef.current.value = ''; if (cameraInputRef.current) cameraInputRef.current.value = ''; }} aria-label="Choose a video from gallery" />
-              <FormInput ref={cameraInputRef} className="composer-file-input" type="file" name="camera_media" accept="image/*" capture="environment" onChange={event => { if (event.currentTarget.files?.length) setPostStep(step => Math.max(step, 1)); setSelectedCameraMedia(Array.from(event.currentTarget.files ?? [])); setSelectedMedia([]); if (galleryInputRef.current) galleryInputRef.current.value = ''; if (videoInputRef.current) videoInputRef.current.value = ''; }} aria-label="Take a photo with camera" />
+              <FormInput ref={galleryInputRef} className="composer-file-input" type="file" name="media" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" multiple onChange={event => { const files = Array.from(event.currentTarget.files ?? []); setSelectedMedia(files); setSelectedCameraMedia([]); if (cameraInputRef.current) cameraInputRef.current.value = ''; if (videoInputRef.current) videoInputRef.current.value = ''; if (canEdit(files[0])) setEditing({ file: files[0], index: 0, target: 'post' }); }} aria-label="Choose photos or a video from gallery" />
+            <FormInput ref={videoInputRef} className="composer-file-input" type="file" name="video_media" accept="video/mp4,video/webm" onChange={event => { setSelectedMedia(Array.from(event.currentTarget.files ?? [])); setSelectedCameraMedia([]); if (galleryInputRef.current) galleryInputRef.current.value = ''; if (cameraInputRef.current) cameraInputRef.current.value = ''; const file = event.currentTarget.files?.[0]; if (file) setEditing({ file, index: 0, target: 'post' }); }} aria-label="Choose a video from gallery" />
+              <FormInput ref={cameraInputRef} className="composer-file-input" type="file" name="camera_media" accept="image/*" capture="environment" onChange={event => { setSelectedCameraMedia(Array.from(event.currentTarget.files ?? [])); setSelectedMedia([]); if (galleryInputRef.current) galleryInputRef.current.value = ''; if (videoInputRef.current) videoInputRef.current.value = ''; }} aria-label="Take a photo with camera" />
               <p className="muted tiny composer-media-hint">Choose up to 10 photos, or one MP4/WebM video. Select again to replace your selection.</p>
               {(draftPreviewMedia.length > 0 || allSelectedMedia.length > 0) && <div className="media-upload-previews" aria-label="Post media preview">
                 {draftPreviewMedia.map((item, index) => <div className="create-media-preview" key={`${item.url}-${index}`}>
@@ -2818,9 +2817,8 @@ function CreateDialog({
                   {initialDraft && <button type="button" aria-label={`Remove ${item.name}`} onClick={() => { setSavedMedia(current => current.filter(media => media.url !== item.url)); scheduleDraftAutosave(); }}>Remove</button>}
                 </div>)}
                 {allSelectedMedia.map((file, index) => <div className="create-media-preview" key={`${file.name}-${index}`}>
-                  {file.type.startsWith('video/') ? <video preload="metadata" src={previewUrls[index]} controls playsInline /> : <img src={previewUrls[index]} alt={`Selected image ${index + 1}`} />}
+                  {file.type.startsWith('video/') ? <video preload="none" src={previewUrls[index]} controls playsInline /> : <img src={previewUrls[index]} alt={`Selected image ${index + 1}`} />}
                   {canEdit(file) && <button type="button" onClick={() => setEditing({ file, index, target: 'post' })}>Edit</button>}
-                  {index > 0 && <button type="button" aria-label={`Move ${file.name} earlier`} onClick={() => { const files = [...allSelectedMedia]; [files[index - 1], files[index]] = [files[index], files[index - 1]]; setSelectedMedia(files); setSelectedCameraMedia([]); setInputFiles(galleryInputRef.current, files); setInputFiles(cameraInputRef.current, []); }}>Move left</button>}
                   <button type="button" aria-label={`Remove ${file.name}`} onClick={() => { if (index < selectedMedia.length) setSelectedMedia(current => current.filter((_, itemIndex) => itemIndex !== index)); else setSelectedCameraMedia(current => current.filter((_, itemIndex) => itemIndex !== index - selectedMedia.length)); }}>Remove</button>
                 </div>)}
               </div>}
@@ -2865,9 +2863,9 @@ function CreateDialog({
             <label className="field-label">Story text (optional)<FormTextarea name="caption" placeholder="Add a status or caption…" maxLength={500} rows={3} /></label>
             {!sharedReel && <div className="composer-media-actions"><button type="button" className="composer-media-button" onClick={() => storyGalleryInputRef.current?.click()}><Icon name="plus"/> Gallery</button><button type="button" className="composer-media-button" onClick={() => setCameraTarget('story')}><Icon name="camera"/> Camera</button></div>}
             {!sharedReel && <>
-            <FormInput ref={storyGalleryInputRef} className="composer-file-input" type="file" name="story_media" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" onChange={event => { const file = event.currentTarget.files?.[0] ?? null; setSelectedStoryMedia(file); if (storyCameraInputRef.current) storyCameraInputRef.current.value = ''; }} aria-label="Choose story photo or video" />
+            <FormInput ref={storyGalleryInputRef} className="composer-file-input" type="file" name="story_media" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" onChange={event => { const file = event.currentTarget.files?.[0] ?? null; setSelectedStoryMedia(file); if (storyCameraInputRef.current) storyCameraInputRef.current.value = ''; if (file && canEdit(file)) setEditing({ file, index: 0, target: 'story' }); }} aria-label="Choose story photo or video" />
             <FormInput ref={storyCameraInputRef} className="composer-file-input" type="file" name="story_camera" accept="image/*,video/mp4,video/webm" capture="environment" onChange={event => { const file = event.currentTarget.files?.[0] ?? null; setSelectedStoryMedia(file); if (storyGalleryInputRef.current) storyGalleryInputRef.current.value = ''; }} aria-label="Take a story photo with camera" />
-            {selectedStoryMedia && <div className="create-media-preview story-create-preview">{selectedStoryMedia.type.startsWith('video/') ? <video preload="metadata" src={storyPreviewUrl} controls playsInline /> : <img src={storyPreviewUrl} alt="Story preview" />}{canEdit(selectedStoryMedia) && <button type="button" onClick={() => setEditing({ file: selectedStoryMedia!, index: 0, target: 'story' })}>Edit</button>}<button type="button" onClick={() => { setSelectedStoryMedia(null); if (storyGalleryInputRef.current) storyGalleryInputRef.current.value = ''; if (storyCameraInputRef.current) storyCameraInputRef.current.value = ''; }}>Remove</button></div>}
+            {selectedStoryMedia && <div className="create-media-preview story-create-preview">{selectedStoryMedia.type.startsWith('video/') ? <video preload="none" src={storyPreviewUrl} controls playsInline /> : <img src={storyPreviewUrl} alt="Story preview" />}{canEdit(selectedStoryMedia) && <button type="button" onClick={() => setEditing({ file: selectedStoryMedia!, index: 0, target: 'story' })}>Edit</button>}<button type="button" onClick={() => { setSelectedStoryMedia(null); if (storyGalleryInputRef.current) storyGalleryInputRef.current.value = ''; if (storyCameraInputRef.current) storyCameraInputRef.current.value = ''; }}>Remove</button></div>}
             <p className="muted tiny composer-media-hint">Stories expire after 24 hours. Camera access depends on your device and browser.</p>
             <label className="field-label">Add music / audio (optional)<FormInput type="file" name="story_audio" accept="audio/*" /><span className="muted tiny">Upload audio you have permission to use. Viewers can play it with the story.</span></label>
             </>}
@@ -2904,16 +2902,24 @@ function CreateDialog({
         )}
         <div className="row end">
           <button type="button" className="button button-outline" onClick={onClose}>Cancel</button>
-          <button className="button" disabled={busy}>{busy ? 'Publishing...' : isPost && postStep < 4 ? 'Next' : 'Publish'}</button>
+          <button className="button" disabled={busy}>{busy ? 'Publishing...' : 'Publish'}</button>
         </div>
       </AppForm>
     </div>
-    {cameraTarget && <CameraCapture startInVideo={uploadIntent === 'reel'} onGallery={() => { (cameraTarget === 'story' ? storyGalleryInputRef : galleryInputRef).current?.click(); setCameraTarget(null); }} onClose={() => setCameraTarget(null)} onFallback={() => (cameraTarget === 'story' ? storyCameraInputRef.current : cameraInputRef.current)?.click()} onCapture={file => {
-      const input = cameraTarget === 'story' ? storyCameraInputRef.current : cameraInputRef.current;
-      if (input) {
-        const transfer = new DataTransfer(); transfer.items.add(file); input.files = transfer.files;
-        input.dispatchEvent(new Event('change', { bubbles: true })); // opens the editor
+    {cameraTarget && <CameraCapture onClose={() => setCameraTarget(null)} onFallback={() => (cameraTarget === 'story' ? storyCameraInputRef.current : cameraInputRef.current)?.click()} onCapture={file => {
+      if (cameraTarget === 'story') {
+        setSelectedStoryMedia(file);
+        if (storyCameraInputRef.current) {
+          const transfer = new DataTransfer(); transfer.items.add(file); storyCameraInputRef.current.files = transfer.files;
+          if (storyGalleryInputRef.current) storyGalleryInputRef.current.value = '';
+        }
+      } else {
+        setSelectedCameraMedia([file]); setSelectedMedia([]);
+        if (cameraInputRef.current) { const transfer = new DataTransfer(); transfer.items.add(file); cameraInputRef.current.files = transfer.files; }
+        if (galleryInputRef.current) galleryInputRef.current.value = '';
+        if (videoInputRef.current) videoInputRef.current.value = '';
       }
+      setEditing({ file, index: 0, target: cameraTarget });
       setCameraTarget(null);
     }} />}
     {editing && <MediaEditor file={editing.file} allowPhotoMusic={editing.target === 'story'} onClose={() => setEditing(null)} onDone={applyEdit} />}
@@ -2921,6 +2927,120 @@ function CreateDialog({
   );
 }
 
+function CameraCapture({ onClose, onCapture, onFallback }: { onClose: () => void; onCapture: (file: File) => void; onFallback: () => void }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const recordingAudioRef = useRef<MediaStream | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordingTimerRef = useRef<number | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const mountedRef = useRef(true);
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('environment');
+  const [streamReady, setStreamReady] = useState(false);
+  const [error, setError] = useState('');
+  const [recording, setRecording] = useState(false);
+  const [preview, setPreview] = useState<File | null>(null);
+  const previewUrl = useMemo(() => preview ? URL.createObjectURL(preview) : '', [preview]);
+  useEffect(() => () => { if (previewUrl) URL.revokeObjectURL(previewUrl); }, [previewUrl]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (recordingTimerRef.current) window.clearTimeout(recordingTimerRef.current);
+      if (recorderRef.current?.state === 'recording') recorderRef.current.stop();
+      recordingAudioRef.current?.getTracks().forEach(track => track.stop());
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    setStreamReady(false);
+    setError('');
+    if (!window.isSecureContext && location.hostname !== 'localhost') {
+      setError('Camera access requires HTTPS. You can still choose media from your device.');
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError('This browser does not support camera access. Choose media from your device instead.');
+      return;
+    }
+    void navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: facingMode } }, audio: false }).then(stream => {
+      if (cancelled) { stream.getTracks().forEach(track => track.stop()); return; }
+      streamRef.current = stream;
+      if (videoRef.current) videoRef.current.srcObject = stream;
+      setStreamReady(true);
+    }).catch(reason => {
+      const name = reason instanceof DOMException ? reason.name : '';
+      setError(name === 'NotAllowedError' || name === 'SecurityError'
+        ? 'Camera permission was denied. Allow camera access in your browser settings, or choose media from your device.'
+        : name === 'NotFoundError' || name === 'DevicesNotFoundError'
+          ? 'No camera was found on this device. Choose media from your device instead.'
+          : name === 'NotReadableError' || name === 'TrackStartError'
+            ? 'The camera is busy in another app. Close that app and try again.'
+            : 'The camera could not be opened. Choose media from your device instead.');
+    });
+    return () => {
+      cancelled = true;
+      streamRef.current?.getTracks().forEach(track => track.stop());
+      streamRef.current = null;
+      setStreamReady(false);
+    };
+  }, [facingMode]);
+
+  function capturePhoto() {
+    const video = videoRef.current;
+    if (!video?.videoWidth || !video.videoHeight) { setError('The camera preview is not ready yet.'); return; }
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+    const context = canvas.getContext('2d');
+    if (!context) { setError('Could not capture a photo from this camera.'); return; }
+    context.drawImage(video, 0, 0);
+    canvas.toBlob(blob => {
+      if (!blob) { setError('Could not capture a photo from this camera.'); return; }
+      setPreview(new File([blob], `trelqo-camera-${Date.now()}.jpg`, { type: 'image/jpeg' }));
+    }, 'image/jpeg', .92);
+  }
+
+  async function startRecording() {
+    const stream = streamRef.current;
+    if (!stream || !window.MediaRecorder) { setError('Video recording is not supported by this browser. You can still capture a photo or choose a video file.'); return; }
+    const mimeType = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'].find(type => MediaRecorder.isTypeSupported(type));
+    if (!mimeType) { setError('This browser cannot record a supported video format. Choose a video file instead.'); return; }
+    chunksRef.current = [];
+    let recordingStream = stream;
+    try {
+      recordingAudioRef.current = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      recordingStream = new MediaStream([...stream.getVideoTracks(), ...recordingAudioRef.current.getAudioTracks()]);
+    } catch {
+      setError('Microphone access was unavailable; recording video without sound.');
+    }
+    const recorder = new MediaRecorder(recordingStream, { mimeType });
+    recorderRef.current = recorder;
+    recorder.ondataavailable = event => { if (event.data.size) chunksRef.current.push(event.data); };
+    recorder.onstop = () => {
+      const blob = new Blob(chunksRef.current, { type: mimeType });
+      if (mountedRef.current) setPreview(new File([blob], `trelqo-camera-${Date.now()}.${mimeType.includes('mp4') ? 'mp4' : 'webm'}`, { type: mimeType.split(';')[0] }));
+      chunksRef.current = [];
+      recordingAudioRef.current?.getTracks().forEach(track => track.stop());
+      recordingAudioRef.current = null;
+    };
+    recorder.start(); setRecording(true); setError('');
+    recordingTimerRef.current = window.setTimeout(() => { if (recorder.state === 'recording') { recorder.stop(); setRecording(false); setError('Video recording reached the 60 second limit.'); } }, 60_000);
+  }
+
+  function stopRecording() { if (recordingTimerRef.current) window.clearTimeout(recordingTimerRef.current); if (recorderRef.current?.state === 'recording') { recorderRef.current.stop(); setRecording(false); } }
+
+  return <div className="modal-backdrop camera-capture-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+    <section className="modal card camera-capture-dialog" role="dialog" aria-modal="true" aria-label="Camera" onMouseDown={event => event.stopPropagation()}>
+      <div className="profile-section-heading"><div><p className="eyebrow">Qlipzagram CAMERA</p><h2>Capture media</h2></div><button type="button" className="icon-button" aria-label="Close camera" onClick={onClose}><Icon name="close"/></button></div>
+      {preview ? <div className="camera-capture-preview">{preview.type.startsWith('video/') ? <video preload="none" src={previewUrl} controls playsInline /> : <img src={previewUrl} alt="Captured preview" />}<div className="row end"><button type="button" className="button button-outline" onClick={() => setPreview(null)}>Retake</button><button type="button" className="button" onClick={() => onCapture(preview)}>Use this media</button></div></div> : <>
+        {error ? <div className="camera-capture-error" role="status">{error}<button type="button" className="button button-outline button-small" onClick={() => { onClose(); onFallback(); }}>Use device camera or gallery</button></div> : <video preload="none" ref={videoRef} className="camera-live-preview" muted playsInline />}
+        <div className="camera-capture-actions"><button type="button" className="button button-outline" disabled={recording} onClick={() => setFacingMode(mode => mode === 'environment' ? 'user' : 'environment')}>Switch camera</button><button type="button" className="button" disabled={!streamReady || recording} onClick={capturePhoto}>Take photo</button>{recording ? <button type="button" className="button button-danger" onClick={stopRecording}>Stop recording</button> : <button type="button" className="button button-outline" disabled={!streamReady} onClick={startRecording}>Record video</button>}</div>
+        <p className="muted small">Camera access needs permission and HTTPS, except on localhost. Video recording uses the camera video stream.</p>
+      </>}
+    </section>
+  </div>;
+}
 
 function HomeDiscoveryRail({
   db, userId, city, country, profiles, following, posts, onProfile, onFollow, onHashtag, onMarketplace, onLeaderboard, onDiscover,
@@ -3188,8 +3308,7 @@ export default function Page() {
   const [homeComposerText, setHomeComposerText] = useState('');
   const [homeEmojiOpen, setHomeEmojiOpen] = useState(false);
   const [textOpen, setTextOpen] = useState(false);
-  const [postUploadIntent, setPostUploadIntent] = useState<'image' | 'video' | 'camera' | 'reel' | null>(null);
-  const [createMenu, setCreateMenu] = useState(false);
+  const [postUploadIntent, setPostUploadIntent] = useState<'image' | 'video' | null>(null);
   const [homeFollowingPosts, setHomeFollowingPosts] = useState<Post[]>([]);
   const [loadingHomeFollowing, setLoadingHomeFollowing] = useState(false);
   const [hasMoreHomeFollowing, setHasMoreHomeFollowing] = useState(false);
@@ -9185,7 +9304,7 @@ useEffect(() => {
               startTime={reelResumeTime}
             />
           ) : currentPath === '/profile' ? (
-            <section className={`profile-page stack ${profileFromReels ? 'profile-from-reels' : ''} ${viewingOwnProfile ? '' : 'profile-other'}`} onTouchStart={handleProfileSwipeStart} onTouchEnd={handleProfileSwipeEnd} onMouseDown={event => handleProfileMouseSwipe(event, 'start')} onMouseUp={event => handleProfileMouseSwipe(event, 'end')}>
+            <section className={`profile-page stack ${profileFromReels ? 'profile-from-reels' : ''}`} onTouchStart={handleProfileSwipeStart} onTouchEnd={handleProfileSwipeEnd} onMouseDown={event => handleProfileMouseSwipe(event, 'start')} onMouseUp={event => handleProfileMouseSwipe(event, 'end')}>
               {viewedProfile && <ProfileCompletion db={db} userId={viewedProfile.id} own={viewingOwnProfile} profile={viewedProfile} onEdit={openProfileField} />}
               {profileFromReels && <button type="button" className="return-to-reel-button" onClick={returnToReelFromProfile} aria-label="Back to the reel">← Back to reel</button>}
               {viewedProfile ? (
@@ -10134,10 +10253,6 @@ useEffect(() => {
         onPublished={() => { window.location.reload(); }}
       />}
       {textOpen && db && session && <TextPost db={db} userId={session.user.id} onClose={() => setTextOpen(false)} />}
-      {createMenu && <div className="create-menu" role="dialog" aria-modal="true" aria-label="Create" onClick={() => setCreateMenu(false)}>
-        <div>{([['Post', 'post', null], ['Reel / Video', 'post', 'reel'], ['Story', 'story', null], ['Open camera', 'post', 'camera'], ['Upload from gallery', 'post', 'image']] as const).map(([label, kind, intent]) =>
-          <button type="button" key={label} onClick={() => { setCreateMenu(false); setPostUploadIntent(intent); setCreateKind(kind); }}>{label}</button>)}</div>
-      </div>}
       {createKind && <CreateDialog kind={createKind} busy={busy} message={message} sharedReel={storyReelPost} editingPost={editingPost} initialDraft={postDraftToEdit} initialStep={postEditorStep} initialContent={homeComposerText} uploadIntent={postUploadIntent} onSavePostDraft={savePostDraft} onClearMessage={clearMessage} onClose={() => { setCreateKind(null); setPostUploadIntent(null); setStoryReelPost(null); setEditingPost(null); setPostDraftToEdit(null); setPostEditorStep(0); }} onSubmit={event => void submitCreate(event)} />}
       {reportRequest && <ReportDialog targetType={reportRequest.targetType} onClose={() => setReportRequest(null)} onSubmit={async (category, subcategory, explanation) => {
         if (!db || !session) return;
@@ -10244,7 +10359,7 @@ useEffect(() => {
       <nav className="mobile-nav" aria-label="Mobile navigation">
         <button type="button" className={currentPath === '/' ? 'mobile-nav-active' : ''} onClick={() => navigate('/')}><span className="mobile-nav-icon-wrap"><Icon name="home" /></span>Home</button>
         <button type="button" className={currentPath === '/explore' ? 'mobile-nav-active' : ''} onClick={() => navigate('/explore')}><span className="mobile-nav-icon-wrap"><Icon name="search" /></span>Explore</button>
-        <button type="button" className="mobile-nav-create" onClick={() => setCreateMenu(true)}><span className="mobile-nav-icon-wrap"><Icon name="plus" /></span>Create</button>
+        <button type="button" className="mobile-nav-create" onClick={() => setCreateKind('post')}><span className="mobile-nav-icon-wrap"><Icon name="plus" /></span>Create</button>
         <button type="button" className={currentPath === '/reels' ? 'mobile-nav-active' : ''} onClick={() => navigate('/reels')}><span className="mobile-nav-icon-wrap"><Icon name="clapperboard" /></span>Reels</button>
         <button type="button" className={currentPath === '/profile' ? 'mobile-nav-active' : ''} onClick={() => navigate('/profile')}><span className="mobile-nav-icon-wrap"><Icon name="user" /></span>Profile</button>
       </nav>
