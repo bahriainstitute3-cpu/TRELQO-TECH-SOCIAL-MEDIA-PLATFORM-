@@ -11,8 +11,15 @@ export default function manifest(): MetadataRoute.Manifest {
     start_url: '/',
     scope: '/',
     display: 'standalone',
+    orientation: 'any',
+    categories: ['social', 'communication'],
+    prefer_related_applications: false,
     background_color: '#080b12',
     theme_color: '#080b12',
     icons: [{ src: '/pwa-icon.png', sizes: '1254x1254', type: 'image/png', purpose: 'any' }],
+    screenshots: [
+      { src: '/pwa-screenshots/reels-mobile.png', sizes: '390x844', type: 'image/png', form_factor: 'narrow', label: 'Qlipzagram on mobile' },
+      { src: '/pwa-screenshots/reels-desktop.png', sizes: '1672x941', type: 'image/png', form_factor: 'wide', label: 'Qlipzagram on desktop' },
+    ],
   };
 }

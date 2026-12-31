@@ -8498,15 +8498,30 @@ useEffect(() => {
         const bucket: MediaBucket = fieldName === 'avatar' ? 'avatars' : 'trelqo-media';
         const path = `${session.user.id}/profile/${fieldName}-${crypto.randomUUID()}-${sanitizeFileName(optimizedFile.name)}`;
         let deliveryPath = path;
+        let deliveryBucket = bucket;
         if (fieldName === 'avatar') {
-          const uploaded = await uploadResponsiveImage(db, bucket, path, optimizedFile, session.access_token, undefined, AVATAR_VARIANT_WIDTHS);
-          uploadedPaths.push(...uploaded.paths.map(uploadPath => ({ bucket, path: uploadPath })));
-          deliveryPath = uploaded.primaryPath;
+          try {
+            const uploaded = await uploadResponsiveImage(db, bucket, path, optimizedFile, session.access_token, undefined, AVATAR_VARIANT_WIDTHS);
+            uploadedPaths.push(...uploaded.paths.map(uploadPath => ({ bucket, path: uploadPath })));
+            deliveryPath = uploaded.primaryPath;
+          } catch (avatarBucketError) {
+            const fallbackBucket: MediaBucket = 'trelqo-media';
+            try {
+              const uploaded = await uploadResponsiveImage(db, fallbackBucket, path, optimizedFile, session.access_token, undefined, AVATAR_VARIANT_WIDTHS);
+              uploadedPaths.push(...uploaded.paths.map(uploadPath => ({ bucket: fallbackBucket, path: uploadPath })));
+              deliveryPath = uploaded.primaryPath;
+              deliveryBucket = fallbackBucket;
+            } catch (fallbackError) {
+              const primaryMessage = avatarBucketError instanceof Error ? avatarBucketError.message : 'Avatar storage upload failed.';
+              const fallbackMessage = fallbackError instanceof Error ? fallbackError.message : 'Existing media storage upload failed.';
+              throw new Error(`${primaryMessage} (profile media fallback failed: ${fallbackMessage})`);
+            }
+          }
         } else {
           await uploadStorageObject(db, bucket, path, optimizedFile, session.access_token);
           uploadedPaths.push({ bucket, path });
         }
-        return { url: db.storage.from(bucket).getPublicUrl(deliveryPath).data.publicUrl, error: '', replaced: true };
+        return { url: db.storage.from(deliveryBucket).getPublicUrl(deliveryPath).data.publicUrl, error: '', replaced: true };
       } catch (error) {
         return { url: existingUrl, error: error instanceof Error ? error.message : 'Profile photo upload failed.', replaced: false };
       }

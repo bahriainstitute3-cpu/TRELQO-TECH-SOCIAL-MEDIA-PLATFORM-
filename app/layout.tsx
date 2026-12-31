@@ -11,6 +11,7 @@ import './messages.css';
 import './reels.css';
 import './mobile-app.css';
 import { MobileRuntime } from '../components/MobileRuntime';
+import { PwaServiceWorker } from '../components/PwaServiceWorker';
 import { pageMetadata } from '../lib/seo';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -43,7 +44,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
         <script dangerouslySetInnerHTML={{ __html: deepLinkScript }} />
       </head>
-      <body><MobileRuntime />{children}<QuickEditor /><AccountGuard /></body>
+      <body><PwaServiceWorker /><MobileRuntime />{children}<QuickEditor /><AccountGuard /></body>
     </html>
   );
 }
