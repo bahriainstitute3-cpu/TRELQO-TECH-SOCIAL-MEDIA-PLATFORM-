@@ -148,7 +148,7 @@ export function AdminBroadcasts({ db, onNotify }: { db: SupabaseClient; onNotify
       <div className="ap-grid">
         <div className="card stack">
           <h3>Custom Notifications</h3>
-          <label className="field-label">Title<input maxLength={140} value={form.title} onChange={e => set('title', e.target.value)} placeholder="Welcome to Qlipzagram!" /></label>
+          <label className="field-label">Title<input maxLength={140} value={form.title} onChange={e => set('title', e.target.value)} placeholder="Welcome to TRELQO!" /></label>
           <label className="field-label">Message<textarea maxLength={500} rows={4} value={form.message} onChange={e => set('message', e.target.value)} /><small className="muted">{form.message.length}/500</small></label>
           <label className="field-label">Type<select value={form.type} onChange={e => set('type', e.target.value)}>{TYPES.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
           <div className="ap-two">

@@ -277,7 +277,7 @@ type MessageReceipt = { message_id: string; user_id: string; delivered_at: strin
 type MessageProfile = { id: string; username: string; name: string; avatar_url: string | null };
 type PostRepost = { post_id: string; user_id: string; created_at: string };
 type ConnectionPerson = { id: string; username: string; name: string; avatar_url: string | null; verification_badge?: Profile['verification_badge']; reward_badge?: Profile['reward_badge'] };
-type RecentJoinee = { id: string; username: string; name: string; avatar_url: string | null; is_private: boolean; created_at: string; follower_count: number };
+type RecentJoinee = { id: string; username: string; name: string; avatar_url: string | null; is_private: boolean; created_at: string; follower_count: number; verification_badge?: Profile['verification_badge'] };
 
 const navigation = [
   { path: '/search', label: 'Search', icon: '⌕' },
@@ -450,7 +450,8 @@ async function optimizePhotoForUpload(file: File, maxDimension = 1080, forceWebp
   try {
     const bitmap = await createImageBitmap(file);
     const scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height));
-    if (!forceWebp && scale === 1 && file.size < 700 * 1024) {
+    // Animated WebP ko canvas se guzarne par animation khatam ho jati hai
+    if (file.type === 'image/webp' && (await file.slice(0, 64).text()).includes('ANIM')) {
       bitmap.close();
       return file;
     }
@@ -461,9 +462,13 @@ async function optimizePhotoForUpload(file: File, maxDimension = 1080, forceWebp
     if (!context) { bitmap.close(); return file; }
     context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     bitmap.close();
-    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/webp', 0.8));
+    const encode = (type: string) => new Promise<Blob | null>(resolve => canvas.toBlob(resolve, type, 0.8));
+    let blob = await encode('image/webp');
+    // Kuch browsers (Safari) WebP nahi banate; JPEG photo ko JPEG mein hi compress karo
+    if (blob?.type !== 'image/webp' && file.type === 'image/jpeg') blob = await encode('image/jpeg');
     if (!blob || blob.size >= file.size) return file;
-    return new File([blob], `${file.name.replace(/\.[^.]+$/, '')}.webp`, { type: 'image/webp', lastModified: file.lastModified });
+    const extension = blob.type === 'image/jpeg' ? 'jpg' : blob.type === 'image/png' ? 'png' : 'webp';
+    return new File([blob], `${file.name.replace(/\.[^.]+$/, '')}.${extension}`, { type: blob.type, lastModified: file.lastModified });
   } catch {
     return file;
   }
@@ -1072,7 +1077,7 @@ function RecentJoineesRail({ db, userId, following, pending, busyIds, onFollow, 
         const isPending = pending.has(person.id);
         const busy = busyIds.has(person.id);
         return <article className="recent-joinee-card" key={person.id}>
-          <button type="button" className="recent-joinee-identity" onClick={() => onProfile(person.id)}><Avatar name={person.name} src={person.avatar_url} size="large"/><span className="recent-joinee-welcome">Welcome</span><strong>{person.name}</strong><small>@{person.username}</small><small className="muted">{Number(person.follower_count).toLocaleString()} followers</small></button>
+          <button type="button" className="recent-joinee-identity" onClick={() => onProfile(person.id)}><Avatar name={person.name} src={person.avatar_url} size="large"/><span className="recent-joinee-welcome">Welcome</span><strong>{person.name}<VerifiedMark badge={person.verification_badge} /></strong><small>@{person.username}</small><small className="muted">{Number(person.follower_count).toLocaleString()} followers</small></button>
           {isFollowing ? (
             <div className="recent-joinee-follow-actions">
               <button type="button" className="button button-small button-outline" disabled={busy} onClick={() => setUnfollowOpenId(current => current === person.id ? '' : person.id)}>Following⌄</button>

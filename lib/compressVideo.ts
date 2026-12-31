@@ -1,4 +1,4 @@
-import { ALL_FORMATS, BlobSource, BufferTarget, Conversion, Input, Mp4OutputFormat, Output } from 'mediabunny';
+import { ALL_FORMATS, BlobSource, BufferTarget, canEncodeAudio, Conversion, Input, Mp4OutputFormat, Output } from 'mediabunny';
 
 export const MAX_VIDEO_SECONDS = 100;
 export type Overlay = { text: string; x: number; y: number; size: number; color: string };
@@ -73,7 +73,8 @@ export async function compressVideo(file: File, onProgress?: (percent: number) =
             } : {}),
           };
         },
-        audio: edit?.mute ? { discard: true } : { bitrate: 128_000 },
+        // Jo browser AAC encode nahi kar sakta (jaise Firefox) wahan awaaz waisi hi copy hoti hai, taake video phir bhi compress ho
+        audio: edit?.mute ? { discard: true } : (await canEncodeAudio('aac')) ? { bitrate: 128_000 } : {},
       });
       // agar koi track (jaise awaaz) gir raha ho to original hi rakho
       if (conversion.isValid && conversion.discardedTracks.every(item => item.reason === 'discarded_by_user')) {
