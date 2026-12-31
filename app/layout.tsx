@@ -11,13 +11,14 @@ import './messages.css';
 import './reels.css';
 import './mobile-app.css';
 import { MobileRuntime } from '../components/MobileRuntime';
+import { pageMetadata } from '../lib/seo';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 
-export const metadata = {
-  title: 'Qlipzagram — Social, Marketplace & Services',
-  description: 'Connect. Discover. Shop. Book. Grow on Qlipzagram.',
-};
+export const metadata = pageMetadata('/');
+
+// Google sign-in ke baad bhi wahi shared link khule jo user ne khola tha.
+const deepLinkScript = `try{var k='qlipzagram-deeplink',u=new URL(location.href),p=u.searchParams,s=sessionStorage.getItem(k);if(p.has('view')||p.has('post')){if(p.get('view')!=='/admin')sessionStorage.setItem(k,u.search)}else if(p.has('code')||u.hash.indexOf('access_token=')>-1){if(s){new URLSearchParams(s).forEach(function(v,n){if(['view','post','user','reel','q','product'].indexOf(n)>-1)p.set(n,v)});sessionStorage.removeItem(k);history.replaceState(history.state,'',u)}}else{sessionStorage.removeItem(k)}}catch(e){}`;
 
 const themeInitScript = `try{var t=localStorage.getItem('trelqo-theme');document.documentElement.dataset.theme=t==='light'?'light':'dark';}catch(e){document.documentElement.dataset.theme='dark';}`;
 
@@ -39,6 +40,7 @@ export default function Layout({ children }: { children: ReactNode }) {
           rel="stylesheet"
         />
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+        <script dangerouslySetInnerHTML={{ __html: deepLinkScript }} />
       </head>
       <body><MobileRuntime />{children}<QuickEditor /><AccountGuard /></body>
     </html>

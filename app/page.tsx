@@ -15,6 +15,7 @@ import { MobileDrawer } from '../components/MobileDrawer';
 import { ReelComments } from '../components/ReelComments';
 import { AppForm, FormInput, FormSelect, FormTextarea } from '../components/FormControls';
 import { uploadMedia as uploadToCloudinary } from '../lib/uploadMedia';
+import { SEO } from '../lib/seo';
 import { compressVideo } from '../lib/compressVideo';
 import { useLayoutEffect, ChangeEvent, FormEvent, Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type TouchEvent as ReactTouchEvent, type VideoHTMLAttributes } from 'react';
 import { createClient, RealtimeChannel, Session, SupabaseClient } from '@supabase/supabase-js';
@@ -1717,7 +1718,8 @@ function ReelsViewer({
   const [expandedCaptionId, setExpandedCaptionId] = useState('');
   const [sendingComment, setSendingComment] = useState(false);
   const [volume, setVolume] = useState(1);
-  const [muted, setMuted] = useState(true);
+  // Reel awaaz ke saath khulti hai; browser roke to neeche wala fallback mute kar deta hai
+  const [muted, setMuted] = useState(false);
   const [volumeOpen, setVolumeOpen] = useState(false);
   const [autoScroll, setAutoScroll] = useState(false);
   const pendingAutoAdvance = useRef(false);
@@ -1767,7 +1769,6 @@ useEffect(() => {
       if (saved) {
         const preferences = JSON.parse(saved) as { volume?: number; muted?: boolean; autoScroll?: boolean; playbackRate?: number; captionsEnabled?: boolean };
         if (typeof preferences.volume === 'number') setVolume(Math.max(0, Math.min(1, preferences.volume)));
-        if (typeof preferences.muted === 'boolean') setMuted(preferences.muted);
         if (typeof preferences.autoScroll === 'boolean') setAutoScroll(preferences.autoScroll);
         if ([0.75, 1, 1.25, 1.5, 2].includes(preferences.playbackRate ?? -1)) setPlaybackRate(preferences.playbackRate!);
         if (typeof preferences.captionsEnabled === 'boolean') setCaptionsEnabled(preferences.captionsEnabled);
@@ -3006,6 +3007,20 @@ function HomeDiscoveryRail({
 
 export default function Page() {
   const [currentPath, setCurrentPath] = useState('/');
+  // Section badalne par browser tab ka title aur meta description bhi badlein
+  useEffect(() => {
+    const page = currentPath.startsWith('/admin') ? { title: 'Admin | Qlipzagram', description: '' } : SEO[currentPath] ?? SEO['/'];
+    const apply = () => {
+      if (document.title !== page.title) document.title = page.title;
+      const meta = document.querySelector('meta[name="description"]');
+      if (meta && meta.getAttribute('content') !== page.description) meta.setAttribute('content', page.description);
+    };
+    // Next.js kabhi purana title wapas laga deta hai, is liye head par nazar rakhte hain
+    const observer = new MutationObserver(apply);
+    observer.observe(document.head, { childList: true, subtree: true, characterData: true });
+    apply();
+    return () => observer.disconnect();
+  }, [currentPath]);
   const [profileTargetId, setProfileTargetId] = useState('');
   const [reelTargetId, setReelTargetId] = useState('');
   const [reelCommentTargetId, setReelCommentTargetId] = useState('');
@@ -3647,9 +3662,9 @@ export default function Page() {
         const params = new URLSearchParams(window.location.search);
         const pathnameRoute = window.location.pathname.replace(/\/+$/, '') || '/';
         const hashRoute = /^#settings-[a-z0-9-]+$/i.test(window.location.hash) ? '/settings' : null;
-        const route = params.get('view') ?? (pathnameRoute.startsWith('/admin/') ? pathnameRoute : null) ?? hashRoute;
+        const route = params.get('view') ?? (pathnameRoute !== '/' ? pathnameRoute : null) ?? hashRoute;
         const adminRoutes = ['/admin/login', '/admin/dashboard', '/admin/users', '/admin/content', '/admin/reports', '/admin/messages', '/admin/rewards', '/admin/subscriptions', '/admin/notifications', '/admin/analytics', '/admin/roles', '/admin/security', '/admin/settings'];
-        const path = route && (navigation.some(item => item.path === route) || adminRoutes.includes(route)) ? route : '/';
+        const path = route && (navigation.some(item => item.path === route) || route === '/communities' || adminRoutes.includes(route)) ? route : '/';
         setCurrentPath(current => current === path ? current : path);
         if (path === '/search') setSearch(params.get('q') ?? '');
         if (path === '/settings') {
