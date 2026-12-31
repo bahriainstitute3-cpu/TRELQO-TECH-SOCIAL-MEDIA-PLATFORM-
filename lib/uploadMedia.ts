@@ -27,7 +27,10 @@ export async function uploadMedia(file: File, userId: string) {
     `https://api.cloudinary.com/v1_1/${CLOUD}/${isVideo ? "video" : "image"}/upload`,
     { method: "POST", body: form }
   );
-  if (!res.ok) throw new Error("Upload fail");
+  if (!res.ok) {
+    const problem = await res.json().catch(() => null);
+    throw new Error(`Cloudinary upload failed: ${problem?.error?.message ?? res.status}`);
+  }
   const data = await res.json();
   const options = isVideo ? "q_auto,w_720,c_limit" : "f_auto,q_auto,w_1080,c_limit";
   return data.secure_url.replace("/upload/", `/upload/${options}/`) as string;

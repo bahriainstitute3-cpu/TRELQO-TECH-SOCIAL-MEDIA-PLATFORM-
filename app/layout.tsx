@@ -1,5 +1,5 @@
 import { AccountGuard } from '../components/AccountGuard';
-import QuickEditor from '../components/QuickEditor';
+
 import type { ReactNode } from 'react';
 import type { Metadata } from 'next';
 import { siteName, siteUrl } from '../lib/seo';
@@ -69,7 +69,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
       </head>
-      <body><MobileRuntime /><PWAInstallButton />{children}<QuickEditor /><AccountGuard /></body>
+      <body><MobileRuntime /><PWAInstallButton />{children}<AccountGuard /></body>
     </html>
   );
 }
