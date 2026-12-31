@@ -11,6 +11,8 @@ export default function manifest(): MetadataRoute.Manifest {
     start_url: '/',
     scope: '/',
     display: 'standalone',
+    display_override: ['standalone', 'minimal-ui'],
+    lang: 'en',
     orientation: 'any',
     categories: ['social', 'communication'],
     prefer_related_applications: false,

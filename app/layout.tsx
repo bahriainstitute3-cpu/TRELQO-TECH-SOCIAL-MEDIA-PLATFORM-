@@ -23,6 +23,9 @@ const deepLinkScript = `try{var k='qlipzagram-deeplink',u=new URL(location.href)
 
 const themeInitScript = `try{var t=localStorage.getItem('trelqo-theme');document.documentElement.dataset.theme=t==='light'?'light':'dark';}catch(e){document.documentElement.dataset.theme='dark';}`;
 
+// HTML mein hi register, taake PWABuilder jaise tools service worker foran dekh saken.
+const swRegisterScript = `if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(function(){})}`;
+
 export const viewport = {
   width: 'device-width',
   initialScale: 1,
@@ -43,6 +46,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         />
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
         <script dangerouslySetInnerHTML={{ __html: deepLinkScript }} />
+        <script dangerouslySetInnerHTML={{ __html: swRegisterScript }} />
       </head>
       <body><PwaServiceWorker /><MobileRuntime />{children}<QuickEditor /><AccountGuard /></body>
     </html>
