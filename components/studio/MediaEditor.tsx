@@ -151,7 +151,7 @@ export default function MediaEditor({ file, allowPhotoMusic, onClose, onDone }: 
 
   return <div className="me" role="dialog" aria-modal="true" aria-label="Media editor">
     <style>{`
-      .me{position:fixed;inset:0;z-index:200;background:#000;color:#fff;display:flex;flex-direction:column;align-items:center;gap:8px;padding:max(10px,env(safe-area-inset-top)) 12px max(10px,env(safe-area-inset-bottom))}
+      .me{position:fixed;inset:0;z-index:20001;background:#000;color:#fff;display:flex;flex-direction:column;align-items:center;gap:8px;padding:max(10px,env(safe-area-inset-top)) 12px max(10px,env(safe-area-inset-bottom))}
       .me header,.me nav,.me section{width:100%;max-width:480px;display:flex;gap:8px;align-items:center}
       .me header{justify-content:space-between}
       .me canvas{flex:1;min-height:0;max-width:100%;aspect-ratio:9/16;touch-action:none;border-radius:12px}

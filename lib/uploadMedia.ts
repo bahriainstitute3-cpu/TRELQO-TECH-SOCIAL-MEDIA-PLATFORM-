@@ -15,7 +15,8 @@ function videoSeconds(file: File): Promise<number> {
 
 export async function uploadMedia(file: File, userId: string) {
   const isVideo = file.type.startsWith("video/");
-  if (isVideo && (await videoSeconds(file)) > MAX_SECONDS) throw new Error("Video 100 seconds or shorter only");
+  const seconds = isVideo ? await videoSeconds(file) : 0;
+  if (Number.isFinite(seconds) && seconds > MAX_SECONDS) throw new Error("Video 100 seconds or shorter only");
 
   const form = new FormData();
   form.append("file", file);

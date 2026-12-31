@@ -12,7 +12,7 @@ type Edit = typeof START;
 type Job = { input: HTMLInputElement; files: File[]; done: File[] };
 
 const css = `
-.qe{position:fixed;inset:0;z-index:9999;background:#0b0b0d;color:#fff;display:flex;flex-direction:column;height:100dvh}
+.qe{position:fixed;inset:0;z-index:20000;background:#0b0b0d;color:#fff;display:flex;flex-direction:column;height:100dvh}
 .qe button{background:#1d1d22;color:#fff;border:1px solid #33333b;border-radius:10px;padding:9px 14px;font:inherit;cursor:pointer;white-space:nowrap}
 .qe button[aria-pressed=true],.qe button.qe-go{background:#d4af37;color:#000;border-color:#d4af37;font-weight:700}
 .qe button:disabled{opacity:.5}
@@ -78,9 +78,17 @@ export default function QuickEditor() {
       video = document.createElement('video');
       video.playsInline = true;
       video.preload = 'auto';
-      video.onloadeddata = () => { const d = video!.duration; setDuration(d); set({ end: Math.min(d, MAX_VIDEO_SECONDS) }); setMedia(video); };
+      const ready = () => { const d = video!.duration; setDuration(d); set({ end: Math.min(d, MAX_VIDEO_SECONDS) }); setMedia(video); };
+      video.onloadeddata = () => {
+        if (Number.isFinite(video!.duration)) return ready();
+        // Camera recordings report no length until the browser seeks to the end.
+        video!.ondurationchange = () => { if (Number.isFinite(video!.duration)) { video!.ondurationchange = null; video!.currentTime = 0; ready(); } };
+        video!.currentTime = 1e7;
+      };
       video.onerror = () => setNote('Ye video is browser mein nahi khul rahi.');
+      video.onloadedmetadata = () => { if (!video!.currentTime) video!.currentTime = 0.001; };
       video.src = url;
+      video.load();
     } else {
       const img = new Image();
       img.onload = () => setMedia(img);
@@ -97,7 +105,7 @@ export default function QuickEditor() {
     const w = side ? mh : mw;
     const h = side ? mw : mh;
     const view = cropping ? FULL : edit.crop;
-    const scale = Math.min(1, 1080 / Math.max(w * view.w, h * view.h));
+    const scale = Math.min(1, 1920 / Math.max(w * view.w, h * view.h));
     const width = Math.round(w * view.w * scale);
     const height = Math.round(h * view.h * scale);
     if (c.width !== width || c.height !== height) { c.width = width; c.height = height; }
@@ -246,7 +254,7 @@ export default function QuickEditor() {
     <div className="qe" role="dialog" aria-label="Media editor">
       <style>{css}</style>
       <div className="qe-top">
-        <button type="button" onClick={() => setJob(null)}>✕</button>
+        <button type="button" onClick={() => { job.input.value = ''; setJob(null); }}>✕</button>
         <b>Edit {job.files.length > 1 ? `${job.done.length + 1}/${job.files.length}` : isVideo ? 'video' : 'photo'}</b>
         <button type="button" onClick={() => picker.current?.click()}>Replace</button>
         <button type="button" onClick={remove}>Remove</button>
