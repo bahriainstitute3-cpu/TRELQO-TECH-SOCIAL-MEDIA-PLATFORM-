@@ -8913,7 +8913,7 @@ useEffect(() => {
           {currentPath === '/leaderboard' ? (
             <GlobalLeaderboard db={db} currentUserId={session.user.id} following={following} onProfile={openProfile} onFollow={id => void toggleFollow(id)} />
           ) : currentPath === '/rewards' ? (
-            <RewardsHub db={db} userId={session.user.id} />
+            <RewardsHub onOpenProfile={openProfile} db={db} userId={session.user.id} />
           ) : currentPath === '/verified' ? (
             <VerificationHub db={db} userId={session.user.id} name={profile?.name ?? ''} username={profile?.username ?? ''} />
           ) : currentPath === '/analytics' ? (
