@@ -105,7 +105,7 @@ export default function QuickEditor() {
     const w = side ? mh : mw;
     const h = side ? mw : mh;
     const view = cropping ? FULL : edit.crop;
-    const scale = Math.min(1, 1080 / Math.max(w * view.w, h * view.h));
+    const scale = Math.min(1, 1920 / Math.max(w * view.w, h * view.h));
     const width = Math.round(w * view.w * scale);
     const height = Math.round(h * view.h * scale);
     if (c.width !== width || c.height !== height) { c.width = width; c.height = height; }
@@ -177,7 +177,7 @@ export default function QuickEditor() {
       return;
     }
     render(canvas.current!, false);
-    canvas.current!.toBlob(blob => { if (blob) advance({ ...job!, done: [...job!.done, new File([blob], `photo-${job!.done.length + 1}.webp`, { type: blob.type })] }); }, 'image/webp', 0.85);
+    canvas.current!.toBlob(blob => { if (blob) advance({ ...job!, done: [...job!.done, new File([blob], `photo-${job!.done.length + 1}.webp`, { type: blob.type })] }); }, 'image/webp', 0.92);
   }
   function setCover() {
     const input = job!.input.form?.querySelector<HTMLInputElement>('input[name="cover_media"]');
