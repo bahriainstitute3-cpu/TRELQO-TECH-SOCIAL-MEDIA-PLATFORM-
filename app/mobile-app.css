@@ -43,3 +43,22 @@
 
 @keyframes slide-from-right { from { transform: translateX(100%); } }
 @media (prefers-reduced-motion: reduce) { .mobile-drawer-panel, .chat-panel { animation: none !important; } }
+
+/* Mobile: chat header mein name icons ke neeche na chupe, camera full screen */
+@media (max-width: 767px) {
+  .chat-heading > .chat-title { flex: 1 1 0; min-width: 0; text-align: left; }
+  .chat-heading > .chat-title > * { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chat-heading > .mobile-chat-back, .chat-heading > .chat-profile-link:not(.chat-title), .chat-heading > .button, .chat-heading-actions { flex: 0 0 auto; }
+  .messages-inbox-heading .messages-account-trigger { flex: 1 1 0; min-width: 0; }
+  .messages-inbox-heading .messages-account-trigger > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .modal-backdrop.camera-capture-backdrop { z-index: 1300; padding: 0; place-items: stretch; background: #000; }
+  .camera-capture-backdrop > .modal.camera-capture-dialog {
+    display: flex; flex-direction: column; box-sizing: border-box; width: 100%; height: 100dvh; max-height: 100dvh; margin: 0; border: 0; border-radius: 0; background: #000; color: #fff; overflow: hidden;
+    padding: max(10px, env(safe-area-inset-top)) 10px max(10px, env(safe-area-inset-bottom));
+  }
+  .camera-capture-dialog .camera-live-preview { flex: 1 1 0; min-height: 0; width: 100%; max-height: none; aspect-ratio: auto; object-fit: cover; }
+  .camera-capture-dialog .camera-capture-preview { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr) auto; }
+  .camera-capture-preview > img, .camera-capture-preview > video { width: 100%; height: 100%; min-height: 0; max-height: none; aspect-ratio: auto; object-fit: contain; }
+  .camera-capture-dialog .camera-capture-actions { flex: 0 0 auto; }
+}
