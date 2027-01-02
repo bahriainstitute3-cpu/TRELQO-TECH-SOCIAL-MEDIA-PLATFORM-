@@ -3314,7 +3314,22 @@ export default function Page() {
   const [attachmentUploading, setAttachmentUploading] = useState(false);
   const [attachmentUploadProgress, setAttachmentUploadProgress] = useState(0);
   const [forwardMessageId, setForwardMessageId] = useState('');
-  const [messageMenu, setMessageMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [messageMenu, setMessageMenu] = useState<{ id: string; x: number; y: number; touch?: boolean } | null>(null);
+  // Message options: long press (touch), right click and the hover button (desktop).
+  const messagePressTimer = useRef<number | null>(null);
+  const messagePressOrigin = useRef<{ x: number; y: number } | null>(null);
+  const messagePressFired = useRef(false);
+  const messageMenuArmed = useRef(false);
+  const cancelMessagePress = () => {
+    if (messagePressTimer.current !== null) window.clearTimeout(messagePressTimer.current);
+    messagePressTimer.current = null;
+    messagePressOrigin.current = null;
+  };
+  const openMessageMenu = (id: string, x: number, y: number, touch = false) => {
+    messageMenuArmed.current = false;
+    setMessageMenu({ id, x, y, touch });
+  };
+  useEffect(() => cancelMessagePress, [activeConversation]);
   const [chatImage, setChatImage] = useState('');
   useEffect(() => {
     if (!messageMenu && !chatImage) return;
@@ -9013,7 +9028,7 @@ useEffect(() => {
   const visibleNav = navigation.filter(item => item.path !== '/admin' || canSeeAdminLogin);
 
   return (
-    <div className={`app-shell ${currentPath === '/profile' ? 'profile-view-mode' : ''} ${currentPath === '/' ? 'home-view-mode' : ''} ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+    <div className={`app-shell ${currentPath === '/messages' ? 'inbox-view-mode' : ''} ${currentPath === '/profile' ? 'profile-view-mode' : ''} ${currentPath === '/' ? 'home-view-mode' : ''} ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
       <ScreenTimeTracker db={db} userId={session.user.id} section={screenTimeSectionForPath(currentPath)} onActiveChange={setScreenTimeLiveStart} />
       <header className={searchOpen ? 'topbar search-expanded' : 'topbar'} ref={topbarRef}>
         <button className="mobile-menu icon-button" aria-label={sidebarOpen ? 'Close menu' : 'Open menu'} aria-expanded={sidebarOpen} onClick={() => setSidebarOpen(open => !open)}><Icon name={sidebarOpen ? 'close' : 'menu'} /></button>
@@ -9691,10 +9706,37 @@ useEffect(() => {
                           }}>
                           {messageSelectionMode && <button type="button" className="message-select-indicator" aria-label={`${selectedMessageIds.has(item.id) ? 'Deselect' : 'Select'} message`} aria-pressed={selectedMessageIds.has(item.id)} onClick={() => setSelectedMessageIds(current => { const next = new Set(current); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next; })}>{selectedMessageIds.has(item.id) ? '✓' : ''}</button>}
                           {!mine && selectedConversation?.is_group && <Avatar name={profilesById[item.sender]?.name ?? 'Member'} src={profilesById[item.sender]?.avatar_url} />}
-                          <div className={`chat-message-content ${mine ? 'chat-bubble chat-mine' : 'chat-bubble'}`} onClick={event => {
-                            if (messageSelectionMode || editingMessageId === item.id || (event.target as HTMLElement).closest('button,a,video,audio,input,select,form,img')) return;
-                            setMessageMenu({ id: item.id, x: event.clientX, y: event.clientY });
-                          }} onContextMenu={event => { if (messageSelectionMode) return; event.preventDefault(); setMessageMenu({ id: item.id, x: event.clientX, y: event.clientY }); }}>
+                          <div className={`chat-message-content ${mine ? 'chat-bubble chat-mine' : 'chat-bubble'}`} onPointerDown={event => {
+                            if (!event.currentTarget.contains(event.target as Node)) return;
+                            messagePressFired.current = false;
+                            cancelMessagePress();
+                            if (event.pointerType === 'mouse' || !event.isPrimary || messageSelectionMode || editingMessageId === item.id || (event.target as HTMLElement).closest('audio,video,input,select,textarea,form')) return;
+                            const x = event.clientX, y = event.clientY;
+                            messagePressOrigin.current = { x, y };
+                            messagePressTimer.current = window.setTimeout(() => {
+                              messagePressTimer.current = null;
+                              messagePressFired.current = true;
+                              window.getSelection()?.removeAllRanges();
+                              openMessageMenu(item.id, x, y, true);
+                            }, 450);
+                          }} onPointerMove={event => {
+                            const origin = messagePressOrigin.current;
+                            if (origin && Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 10) cancelMessagePress();
+                          }} onPointerUp={cancelMessagePress} onPointerCancel={cancelMessagePress} onPointerLeave={cancelMessagePress} onClickCapture={event => {
+                            // Lifting the finger after a long press must not also open a link or image.
+                            if (!messagePressFired.current || !event.currentTarget.contains(event.target as Node)) return;
+                            messagePressFired.current = false;
+                            event.preventDefault();
+                            event.stopPropagation();
+                          }} onContextMenu={event => {
+                            if (messageSelectionMode || !event.currentTarget.contains(event.target as Node)) return;
+                            event.preventDefault();
+                            const touch = messagePressOrigin.current !== null || messagePressFired.current;
+                            if (messagePressFired.current) return;
+                            if (touch) messagePressFired.current = true;
+                            cancelMessagePress();
+                            openMessageMenu(item.id, event.clientX, event.clientY, touch);
+                          }}>
                             {item.forwarded_from && <small className="message-forwarded-label">Forwarded from {item.forwarded_from_name || profilesById[item.sender]?.name || 'a Qlipzagram member'}</small>}
                             {!mine && selectedConversation?.is_group && <strong className="message-sender-name">{getChatName(item.sender, profilesById[item.sender]?.name ?? 'Member')}<VerifiedMark badge={profilesById[item.sender]?.verification_badge} /></strong>}
                             {item.reply_to && <div className="reply-preview">{parentMessage?.content ?? 'Replied to a message'}</div>}
@@ -9719,8 +9761,16 @@ useEffect(() => {
                             </div>}
                             <div className="message-footer"><time>{formatMessageTime(item.created_at)}</time>{mine && <span className={receiptRows.some(receipt => receipt.read_at) ? 'message-ticks read' : 'message-ticks'} role="img" aria-label={receiptRows.some(receipt => receipt.read_at) ? 'Seen' : 'Sent'} title={receiptRows.some(receipt => receipt.read_at) ? 'Seen' : 'Sent'}><svg viewBox="0 0 18 12" width="16" height="11"><path d="M1 6.5 4.5 10 11.5 2" />{receiptRows.length > 0 && <path d="M8 9.2 8.8 10 16.5 2" />}</svg></span>}</div>
                             {messageMenu?.id === item.id && createPortal(<>
-                              <div className="msg-menu-scrim" onClick={() => setMessageMenu(null)} />
-                              <div className="msg-menu" role="menu" style={{ left: Math.max(8, Math.min(messageMenu.x, window.innerWidth - 248)), top: Math.max(8, Math.min(messageMenu.y, window.innerHeight - 390)) }} onClick={event => { if ((event.target as HTMLElement).closest('button')) setMessageMenu(null); }}>
+                              <div className="msg-menu-scrim" onPointerDown={() => { messageMenuArmed.current = true; }} onClick={() => { if (messageMenuArmed.current) setMessageMenu(null); }} onContextMenu={event => { event.preventDefault(); setMessageMenu(null); }} />
+                              <div className="msg-menu" role="menu" ref={node => {
+                                // Measure the real menu so it always stays on screen.
+                                if (!node) return;
+                                const { offsetWidth: width, offsetHeight: height } = node;
+                                const above = messageMenu.y - height - 14;
+                                const top = messageMenu.touch && above >= 8 ? above : messageMenu.touch ? messageMenu.y + 14 : messageMenu.y;
+                                node.style.left = `${Math.max(8, Math.min(messageMenu.touch ? messageMenu.x - width / 2 : messageMenu.x, window.innerWidth - width - 8))}px`;
+                                node.style.top = `${Math.max(8, Math.min(top, window.innerHeight - height - 8))}px`;
+                              }} onPointerDown={() => { messageMenuArmed.current = true; }} onClickCapture={event => { if (!messageMenuArmed.current && event.detail !== 0) { event.preventDefault(); event.stopPropagation(); } }} onContextMenu={event => event.preventDefault()} onClick={event => { if ((event.target as HTMLElement).closest('button')) setMessageMenu(null); }}>
                                 <div className="msg-menu-reactions">{reactionOptions.map(reaction => <button type="button" key={reaction} className={myReaction === reaction ? 'active' : ''} onClick={() => void toggleMessageReaction(item.id, reaction)} aria-label={`React ${reaction}`}>{reaction}</button>)}</div>
                                 <button type="button" role="menuitem" onClick={() => setReplyToMessage(item)}>Reply</button>
                                 <button type="button" role="menuitem" onClick={() => void copyMessage(item.content)}>Copy</button>
@@ -9733,6 +9783,7 @@ useEffect(() => {
                               </div>
                             </>, document.body)}
                           </div>
+                          {!messageSelectionMode && <button type="button" className="message-more-button" aria-label="Message options" aria-haspopup="menu" aria-expanded={messageMenu?.id === item.id} onClick={event => { const box = event.currentTarget.getBoundingClientRect(); openMessageMenu(item.id, mine ? box.right - 240 : box.left, box.bottom + 4); }}>⋮</button>}
                           </article>
                         </Fragment>;
                       }) : <p className="muted">Loading conversation…</p>}
